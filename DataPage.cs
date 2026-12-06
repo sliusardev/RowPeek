@@ -1,33 +1,48 @@
-using Avalonia.VisualTree;
+using System.Collections.ObjectModel;
 using System.Data.Common;
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 
 namespace RowPeek;
 
+/// Table editor in the DataGrip layout: icon toolbar, one WHERE | ORDER BY row, numbered grid.
 internal sealed class DataPage : DockPanel
 {
+    internal static readonly FontFamily Mono = new("JetBrains Mono, Consolas, Cascadia Mono, Menlo, DejaVu Sans Mono, monospace");
+
     private readonly ResultGrid grid = new();
-    private readonly TextBox where = new() { Watermark = "id > 10", FontFamily = new FontFamily("Consolas, monospace") };
-    private readonly TextBox orderBy = new() { Watermark = "id DESC", FontFamily = new FontFamily("Consolas, monospace") };
-    private readonly Button save = ActionButton("Save changes", ButtonIcons.Save, true);
-    private readonly Button undo = ActionButton("Discard", ButtonIcons.Reset, true);
-    private readonly Button back = new() { Content = "‹" }, next = new() { Content = "›" };
-    private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock state = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock empty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    internal readonly TextBox where = FilterBox();
+    internal readonly TextBox orderBy = FilterBox();
+    internal readonly Button save = ButtonIcons.Tool("Submit changes", ButtonIcons.Submit);
+    internal readonly Button undo = ButtonIcons.Tool("Revert changes", ButtonIcons.Reset);
+    internal readonly Button addRow = ButtonIcons.Tool("Add row", ButtonIcons.New);
+    internal readonly Button removeRow = ButtonIcons.Tool("Delete rows", ButtonIcons.Minus);
+    internal readonly Button refresh = ButtonIcons.Tool("Refresh", ButtonIcons.Refresh);
+    private readonly Button back = ButtonIcons.Tool("Previous page", ButtonIcons.Previous);
+    private readonly Button next = ButtonIcons.Tool("Next page", ButtonIcons.Next);
+    private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0), FontSize = 12, Classes = { "caption" } };
+    private readonly TextBlock state = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(0, 0, 10, 0) };
+    private readonly TextBlock empty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, IsHitTestVisible = false };
     private readonly Profile profile;
     private readonly DbConnection db;
     private readonly TableName table;
     private readonly Func<Func<CancellationToken, Task>, Task> work;
-    private List<TableCell[]> rows = [];
+    private ObservableCollection<TableRow> rows = [];
     private string[] columns = [];
+    private Type[] types = [];
+    private Func<object, string>[] formats = [];
     private string[]? keys;
+    private bool transactional = true;
     private int[] keyIndices = [];
     private string filter = "";
     private string? sort;
@@ -35,155 +50,166 @@ internal sealed class DataPage : DockPanel
     private int offset;
     private TableCell? editing;
     private string? beforeEdit;
-    public bool HasChanges => rows.Any(row => row.Any(c => c.Dirty));
+    private bool beforeAssigned;
+    public bool HasChanges => rows.Any(row => row.Changed);
+    public TableName Table => table;
     private string Target => $"{profile.Quote(table.Schema)}.{profile.Quote(table.Table)}";
+    private bool Writable => keyIndices.Length > 0;
 
-    private static Button ActionButton(string key, string icon, bool iconOnly = false)
+    private static TextBox FilterBox() => new()
     {
-        var button = new Button();
-        if (iconOnly)
-        {
-            button.Content = "";
-            button.Classes.Add("iconToolbar");
-            button.Bind(ToolTip.TipProperty, Lang.Label(key));
-        }
-        else button[!Button.ContentProperty] = Lang.Label(key);
-        ButtonIcons.Set(button, icon);
-        return button;
-    }
+        FontFamily = Mono, Classes = { "inline" }, VerticalContentAlignment = VerticalAlignment.Center
+    };
 
-    public DataPage(Profile profile, DbConnection db, TableName table, Func<Func<CancellationToken, Task>, Task> work)
+    public DataPage(Profile profile, DbConnection db, TableName table, Func<Func<CancellationToken, Task>, Task> work,
+        Action? openConsole = null)
     {
         this.profile = profile;
         this.db = db;
         this.table = table;
         this.work = work;
-        Margin = new Thickness(6, 2, 6, 4);
         void ApplyDensity()
         {
             grid.ApplyDensity();
-            where.FontSize = UiSettings.Compact ? 12 : 13;
-            orderBy.FontSize = UiSettings.Compact ? 12 : 13;
+            where.FontSize = orderBy.FontSize = UiSettings.Compact ? 12 : 13;
         }
-        ApplyDensity();
-        UiSettings.Changed += ApplyDensity;
+        AttachedToVisualTree += (_, _) => { UiSettings.Changed += ApplyDensity; ApplyDensity(); };
         DetachedFromVisualTree += (_, _) => UiSettings.Changed -= ApplyDensity;
-        var apply = ActionButton("Apply", ButtonIcons.Filter, true);
-        var refresh = ActionButton("Refresh", ButtonIcons.Refresh, true);
-        var head = new DockPanel { Margin = new Thickness(8, 6, 8, 4) };
-        var tableTitle = new TextBlock
-        {
-            Text = $"{table.Schema}.{table.Table}",
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brush.Parse("#D9E3EC"),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        SetDock(state, Dock.Right);
-        state.Classes.Add("caption");
-        head.Children.Add(state);
-        head.Children.Add(tableTitle);
-        SetDock(head, Dock.Top); Children.Add(head);
-        var filterBar = new DockPanel { Margin = new Thickness(6, 2, 6, 0) };
-        var label = new TextBlock { Text = "WHERE", Foreground = Brush.Parse("#9FC9F2"), FontWeight = FontWeight.SemiBold,
-            FontSize = 11, Margin = new Thickness(6, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        SetDock(label, Dock.Left); filterBar.Children.Add(label);
-        filterBar.Children.Add(where);
-        var wherePanel = new Border
-        {
-            Margin = new Thickness(8, 2, 8, 0),
-            BorderThickness = new Thickness(1),
-            BorderBrush = Brush.Parse("#4A4F57"),
-            Background = Brush.Parse("#31353A"),
-            CornerRadius = new CornerRadius(3),
-            Child = filterBar
-        };
-        SetDock(wherePanel, Dock.Top); Children.Add(wherePanel);
-        var orderBar = new DockPanel { Margin = new Thickness(6, 2, 6, 0) };
-        var orderLabel = new TextBlock { Text = "ORDER BY", Foreground = Brush.Parse("#9FC9F2"), FontWeight = FontWeight.SemiBold,
-            FontSize = 11, Margin = new Thickness(6, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        SetDock(orderLabel, Dock.Left); orderBar.Children.Add(orderLabel);
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            Children = { save, undo, refresh, apply }
-        };
-        SetDock(actions, Dock.Right); actions.Margin = new Thickness(6, 0, 0, 0); orderBar.Children.Add(actions);
-        orderBar.Children.Add(orderBy);
-        var orderPanel = new Border
-        {
-            Margin = new Thickness(8, 1, 8, 2),
-            BorderThickness = new Thickness(1),
-            BorderBrush = Brush.Parse("#4A4F57"),
-            Background = Brush.Parse("#31353A"),
-            CornerRadius = new CornerRadius(3),
-            Child = orderBar
-        };
-        SetDock(orderPanel, Dock.Top); Children.Add(orderPanel);
-        var paging = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, Margin = new Thickness(8,3,8,5),
-            Children = { back, count, next } };
-        SetDock(paging, Dock.Bottom); Children.Add(paging);
-        Children.Add(new Border { CornerRadius = new CornerRadius(8), ClipToBounds = true, Child = new Grid { Children = { grid, empty } } });
-        back.Bind(ToolTip.TipProperty, Lang.Label("Previous page"));
-        next.Bind(ToolTip.TipProperty, Lang.Label("Next page"));
 
-        async Task Apply()
+        // Toolbar
+        var exportCsv = new Button { Content = "CSV", Classes = { "tool", "text" } };
+        exportCsv.Bind(ToolTip.TipProperty, Lang.Label("Export page to CSV"));
+        ButtonIcons.Set(exportCsv, ButtonIcons.Export);
+        var left = new StackPanel
         {
-            await work(async t =>
-            {
-                var (sortBy, descending) = ParseOrder(orderBy.Text);
-                await ReadPage(0, where.Text?.Trim() ?? "", sortBy, descending, t);
-            });
+            Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center,
+            Children = { refresh, ButtonIcons.Separator(), back, count, next, ButtonIcons.Separator(), addRow, removeRow,
+                ButtonIcons.Separator(), undo, save }
+        };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { state } };
+        if (openConsole != null)
+        {
+            var sql = new Button { Content = "SQL", Classes = { "tool", "text" } };
+            sql.Bind(ToolTip.TipProperty, Lang.Label("Open SQL console for this table"));
+            sql.Click += (_, _) => openConsole();
+            right.Children.Add(sql);
         }
-        apply.Click += async (_, _) => await Apply();
-        where.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await Apply(); } };
-        orderBy.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await Apply(); } };
+        right.Children.Add(exportCsv);
+        var toolbarRow = new DockPanel { Children = { right, left } };
+        SetDock(right, Dock.Right);
+        var toolbar = new Border { Classes = { "toolbar" }, Child = toolbarRow };
+        SetDock(toolbar, Dock.Top);
+        Children.Add(toolbar);
+
+        // WHERE | ORDER BY
+        Control Prefixed(string label, string icon, TextBox box)
+        {
+            var caption = new TextBlock { Text = label, FontFamily = Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 6, 0), Classes = { "muted" } };
+            var panel = new DockPanel { Margin = new Thickness(8, 0, 4, 0) };
+            var glyph = ButtonIcons.Themed(icon, "Text.Muted", 13);
+            SetDock(glyph, Dock.Left); SetDock(caption, Dock.Left);
+            panel.Children.Add(glyph); panel.Children.Add(caption); panel.Children.Add(box);
+            return panel;
+        }
+        var filters = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1,*"), Height = 30 };
+        filters.Children.Add(Prefixed("WHERE", ButtonIcons.Filter, where));
+        var divider = new Border().Res(Border.BackgroundProperty, "Border.Subtle");
+        Grid.SetColumn(divider, 1);
+        filters.Children.Add(divider);
+        var orderPart = Prefixed("ORDER BY", ButtonIcons.SortBoth, orderBy);
+        Grid.SetColumn(orderPart, 2);
+        filters.Children.Add(orderPart);
+        var filterBar = new Border { Classes = { "filterBar" }, Child = filters };
+        SetDock(filterBar, Dock.Top);
+        Children.Add(filterBar);
+        Children.Add(new Grid { Children = { grid, empty } });
+
+        grid.NumberRows(() => offset);
+
+        where.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await ApplyFilters(); } };
+        orderBy.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await ApplyFilters(); } };
         refresh.Click += async (_, _) => await work(t => Load(offset, t));
         back.Click += async (_, _) => await work(t => Load(Math.Max(0, offset - 100), t));
         next.Click += async (_, _) => await work(t => Load(checked(offset + 100), t));
         save.Click += async (_, _) => await work(Save);
-        undo.Click += (_, _) => { grid.CancelEdit(); foreach (var cell in rows.SelectMany(r => r)) if (cell.Dirty) cell.Undo(); };
+        undo.Click += (_, _) => Revert();
+        addRow.Click += (_, _) => AddRow();
+        removeRow.Click += (_, _) => DeleteSelected();
+        exportCsv.Click += async (_, _) => await ExportCsv();
+        grid.SelectionChanged += (_, _) => UpdateState();
+        grid.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Delete && grid.SelectedItems.Count > 0 && Writable) { e.Handled = true; DeleteSelected(); }
+        };
         grid.BeginningEdit += (_, e) =>
         {
-            var row = (TableCell[])e.Row.DataContext!;
+            var row = (TableRow)e.Row.DataContext!;
             int i = grid.Columns.IndexOf(e.Column);
             if (!Editable(row, i)) { e.Cancel = true; return; }
-            editing = row[i]; beforeEdit = editing.Value;
+            editing = row[i]; beforeEdit = editing.Value; beforeAssigned = editing.Assigned;
         };
         grid.CellEditEnded += (_, e) =>
         {
-            if (e.EditAction == DataGridEditAction.Cancel) editing?.Set(beforeEdit);
+            if (e.EditAction == DataGridEditAction.Cancel && editing is { } cell)
+            {
+                if (cell.Inserted && !beforeAssigned) cell.ResetToDefault();
+                else if (cell.Value != beforeEdit) cell.Set(beforeEdit);
+            }
             editing = null;
         };
         var setNull = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Set NULL") };
         var setEmpty = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Set empty string") };
+        var deleteItem = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Delete rows") };
         void SetSelected(string? v)
         {
-            if (grid.SelectedItem is TableCell[] row && grid.CurrentColumn is { } col && Editable(row, grid.Columns.IndexOf(col)))
+            if (grid.SelectedItem is TableRow row && grid.CurrentColumn is { } col && Editable(row, grid.Columns.IndexOf(col)))
                 row[grid.Columns.IndexOf(col)].Set(v);
         }
         setNull.Click += (_, _) => SetSelected(null);
         setEmpty.Click += (_, _) => SetSelected("");
-        grid.ContextMenu = new ContextMenu { Items = { setNull, setEmpty } };
+        deleteItem.Click += (_, _) => DeleteSelected();
+        grid.ContextMenu = new ContextMenu { Items = { setNull, setEmpty, new Separator(), deleteItem } };
         grid.ContextRequested += (_, e) =>
         {
-            if (e.Source is Visual source && Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<DataGridCell>(source, true) is { } cell
-                && cell.DataContext is TableCell[] row && cell.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault()?.Tag is int i)
-            { grid.SelectedItem = row; grid.CurrentColumn = grid.Columns[i]; }
-            bool enabled = grid.SelectedItem is TableCell[] selected && grid.CurrentColumn is { } c && Editable(selected, grid.Columns.IndexOf(c));
+            if (e.Source is Visual source && source.FindAncestorOfType<DataGridCell>(true) is { } cell
+                && cell.DataContext is TableRow row && cell.Content is CellView { Index: var i })
+            {
+                if (!grid.SelectedItems.Contains(row)) grid.SelectedItem = row;
+                grid.CurrentColumn = grid.Columns[i];
+            }
+            bool enabled = grid.SelectedItem is TableRow selected && grid.CurrentColumn is { } c && Editable(selected, grid.Columns.IndexOf(c));
             setNull.IsEnabled = setEmpty.IsEnabled = enabled;
+            deleteItem.IsEnabled = Writable && grid.SelectedItems.Count > 0;
         };
     }
 
-    private bool Editable(TableCell[] row, int index) => index >= 0 && keyIndices.Length > 0 && !keyIndices.Contains(index)
-        && keyIndices.All(k => row[k].Original != DBNull.Value) && row[index].Original is not byte[];
+    /// Applies the typed WHERE and ORDER BY (Enter in either box) and returns to the first page.
+    internal Task ApplyFilters() => work(async t =>
+    {
+        var (sortBy, descending) = ParseOrder(orderBy.Text);
+        await ReadPage(0, where.Text?.Trim() ?? "", sortBy, descending, t);
+    });
+
+    private bool Editable(TableRow row, int index)
+    {
+        if (index < 0 || !Writable || row.Deleted || index >= row.Length) return false;
+        if (row.Inserted) return types[index] != typeof(byte[]);
+        return !keyIndices.Contains(index) && keyIndices.All(k => row[k].Original != DBNull.Value) && row[index].Original is not byte[];
+    }
 
     private void UpdateState()
     {
-        int dirty = rows.Sum(r => r.Count(c => c.Dirty));
-        save.IsEnabled = undo.IsEnabled = dirty != 0;
-        state.Bind(TextBlock.TextProperty, Lang.Live(() => dirty > 0 ? Lang.T("Unsaved cells: {0}", dirty) :
-            Lang.T(keyIndices.Length == 0 ? "Read-only · no primary key" : "Double-click a cell to edit")));
+        int pending = rows.Sum(r => r.Inserted || r.Deleted ? 1 : r.Cells.Count(c => c.Dirty));
+        save.IsEnabled = undo.IsEnabled = pending != 0;
+        addRow.IsEnabled = Writable;
+        removeRow.IsEnabled = Writable && grid.SelectedItems.Count > 0;
+        state.Bind(TextBlock.TextProperty, Lang.Live(() => pending > 0 ? Lang.T("Pending changes: {0}", pending) :
+            !Writable ? Lang.T("Read-only · no primary key") : transactional ? "" : Lang.T("No transactions · changes cannot be rolled back")));
+        state.Res(TextBlock.ForegroundProperty, pending > 0 || (Writable && !transactional) ? "Text.Warning" : "Text.Muted");
+        ToolTip.SetTip(state, Writable && !transactional
+            ? Lang.T("This table's storage engine has no transactions. Conflicts are checked before writing, but a failure in the middle cannot be undone.")
+            : null);
     }
 
     public Task Load(int start, CancellationToken token) => ReadPage(start, filter, sort, desc, token);
@@ -191,7 +217,11 @@ internal sealed class DataPage : DockPanel
     private async Task ReadPage(int start, string predicate, string? sortBy, bool descending, CancellationToken token)
     {
         if (HasChanges) throw new InvalidOperationException(Lang.T("Save or discard your changes first."));
-        keys ??= await TableSql.Keys(db, profile, table, token);
+        if (keys == null)
+        {
+            keys = await TableSql.Keys(db, profile, table, token);
+            transactional = await TableSql.Transactional(db, profile, table, token);
+        }
         using var cmd = db.CreateCommand();
         string condition = TableSql.Predicate(cmd, profile, predicate, columns);
         var order = new List<string>();
@@ -201,16 +231,21 @@ internal sealed class DataPage : DockPanel
             + (order.Count == 0 ? "" : " ORDER BY " + string.Join(", ", order)) + $" LIMIT 101 OFFSET {start}";
         using var reader = await cmd.ExecuteReaderAsync(token);
         var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
-        var page = new List<TableCell[]>();
+        var fieldTypes = Enumerable.Range(0, names.Length).Select(reader.GetFieldType).ToArray();
+        var fieldFormats = Enumerable.Range(0, names.Length).Select(i => TableSql.FormatterFor(reader.GetDataTypeName(i))).ToArray();
+        var page = new ObservableCollection<TableRow>();
         while (page.Count < 100 && await reader.ReadAsync(token))
-            page.Add(Enumerable.Range(0, names.Length).Select(i => new TableCell(reader.GetValue(i), UpdateState)).ToArray());
+            page.Add(new TableRow(Enumerable.Range(0, names.Length)
+                .Select(i => new TableCell(reader.GetValue(i), UpdateState, false, fieldFormats[i])).ToArray(), false));
         bool more = page.Count == 100 && await reader.ReadAsync(token);
-        columns = names; rows = page; filter = predicate; sort = sortBy; desc = descending; offset = start;
-        var orderText = sortBy == null ? "" : $"{sortBy} {(descending ? "DESC" : "ASC")}";
+        columns = names; types = fieldTypes; formats = fieldFormats;
+        rows = page; filter = predicate; sort = sortBy; desc = descending; offset = start;
+        var orderText = sortBy == null ? "" : $"{OrderIdentifier(sortBy)} {(descending ? "DESC" : "ASC")}";
         if (orderBy.Text != orderText) orderBy.Text = orderText;
-        keyIndices = keys.Select(k => Array.IndexOf(columns,k)).ToArray();
+        if (where.Text != predicate) where.Text = predicate;
+        keyIndices = keys.Select(k => Array.IndexOf(columns, k)).ToArray();
         if (keyIndices.Contains(-1)) keyIndices = [];
-        grid.IsReadOnly = keyIndices.Length == 0;
+        grid.IsReadOnly = !Writable;
         grid.Columns.Clear();
         for (int i = 0; i < names.Length; i++) AddColumn(i);
         grid.ItemsSource = rows;
@@ -221,64 +256,89 @@ internal sealed class DataPage : DockPanel
         UpdateState();
     }
 
-    private void AddColumn(int index)
+    private Control ColumnHeader(int index)
     {
         var name = columns[index];
-        var marker = sort == name ? (desc ? "▾" : "▴") : "·";
-        var header = new Button
+        bool key = keyIndices.Contains(index);
+        var sortIcon = sort != name ? ButtonIcons.SortBoth : desc ? ButtonIcons.SortDescending : ButtonIcons.SortAscending;
+        var sortButton = new Button { Content = "", Classes = { "headerTool" }, Tag = "sort" };
+        ButtonIcons.Set(sortButton, sortIcon);
+        if (sort == name) sortButton.Classes.Add("active");
+        sortButton.Bind(ToolTip.TipProperty, Lang.Label("Sort by column"));
+        var filterButton = new Button { Content = "", Classes = { "headerTool" }, Tag = "filter" };
+        ButtonIcons.Set(filterButton, ButtonIcons.Filter);
+        filterButton.Bind(ToolTip.TipProperty, Lang.Label("Filter by value"));
+        var title = new TextBlock
         {
-            Classes = { "columnHeader" },
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 4,
-                Children =
-                {
-                    new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = marker, Foreground = Brush.Parse("#8FC7F8"), FontSize = 10, VerticalAlignment = VerticalAlignment.Center }
-                }
-            },
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
-        header.Bind(ToolTip.TipProperty, Lang.Label("Sort by column"));
-        header.Click += async (_, _) => await work(t => ReadPage(0, filter, name, sort == name && !desc, t));
+            Text = name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+            FontFamily = Mono, FontSize = grid.FontSize, Margin = new Thickness(5, 0, 6, 0)
+        };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Background = Brushes.Transparent };
+        header.Children.Add(ButtonIcons.Themed(key ? ButtonIcons.Key : ButtonIcons.Column, key ? "Icon.Key" : "Icon.Column", 13));
+        Grid.SetColumn(title, 1); header.Children.Add(title);
+        filterButton.IsVisible = types[index] != typeof(byte[]);
+        Grid.SetColumn(filterButton, 2); header.Children.Add(filterButton);
+        Grid.SetColumn(sortButton, 3); header.Children.Add(sortButton);
+        Task Sort() => work(t => sort != name ? ReadPage(0, filter, name, false, t)
+            : !desc ? ReadPage(0, filter, name, true, t) : ReadPage(0, filter, null, false, t));
+        sortButton.Click += async (_, e) => { e.Handled = true; await Sort(); };
+        title.Tapped += async (_, _) => await Sort();
+        filterButton.Click += async (_, e) => { e.Handled = true; await ShowValueFilter(filterButton, index); };
+        return header;
+    }
+
+    private async Task ShowValueFilter(Control anchor, int index)
+    {
+        var values = new List<object>();
+        await work(async t =>
+        {
+            using var cmd = db.CreateCommand();
+            string column = profile.Quote(columns[index]);
+            string condition = TableSql.Predicate(cmd, profile, filter, columns);
+            cmd.CommandText = $"SELECT DISTINCT {column} FROM {Target}" + (condition.Length == 0 ? "" : $" WHERE ({condition})")
+                + $" ORDER BY {column} LIMIT 100";
+            using var reader = await cmd.ExecuteReaderAsync(t);
+            while (await reader.ReadAsync(t)) values.Add(reader.GetValue(0));
+        });
+        var list = new ListBox
+        {
+            MaxHeight = 320, MinWidth = 180, Classes = { "plain" },
+            ItemsSource = values.Select(v => v is DBNull ? "<null>" : formats[index](v)).ToList()
+        };
+        var flyout = new Flyout { Content = list, Placement = PlacementMode.BottomEdgeAlignedLeft };
+        list.SelectionChanged += async (_, _) =>
+        {
+            if (list.SelectedIndex < 0) return;
+            object value = values[list.SelectedIndex];
+            string column = "\"" + columns[index].Replace("\"", "\"\"") + "\"";
+            string clause = value is DBNull ? $"{column} IS NULL" : $"{column} = {FilterLiteral(value, index)}";
+            string current = where.Text?.Trim() ?? "";
+            where.Text = current.Length == 0 ? clause : $"({current}) AND {clause}";
+            flyout.Hide();
+            await work(t => ReadPage(0, where.Text, sort, desc, t));
+        };
+        flyout.ShowAt(anchor);
+    }
+
+    /// A literal the filter parser accepts and every engine compares correctly with the column's values.
+    private string FilterLiteral(object value, int index) => value switch
+    {
+        bool b => b ? "TRUE" : "FALSE",
+        _ when TableSql.IsNumeric(value.GetType()) => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)!,
+        _ => "'" + formats[index](value).Replace("'", "''") + "'"
+    };
+
+    private void AddColumn(int index)
+    {
+        bool numeric = TableSql.IsNumeric(types[index]);
+        var align = numeric ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         grid.Columns.Add(new DataGridTemplateColumn
         {
-            Header = header, MinWidth = 86, IsReadOnly = keyIndices.Length == 0 || keyIndices.Contains(index),
-            CellTemplate = new FuncDataTemplate<TableCell[]>((row, _) =>
+            Header = ColumnHeader(index), MinWidth = 70, Width = new DataGridLength(1, DataGridLengthUnitType.Auto),
+            CellTemplate = new FuncDataTemplate<TableRow>((_, _) => new CellView(index, align)),
+            CellEditingTemplate = new FuncDataTemplate<TableRow>((row, _) =>
             {
-                var cell = row[index];
-                var text = new TextBlock
-                {
-                    Tag = index, Margin = new Thickness(6, 0), VerticalAlignment = VerticalAlignment.Center,
-                    [!TextBlock.TextProperty] = new Binding(nameof(TableCell.Display)) { Source = cell },
-                    [!TextBlock.ForegroundProperty] = new Binding(nameof(TableCell.Dirty)) { Source = cell,
-                        Converter = new Avalonia.Data.Converters.FuncValueConverter<bool, IBrush>(dirty => dirty ? Brush.Parse("#F2C98C") : Brush.Parse("#DEE1E6")) },
-                    [!TextBlock.FontWeightProperty] = new Binding(nameof(TableCell.IsNull)) { Source = cell,
-                        Converter = new Avalonia.Data.Converters.FuncValueConverter<bool, FontWeight>(isNull => isNull ? FontWeight.SemiBold : FontWeight.Normal) }
-                };
-                var marker = new Border
-                {
-                    Width = 6, Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0),
-                    [!Border.OpacityProperty] = new Binding(nameof(TableCell.Dirty)) { Source = cell,
-                        Converter = new Avalonia.Data.Converters.FuncValueConverter<bool, double>(dirty => dirty ? 1 : 0) },
-                    Background = Brush.Parse("#F2C98C")
-                };
-                var container = new Border
-                {
-                    CornerRadius = new CornerRadius(5), Padding = new Thickness(4, 1),
-                    [!Border.BackgroundProperty] = new Binding(nameof(TableCell.IsNull)) { Source = cell,
-                        Converter = new Avalonia.Data.Converters.FuncValueConverter<bool, IBrush>(isNull => isNull ? Brush.Parse("#5B4964") : Brushes.Transparent) },
-                    Child = new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-                        Children = { marker, text }
-                    }
-                };
-                return container;
-            }),
-            CellEditingTemplate = new FuncDataTemplate<TableCell[]>((row, _) =>
-            {
-                var box = new TextBox { Text = row[index].Text, Padding = new Thickness(6,1) };
+                var box = new TextBox { Text = row[index].Text, Padding = new Thickness(6, 1), FontFamily = Mono, Classes = { "cellEditor" } };
                 box.TextChanging += (_, _) => row[index].Set(box.Text ?? "");
                 box.AttachedToVisualTree += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { box.Focus(); box.SelectAll(); });
                 return box;
@@ -286,57 +346,203 @@ internal sealed class DataPage : DockPanel
         });
     }
 
+    private void AddRow()
+    {
+        if (!Writable) return;
+        grid.CommitEdit();
+        var row = new TableRow(Enumerable.Range(0, columns.Length)
+            .Select(i => new TableCell(DBNull.Value, UpdateState, true, formats[i])).ToArray(), true);
+        rows.Add(row);
+        empty.IsVisible = false;
+        grid.SelectedItem = row;
+        grid.ScrollIntoView(row, grid.Columns.FirstOrDefault());
+        UpdateState();
+    }
+
+    internal void DeleteSelected()
+    {
+        if (!Writable) return;
+        grid.CommitEdit();
+        foreach (var row in grid.SelectedItems.OfType<TableRow>().ToList())
+        {
+            if (row.Inserted) rows.Remove(row);
+            else row.Deleted = true;
+        }
+        UpdateState();
+    }
+
+    private void Revert()
+    {
+        grid.CancelEdit();
+        foreach (var row in rows.Where(r => r.Inserted).ToList()) rows.Remove(row);
+        foreach (var row in rows)
+        {
+            row.Deleted = false;
+            foreach (var cell in row.Cells) if (cell.Dirty) cell.Undo();
+        }
+        empty.IsVisible = rows.Count == 0;
+        UpdateState();
+    }
+
     private (string? SortBy, bool Descending) ParseOrder(string? input)
     {
         string text = (input ?? "").Trim();
         if (text.Length == 0) return (null, false);
-        var parts = text.Split((char[])null!, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length is < 1 or > 2)
+        // column [ASC|DESC]; the column may be quoted with "..." or `...` when it contains spaces.
+        bool descending = false;
+        var direction = System.Text.RegularExpressions.Regex.Match(text, @"\s+(ASC|DESC)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (direction.Success)
+        {
+            descending = direction.Groups[1].Value.Equals("DESC", StringComparison.OrdinalIgnoreCase);
+            text = text[..direction.Index].Trim();
+        }
+        string requested = text;
+        if (text.Length >= 2 && text[0] is '"' or '`' && text[^1] == text[0])
+            requested = text[1..^1].Replace(new string(text[0], 2), text[0].ToString());
+        else if (text.Any(char.IsWhiteSpace))
             throw new FormatException(Lang.T("Use ORDER BY format: column [ASC|DESC]."));
-        var requested = parts[0];
         var col = columns.FirstOrDefault(c => c == requested)
             ?? columns.FirstOrDefault(c => c.Equals(requested, StringComparison.OrdinalIgnoreCase));
         if (col == null) throw new FormatException(Lang.T("Unknown ORDER BY column: {0}", requested));
-        bool descending = false;
-        if (parts.Length == 2)
-        {
-            if (parts[1].Equals("DESC", StringComparison.OrdinalIgnoreCase)) descending = true;
-            else if (!parts[1].Equals("ASC", StringComparison.OrdinalIgnoreCase))
-                throw new FormatException(Lang.T("Use ORDER BY format: column [ASC|DESC]."));
-        }
         return (col, descending);
     }
+
+    private static string OrderIdentifier(string name) =>
+        name.Any(c => char.IsWhiteSpace(c) || c is '"' or '`') ? "\"" + name.Replace("\"", "\"\"") + "\"" : name;
+
+    /// Key columns plus the original values of edited columns: matches exactly one row unless someone changed it meanwhile.
+    private string MatchCondition(DbCommand cmd, TableRow row) => string.Join(" AND ",
+        Enumerable.Range(0, row.Length).Where(i => keyIndices.Contains(i) || (!row.Deleted && row[i].Dirty)).Select(i =>
+            row[i].Original == DBNull.Value ? profile.Quote(columns[i]) + " IS NULL"
+                : profile.Quote(columns[i]) + " = " + TableSql.Parameter(cmd, row[i].Original).ParameterName));
 
     private async Task Save(CancellationToken token)
     {
         grid.CommitEdit();
         if (!HasChanges) return;
+        // Check every changed row first, so a conflict is reported before anything is written
+        // (this is the only protection on storage engines without transactions).
+        foreach (var row in rows.Where(r => !r.Inserted && (r.Deleted || r.Cells.Any(c => c.Dirty))))
+        {
+            using var check = db.CreateCommand();
+            check.CommandText = $"SELECT COUNT(*) FROM {Target} WHERE {MatchCondition(check, row)}";
+            if (Convert.ToInt64(await check.ExecuteScalarAsync(token)) != 1)
+                throw new InvalidOperationException(Lang.T("A row changed in the database. No changes were saved."));
+        }
         using var transaction = await db.BeginTransactionAsync(token);
-        foreach (var row in rows.Where(r => r.Any(c => c.Dirty)))
+        async Task Run(DbCommand cmd)
+        {
+            cmd.Transaction = transaction;
+            if (await cmd.ExecuteNonQueryAsync(token) != 1)
+                throw new InvalidOperationException(Lang.T("A row changed in the database. No changes were saved."));
+        }
+        foreach (var row in rows.Where(r => r.Deleted && !r.Inserted))
         {
             using var cmd = db.CreateCommand();
-            cmd.Transaction = transaction;
-            var assignments = new List<string>();
-            var conditions = new List<string>();
-            foreach (int index in Enumerable.Range(0, row.Length).Where(i => row[i].Dirty || keyIndices.Contains(i)))
-            {
-                var cell = row[index];
-                string column = profile.Quote(columns[index]);
-                conditions.Add(cell.Original == DBNull.Value ? column + " IS NULL" :
-                    column + " = " + TableSql.Parameter(cmd, cell.Original).ParameterName);
-                if (cell.Dirty)
-                {
-                    object value = (object?)cell.Value ?? DBNull.Value;
-                    if (value is string text && cell.Original is bool) value = bool.Parse(text);
-                    assignments.Add(column + " = " + TableSql.Parameter(cmd, value).ParameterName);
-                }
-            }
-            cmd.CommandText = $"UPDATE {Target} SET {string.Join(", ", assignments)} WHERE {string.Join(" AND ", conditions)}";
-            if (await cmd.ExecuteNonQueryAsync(token) != 1) throw new InvalidOperationException(Lang.T("A row changed in the database. No changes were saved."));
+            cmd.CommandText = $"DELETE FROM {Target} WHERE {MatchCondition(cmd, row)}";
+            await Run(cmd);
+        }
+        foreach (var row in rows.Where(r => !r.Deleted && !r.Inserted && r.Cells.Any(c => c.Dirty)))
+        {
+            using var cmd = db.CreateCommand();
+            var assignments = Enumerable.Range(0, row.Length).Where(i => row[i].Dirty).Select(i =>
+                profile.Quote(columns[i]) + " = " + TableSql.Parameter(cmd, TableSql.ToParameter(row[i].Value, types[i])).ParameterName).ToList();
+            cmd.CommandText = $"UPDATE {Target} SET {string.Join(", ", assignments)} WHERE {MatchCondition(cmd, row)}";
+            await Run(cmd);
+        }
+        foreach (var row in rows.Where(r => r.Inserted))
+        {
+            using var cmd = db.CreateCommand();
+            var assigned = Enumerable.Range(0, row.Length).Where(i => row[i].Assigned).ToList();
+            cmd.CommandText = assigned.Count == 0
+                ? profile.Engine == Engine.MySQL ? $"INSERT INTO {Target} () VALUES ()" : $"INSERT INTO {Target} DEFAULT VALUES"
+                : $"INSERT INTO {Target} ({string.Join(", ", assigned.Select(i => profile.Quote(columns[i])))}) VALUES ("
+                  + string.Join(", ", assigned.Select(i => TableSql.Parameter(cmd, TableSql.ToParameter(row[i].Value, types[i])).ParameterName)) + ")";
+            await Run(cmd);
         }
         await transaction.CommitAsync(token);
-        foreach (var cell in rows.SelectMany(r => r).Where(c => c.Dirty)) cell.Accept();
+        // Committed: drop the staged rows before reloading so a failed reload cannot leave stale edits on screen.
+        rows = [];
+        grid.ItemsSource = rows;
         UpdateState();
         await Load(offset, token);
+    }
+
+    private async Task ExportCsv()
+    {
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
+        IStorageFile? file;
+        try
+        {
+            file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = Lang.T("Export page to CSV"), SuggestedFileName = table.Table + ".csv", DefaultExtension = "csv",
+                FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }]
+            });
+        }
+        catch (Exception ex) { await work(_ => Task.FromException(ex)); return; }
+        if (file == null) return;
+        await work(async _ => await WriteCsv(file));
+    }
+
+    private async Task WriteCsv(IStorageFile file)
+    {
+        static string Escape(string? v) => v == null ? "" :
+            v.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
+        var text = new StringBuilder();
+        text.AppendLine(string.Join(",", columns.Select(Escape)));
+        foreach (var row in rows.Where(r => !r.Inserted))
+            text.AppendLine(string.Join(",", row.Cells.Select(c => Escape(c.Original is DBNull ? null : c.Value))));
+        await using var stream = await file.OpenWriteAsync();
+        await using var writer = new StreamWriter(stream, new UTF8Encoding(true));
+        await writer.WriteAsync(text.ToString());
+    }
+
+    /// Grid cell bound through DataContext, so rows recycled by the DataGrid re-attach to their new data.
+    private sealed class CellView : Border
+    {
+        private readonly Border state = new() { Padding = new Thickness(6, 0), Classes = { "cellState" } };
+        private readonly TextBlock text;
+        private TableRow? row;
+        private TableCell? cell;
+        public int Index { get; }
+
+        public CellView(int index, HorizontalAlignment align)
+        {
+            Index = index;
+            Classes.Add("rowState");
+            text = new TextBlock
+            {
+                FontFamily = Mono, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = align,
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 420, Classes = { "cellText" }
+            };
+            state.Child = text;
+            Child = state;
+            DataContextChanged += (_, _) => Attach(DataContext as TableRow);
+        }
+
+        private void Attach(TableRow? next)
+        {
+            if (row != null) row.PropertyChanged -= Changed;
+            if (cell != null) cell.PropertyChanged -= Changed;
+            row = next;
+            cell = next != null && Index < next.Length ? next[Index] : null;
+            if (row != null) row.PropertyChanged += Changed;
+            if (cell != null) cell.PropertyChanged += Changed;
+            Sync();
+        }
+
+        private void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => Sync();
+
+        private void Sync()
+        {
+            text.Text = cell?.Display ?? "";
+            bool deleted = row?.Deleted == true, inserted = row?.Inserted == true;
+            text.Classes.Set("placeholder", cell != null && (cell.IsNull || cell.IsDefault));
+            text.Classes.Set("deleted", deleted);
+            state.Classes.Set("modified", cell?.Dirty == true && !inserted);
+            Classes.Set("inserted", inserted && !deleted);
+            Classes.Set("deleted", deleted);
+        }
     }
 }

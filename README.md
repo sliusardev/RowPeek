@@ -4,73 +4,56 @@ RowPeek is a desktop database client for everyday work with PostgreSQL, MySQL, a
 
 ## Implemented features
 
-### Connections and database explorer
+### Connections and Database Explorer
 
-- Named, persistent connection profiles for PostgreSQL, MySQL, and SQLite
-- Connection testing before saving a profile
-- Open, disconnect, and edit actions from the connection list and context menu
-- Separate in-memory session per connection profile
-- Schema and table explorer in the left sidebar
-- First-table opening after a connection is established
-- PostgreSQL, MySQL, and SQLite connection-string handling
+- Named, persistent connection profiles for PostgreSQL, MySQL (MariaDB and Percona compatible), and SQLite
+- Connection test, edit, and delete (with confirmation)
+- Optional TLS with server-certificate verification toggle
+- Password prompt when the server rejects the login (passwords are never written to disk)
+- One explorer tree: connection → schema (with table count) → table, with engine icons and a connected indicator
+- Explorer toolbar and context menus: connect/disconnect, refresh, SQL console, edit, delete
+- SQLite: every attached schema is listed
+- Each connection runs its own operations, so a slow query on one server does not block another
 
-### Workspace and tabs
+### Workspace and documents
 
-- Right-side document sidebar for open tables and SQL consoles
-- Flat, file-list presentation matching the left explorer style
-- Readable full-width tab rows, table/SQL icons, active and hover states, and close controls
-- Full tab target in a tooltip when a long name is truncated
-- Sessions preserve their tabs while switching between application settings and the workspace
+- Shared document list on the right for all connections, shown as `table [@connection]` / `console [@connection]`
+- Distinct active and hover states, close button on hover, middle-click and Ctrl+W to close
+- Full target in a tooltip when a name is truncated
 
-### Table browser
+### Table editor (DataGrip layout)
 
+- Icon toolbar: refresh, paging, add row, delete rows, revert, submit, open SQL console, export page to CSV
+- One `WHERE` | `ORDER BY` row; Enter applies, Refresh keeps the current page
+- Column headers with key/column icon, value filter, and sort (ascending → descending → none)
+- Row numbers, monospace cells, numbers right-aligned, muted `<null>` / `<default>`
 - Server-side paging in batches of 100 rows
-- A dedicated `WHERE` filter bar
-- A dedicated `ORDER BY` bar with typed column and direction
-- Sorting from data-grid column headers
-- Visible direction indicators on sortable columns
-- Apply and refresh actions
-- Invalid filters or sorting expressions preserve the currently displayed page
-- Read-only mode for tables without a usable primary key
-
-### Editing
-
-- Inline cell editing
-- Explicit save and discard controls
-- Staged-change count
-- Per-cell dirty-state display
-- Composite-primary-key update targeting
-- Atomic rollback when a concurrent update conflict is detected
-- Separate `NULL` and empty-string values
-- Guarded close/disconnect flow when a table contains unsaved changes
-- Binary and unsupported-key cells remain read-only
+- Safe filter parser: only real columns, bound literals, and whitelisted scalar functions
+- Staged edits, inserts, and deletes with distinct cell/row states; one transaction on submit
+- New rows keep column defaults for cells that were not filled in
+- Composite-primary-key targeting and conflict detection before the first write, with atomic rollback
+- Warning for MySQL tables on non-transactional engines (MyISAM, Aria, MEMORY); zero dates load
+- Separate `NULL` and empty-string values; read-only mode without a primary key
 
 ### SQL console
 
-- SQL editor with syntax highlighting and line numbers
-- Execute all SQL or only the selected text
-- `Ctrl+Enter` / `Command+Enter` execution
-- Result grid with a 100-row display limit
-- Affected-row reporting for non-query commands
+- Syntax highlighting (theme-aware) and line numbers
+- Execute all SQL or only the selected text; `Ctrl+Enter` / `Command+Enter`
+- Shows the last result set that returns columns; affected-row count for commands
 - Cancellation of a running operation
-- Explicit SQL target showing the connection and active table context
-- Autocomplete for SQL keywords and database objects
-- `Ctrl+Space`, letter, and dot-triggered completion
+- Autocomplete for SQL keywords, schemas, tables, and columns (`Ctrl+Space`, letter and dot triggers)
 
 ### Interface and settings
 
-- Dark, JetBrains/DataGrip-inspired visual language
-- English and Ukrainian interface
-- Runtime language switching
+- JetBrains New UI–style dark and light themes, plus "follow system"
+- Every colour is a semantic key in `Themes.axaml`; adding a theme means adding one dictionary
+- English and Ukrainian interface with runtime switching
 - Comfortable and Compact data density
-- Persisted UI settings
-- Branded mountain application and window icon
-- Consistent icon-only table controls with tooltips
-- Status, loading, empty, error, read-only, and unsaved-change states
+- New application icon (window and executable)
 
 ## Tech stack
 
-- .NET 9 (`net9.0`)
+- .NET 10 (`net10.0`)
 - Avalonia UI
 - AvaloniaEdit
 - Avalonia DataGrid
@@ -112,47 +95,40 @@ Optional self-contained Windows publish:
 dotnet publish RowPeek.csproj -c Release -r win-x64 --self-contained true
 ```
 
-`bin/Release/net9.0` is normal SDK build output; `bin/Release/RowPeek` is the user-facing release folder.
+`bin/Release/net10.0` is normal SDK build output; `bin/Release/RowPeek` is the user-facing release folder.
 
 ## Validation
 
-Run the focused integration check:
-
 ```bash
+# SQLite (in memory)
 dotnet run -c Release --project tests/EditorCheck/EditorCheck.csproj
+# plus live MySQL/MariaDB/Percona and PostgreSQL servers (creates and drops rowpeek_check)
+dotnet run -c Release --project tests/EditorCheck/EditorCheck.csproj -- --engines
 ```
 
-The check covers:
-
-- inline editing and staging
-- `Save changes` and `Discard`
-- typed `WHERE`
-- typed `ORDER BY` in both directions
-- invalid query conditions preserving the displayed page
-- column-header sorting
-- composite-primary-key updates
-- concurrent-write conflict detection and atomic rollback
-- SQL `NULL` versus empty strings
-- read-only behavior without a primary key
+Server settings for `--engines`: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROWPEEK_PG_HOST/PORT/USER/PASSWORD/DATABASE` (defaults: `127.0.0.1`, `root` / `postgres`, empty password). See `SPEC.md` for the full list of covered behaviour.
 
 ## Code map
 
-- `MainWindow.axaml`, `MainWindow.cs` - workspace shell, sidebars, sessions, connection actions, document tabs
-- `DataPage.cs` - table paging, filters, sorting, inline editing, save/discard, conflict handling
+- `MainWindow.axaml`, `MainWindow.cs` - workspace shell, Database Explorer, per-connection sessions and operations, document list, settings
+- `Themes.axaml`, `AppTheme.cs` - semantic colour palette (dark/light) and theme switching
+- `Dialogs.cs` - confirmation and password dialogs
+- `DataPage.cs` - table toolbar, filters, sorting, value filter, staged edit/insert/delete, conflict handling, CSV export
 - `DataViews.cs` - SQL editor, completion, result grid, SQL execution
-- `TableSql.cs` - primary-key discovery, predicates, quoted identifiers, save operations
+- `TableSql.cs` - primary keys, storage-engine transactions, filter parser, value formatting, row/cell model
 - `ProfileDialog.cs` - connection profile editor and connection test
 - `Profile.cs` - profile model and provider-specific connection creation
 - `ProfileStore.cs` - profile persistence in local application data
-- `UiSettings.cs` - persisted interface density settings
-- `ButtonIcons.cs` - shared button icons
+- `UiSettings.cs` - persisted density and theme
+- `ButtonIcons.cs` - shared stroke icons and toolbar buttons
 - `Lang.cs`, `Locales/uk.json` - runtime localization
-- `tests/EditorCheck/Program.cs` - focused integration behavior check
+- `tests/EditorCheck/Program.cs` - SQLite integration check; `EngineCheck.cs` - live MySQL/PostgreSQL check (`-- --engines`)
 - `SPEC.md` - product specification and implementation status
 
 ## Current limitations
 
 - SSH tunneling is not connected to profile opening yet
+- MariaDB and Percona Server use the MySQL code path but have not been run through `--engines` yet
 - Database dump export is not implemented
 - Table truncate/clear is not implemented
 - Password storage is currently session-oriented rather than a secure credential-vault integration

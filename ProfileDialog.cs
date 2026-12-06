@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
-using Avalonia.Styling;
 
 namespace RowPeek;
 
@@ -14,7 +13,7 @@ internal sealed class ProfileDialog : Window
         Width = 430;
         Height = 660;
         MinHeight = 420;
-        RequestedThemeVariant = ThemeVariant.Dark;
+        this.Res(BackgroundProperty, "Bg.Panel");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var body = new StackPanel { Spacing = 8, Margin = new Thickness(22) };
         Content = new ScrollViewer { Content = body };
@@ -33,6 +32,12 @@ internal sealed class ProfileDialog : Window
         body.Children.Add(network);
         var remote = new CheckBox { Content = Lang.T("Remote server (TLS)"), IsChecked = original?.Remote ?? false };
         network.Children.Add(remote);
+        var verify = new CheckBox { Content = Lang.T("Verify server certificate"), IsChecked = original?.VerifyServer ?? true,
+            Margin = new Thickness(24, 0, 0, 0) };
+        void SyncVerify() => verify.IsEnabled = remote.IsChecked == true;
+        SyncVerify();
+        remote.IsCheckedChanged += (_, _) => SyncVerify();
+        network.Children.Add(verify);
         var host = Field(network, Lang.T("Host"), original?.Host ?? "127.0.0.1");
         var port = Field(network, Lang.T("Port"), (original?.Port ?? 3306).ToString());
         var user = Field(network, Lang.T("User"), original?.User ?? "root");
@@ -67,7 +72,7 @@ internal sealed class ProfileDialog : Window
         };
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         body.Children.Add(error);
-        var save = new Button { Content = Lang.T("Save connection") };
+        var save = new Button { Content = Lang.T("Save connection"), Classes = { "primary" } };
 
         Profile? ReadProfile(bool requireName)
         {
@@ -80,7 +85,7 @@ internal sealed class ProfileDialog : Window
             { error.Text = Lang.T("Check the host, user, and port (1–65535)."); return null; }
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
-                kind != Engine.SQLite && remote.IsChecked == true) { Password = password.Text ?? "" };
+                kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false) { Password = password.Text ?? "" };
         }
         var test = new Button { Content = Lang.T("Test connection") };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { test, save } };
@@ -92,6 +97,7 @@ internal sealed class ProfileDialog : Window
         foreach (var field in new[] { name, host, port, user, password, database, file })
             field.TextChanged += (_, _) => ClearFeedback();
         remote.IsCheckedChanged += (_, _) => ClearFeedback();
+        verify.IsCheckedChanged += (_, _) => ClearFeedback();
         engine.SelectionChanged += (_, _) => ClearFeedback();
         save.Click += (_, _) => { if (ReadProfile(true) is { } profile) Close(profile); };
 

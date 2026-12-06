@@ -22,7 +22,7 @@ internal static class TableSql
         using var cmd = db.CreateCommand();
         var name = Parameter(cmd, table.Table).ParameterName;
         if (profile.Engine == Engine.SQLite)
-            cmd.CommandText = $"SELECT name FROM pragma_table_info({name}) WHERE pk > 0 ORDER BY pk";
+            cmd.CommandText = $"SELECT name FROM pragma_table_info({name}, {Parameter(cmd, table.Schema).ParameterName}) WHERE pk > 0 ORDER BY pk";
         else
         {
             var schema = Parameter(cmd, table.Schema).ParameterName;
@@ -41,14 +41,33 @@ internal static class TableSql
         return keys.ToArray();
     }
 
+    /// False for MySQL/MariaDB/Percona tables on storage engines without transactions (MyISAM, Aria, MEMORY, …).
+    public static async Task<bool> Transactional(DbConnection db, Profile profile, TableName table, CancellationToken token)
+    {
+        if (profile.Engine != Engine.MySQL) return true;
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT e.TRANSACTIONS FROM information_schema.TABLES t
+            JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE
+            WHERE t.TABLE_SCHEMA = {Parameter(cmd, table.Schema).ParameterName} AND t.TABLE_NAME = {Parameter(cmd, table.Table).ParameterName}
+            """;
+        return await cmd.ExecuteScalarAsync(token) is not string support || support.Equals("YES", StringComparison.OrdinalIgnoreCase);
+    }
+
     // Accept predicates over visible columns. Identifiers are re-quoted and string literals bound.
     private static readonly Regex Tokens = new("""\G(?:\s+|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_$]*|<>|!=|>=|<=|[()=<>+*/%,-])""");
     private static readonly HashSet<string> Operators = new(StringComparer.OrdinalIgnoreCase)
-        { "AND", "OR", "NOT", "IS", "NULL", "LIKE", "ILIKE", "IN", "BETWEEN", "TRUE", "FALSE" };
+        { "AND", "OR", "NOT", "IS", "NULL", "LIKE", "ILIKE", "IN", "BETWEEN", "TRUE", "FALSE",
+          "CURRENT_DATE", "CURRENT_TIMESTAMP" };
+    // Side-effect-free scalar functions allowed in filters when followed by "(".
+    private static readonly HashSet<string> Functions = new(StringComparer.OrdinalIgnoreCase)
+        { "LOWER", "UPPER", "LENGTH", "CHAR_LENGTH", "TRIM", "LTRIM", "RTRIM", "COALESCE", "NULLIF", "ABS", "ROUND",
+          "SUBSTR", "SUBSTRING", "REPLACE", "DATE", "YEAR", "MONTH", "DAY", "NOW" };
 
     public static string Predicate(DbCommand cmd, Profile profile, string input, string[] columns)
     {
         var words = new List<string>();
+        bool glue = false; // MySQL resolves built-ins only when "(" follows the name without a space
         for (int i = 0; i < input.Length;)
         {
             var match = Tokens.Match(input, i);
@@ -56,8 +75,10 @@ internal static class TableSql
             string word = match.Value;
             i += word.Length;
             if (char.IsWhiteSpace(word[0])) continue;
+            if (glue && word == "(") { words[^1] += "("; glue = false; continue; }
             if (word[0] == '\'') word = Parameter(cmd, word[1..^1].Replace("''", "'")).ParameterName;
             else if (Operators.Contains(word)) word = word.ToUpperInvariant();
+            else if (Functions.Contains(word) && NextIsParenthesis(input, i)) { word = word.ToUpperInvariant(); glue = true; }
             else if (char.IsLetter(word[0]) || word[0] is '_' or '"' or '`')
             {
                 if (word[0] is '"' or '`') word = word[1..^1].Replace(new string(word[0], 2), word[0].ToString());
@@ -69,29 +90,98 @@ internal static class TableSql
         }
         return string.Join(" ", words);
     }
+
+    private static bool NextIsParenthesis(string input, int i)
+    {
+        while (i < input.Length && char.IsWhiteSpace(input[i])) i++;
+        return i < input.Length && input[i] == '(';
+    }
+
+    public static string Format(object v) => v switch
+    {
+        DBNull => "", byte[] bytes => $"[{bytes.Length} B]", DateTime date => date.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture).TrimEnd('.'),
+        DateTimeOffset date => date.ToString("o"), DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        MySqlConnector.MySqlDateTime my => my.IsValidDateTime ? Format(my.GetDateTime()) : "0000-00-00 00:00:00",
+        bool b => b ? "true" : "false",
+        _ => Convert.ToString(v, CultureInfo.InvariantCulture) ?? ""
+    };
+
+    /// Formatter for a result column; DATE columns drop the midnight time part.
+    public static Func<object, string> FormatterFor(string dataTypeName) =>
+        dataTypeName.Equals("date", StringComparison.OrdinalIgnoreCase)
+            ? v => v switch
+            {
+                DateTime d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                MySqlConnector.MySqlDateTime { IsValidDateTime: false } => "0000-00-00",
+                MySqlConnector.MySqlDateTime my => my.GetDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                _ => Format(v)
+            }
+            : Format;
+
+    public static bool IsNumeric(Type? type) => type != null && (Nullable.GetUnderlyingType(type) ?? type) is var t
+        && (t == typeof(byte) || t == typeof(sbyte) || t == typeof(short) || t == typeof(ushort) || t == typeof(int) || t == typeof(uint)
+            || t == typeof(long) || t == typeof(ulong) || t == typeof(float) || t == typeof(double) || t == typeof(decimal));
+
+    /// Converts edited text to a parameter value for a column of the given CLR type.
+    public static object ToParameter(string? text, Type? type)
+    {
+        if (text == null) return DBNull.Value;
+        if (type == typeof(bool))
+            return text.Trim() switch { "1" => true, "0" => false, var t => bool.Parse(t) };
+        return text;
+    }
 }
 
-internal sealed class TableCell(object original, Action changed) : System.ComponentModel.INotifyPropertyChanged
+/// One grid row: its cells plus staged insert/delete state.
+internal sealed class TableRow : System.ComponentModel.INotifyPropertyChanged
 {
-    private static string Format(object v) => v switch
+    public TableRow(TableCell[] cells, bool inserted) { Cells = cells; Inserted = inserted; }
+    public TableCell[] Cells { get; }
+    public bool Inserted { get; }
+    private bool deleted;
+    public bool Deleted
     {
-        DBNull => "", byte[] bytes => $"[{bytes.Length} B]", DateTime date => date.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture),
-        DateTimeOffset date => date.ToString("o"), _ => Convert.ToString(v, CultureInfo.InvariantCulture) ?? ""
-    };
+        get => deleted;
+        set { if (deleted == value) return; deleted = value; PropertyChanged?.Invoke(this, new(null)); }
+    }
+    public TableCell this[int index] => Cells[index];
+    public int Length => Cells.Length;
+    public bool Changed => Inserted || Deleted || Cells.Any(c => c.Dirty);
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+}
+
+internal sealed class TableCell(object original, Action changed, bool inserted = false, Func<object, string>? formatter = null)
+    : System.ComponentModel.INotifyPropertyChanged
+{
+    private readonly Func<object, string> format = formatter ?? TableSql.Format;
     public object Original { get; private set; } = original;
-    public string? Value { get; private set; } = original is DBNull ? null : Format(original);
-    public bool Dirty => Value != (Original is DBNull ? null : Format(Original));
+    public string? Value { get; private set; } = original is DBNull ? null : (formatter ?? TableSql.Format)(original);
+    /// Set once the user assigns a value; new rows only insert assigned cells so defaults still apply.
+    public bool Assigned { get; private set; }
+    public bool Inserted { get; } = inserted;
+    public bool Dirty => Inserted ? Assigned : Value != (Original is DBNull ? null : format(Original));
     public bool IsNull => Value == null;
-    public string Display => Value ?? "NULL";
+    public bool IsDefault => Inserted && !Assigned;
+    public string Display => IsDefault ? "<default>" : Value ?? "<null>";
     public string Text { get => Value ?? ""; set => Set(value); }
     public void Set(string? value)
     {
-        if (Value == value) return;
+        if (Value == value && (Assigned || !Inserted)) return;
         Value = value;
+        Assigned = true;
+        PropertyChanged?.Invoke(this, new(null));
+        changed();
+    }
+    /// Returns a cell of a new row to the unassigned state, so the column default applies again.
+    public void ResetToDefault()
+    {
+        if (!Inserted) return;
+        Value = null;
+        Assigned = false;
         PropertyChanged?.Invoke(this, new(null));
         changed();
     }
     public void Accept() { Original = (object?)Value ?? DBNull.Value; PropertyChanged?.Invoke(this, new(null)); }
-    public void Undo() => Set(Original is DBNull ? null : Format(Original));
+    public void Undo() => Set(Original is DBNull ? null : format(Original));
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 }

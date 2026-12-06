@@ -1,0 +1,109 @@
+<!--
+  RowPeek colour themes. Every colour in the UI comes from these semantic keys;
+  code and styles reference them with DynamicResource, so a new theme is one more
+  dictionary with the same keys (see UiSettings.Themes).
+-->
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Color x:Key="SystemAccentColor">#3574F0</Color>
+ <CornerRadius x:Key="ControlCornerRadius">4</CornerRadius>
+ <CornerRadius x:Key="OverlayCornerRadius">6</CornerRadius>
+ <ResourceDictionary.ThemeDictionaries>
+
+  <!-- Dark: JetBrains "New UI" dark palette -->
+  <ResourceDictionary x:Key="Dark">
+   <SolidColorBrush x:Key="Bg.Window" Color="#1E1F22"/>
+   <SolidColorBrush x:Key="Bg.Panel" Color="#2B2D30"/>
+   <SolidColorBrush x:Key="Bg.Editor" Color="#1E1F22"/>
+   <SolidColorBrush x:Key="Bg.Footer" Color="#26282B"/>
+   <SolidColorBrush x:Key="Bg.Hover" Color="#393B40"/>
+   <SolidColorBrush x:Key="Bg.Selected" Color="#2E436E"/>
+   <SolidColorBrush x:Key="Bg.SelectedInactive" Color="#393B40"/>
+   <SolidColorBrush x:Key="Bg.Input" Color="#1E1F22"/>
+   <SolidColorBrush x:Key="Border.Divider" Color="#1E1F22"/>
+   <SolidColorBrush x:Key="Border.Subtle" Color="#393B40"/>
+   <SolidColorBrush x:Key="Border.Control" Color="#4E5157"/>
+   <SolidColorBrush x:Key="Border.Focus" Color="#3574F0"/>
+   <SolidColorBrush x:Key="Text.Primary" Color="#DFE1E5"/>
+   <SolidColorBrush x:Key="Text.Secondary" Color="#9DA0A8"/>
+   <SolidColorBrush x:Key="Text.Muted" Color="#6F737A"/>
+   <SolidColorBrush x:Key="Text.Warning" Color="#E5C07B"/>
+   <SolidColorBrush x:Key="Text.Error" Color="#F75464"/>
+   <SolidColorBrush x:Key="Text.OnAccent" Color="#FFFFFF"/>
+   <SolidColorBrush x:Key="Accent" Color="#3574F0"/>
+   <SolidColorBrush x:Key="Accent.Hover" Color="#4682FA"/>
+   <SolidColorBrush x:Key="Danger" Color="#C94F4F"/>
+   <SolidColorBrush x:Key="Danger.Hover" Color="#DB5C5C"/>
+   <SolidColorBrush x:Key="Icon.Default" Color="#CED0D6"/>
+   <SolidColorBrush x:Key="Icon.Column" Color="#8C96A3"/>
+   <SolidColorBrush x:Key="Icon.Key" Color="#D9A343"/>
+   <SolidColorBrush x:Key="Icon.Schema" Color="#C7A563"/>
+   <SolidColorBrush x:Key="Icon.Table" Color="#6F9FD8"/>
+   <SolidColorBrush x:Key="Icon.Console" Color="#A9B7C6"/>
+   <SolidColorBrush x:Key="Engine.PostgreSQL" Color="#6A9FD8"/>
+   <SolidColorBrush x:Key="Engine.MySQL" Color="#E3A14A"/>
+   <SolidColorBrush x:Key="Engine.SQLite" Color="#7EC3C9"/>
+   <SolidColorBrush x:Key="Status.Connected" Color="#5FB865"/>
+   <SolidColorBrush x:Key="Status.Idle" Color="#6F737A"/>
+   <SolidColorBrush x:Key="Cell.Modified" Color="#2B3A56"/>
+   <SolidColorBrush x:Key="Row.Inserted" Color="#273C2B"/>
+   <SolidColorBrush x:Key="Row.Deleted" Color="#472A2C"/>
+   <SolidColorBrush x:Key="Grid.Header" Color="#2B2D30"/>
+   <SolidColorBrush x:Key="Grid.Lines" Color="#2F3134"/>
+   <Color x:Key="Syntax.Keyword">#CF8E6D</Color>
+   <Color x:Key="Syntax.Literal">#6AAB73</Color>
+   <Color x:Key="Syntax.Numeric">#2AACB8</Color>
+   <Color x:Key="Syntax.Comment">#7A7E85</Color>
+  </ResourceDictionary>
+
+  <!-- Light: JetBrains "New UI" light palette -->
+  <ResourceDictionary x:Key="Light">
+   <SolidColorBrush x:Key="Bg.Window" Color="#FFFFFF"/>
+   <SolidColorBrush x:Key="Bg.Panel" Color="#F7F8FA"/>
+   <SolidColorBrush x:Key="Bg.Editor" Color="#FFFFFF"/>
+   <SolidColorBrush x:Key="Bg.Footer" Color="#F2F3F5"/>
+   <SolidColorBrush x:Key="Bg.Hover" Color="#E8EAED"/>
+   <SolidColorBrush x:Key="Bg.Selected" Color="#D5E1FF"/>
+   <SolidColorBrush x:Key="Bg.SelectedInactive" Color="#DFE1E5"/>
+   <SolidColorBrush x:Key="Bg.Input" Color="#FFFFFF"/>
+   <SolidColorBrush x:Key="Border.Divider" Color="#EBECF0"/>
+   <SolidColorBrush x:Key="Border.Subtle" Color="#EBECF0"/>
+   <SolidColorBrush x:Key="Border.Control" Color="#C9CCD6"/>
+   <SolidColorBrush x:Key="Border.Focus" Color="#3574F0"/>
+   <SolidColorBrush x:Key="Text.Primary" Color="#1F2023"/>
+   <SolidColorBrush x:Key="Text.Secondary" Color="#6C707E"/>
+   <SolidColorBrush x:Key="Text.Muted" Color="#8C8F99"/>
+   <SolidColorBrush x:Key="Text.Warning" Color="#A86F00"/>
+   <SolidColorBrush x:Key="Text.Error" Color="#D52D3A"/>
+   <SolidColorBrush x:Key="Text.OnAccent" Color="#FFFFFF"/>
+   <SolidColorBrush x:Key="Accent" Color="#3574F0"/>
+   <SolidColorBrush x:Key="Accent.Hover" Color="#3369D6"/>
+   <SolidColorBrush x:Key="Danger" Color="#D24C4C"/>
+   <SolidColorBrush x:Key="Danger.Hover" Color="#BC3F3F"/>
+   <SolidColorBrush x:Key="Icon.Default" Color="#6C707E"/>
+   <SolidColorBrush x:Key="Icon.Column" Color="#818594"/>
+   <SolidColorBrush x:Key="Icon.Key" Color="#C88A15"/>
+   <SolidColorBrush x:Key="Icon.Schema" Color="#A6823A"/>
+   <SolidColorBrush x:Key="Icon.Table" Color="#3D74C4"/>
+   <SolidColorBrush x:Key="Icon.Console" Color="#6C707E"/>
+   <SolidColorBrush x:Key="Engine.PostgreSQL" Color="#336791"/>
+   <SolidColorBrush x:Key="Engine.MySQL" Color="#C77E1A"/>
+   <SolidColorBrush x:Key="Engine.SQLite" Color="#2F8A93"/>
+   <SolidColorBrush x:Key="Status.Connected" Color="#3E8F45"/>
+   <SolidColorBrush x:Key="Status.Idle" Color="#A8ABB3"/>
+   <SolidColorBrush x:Key="Cell.Modified" Color="#DCE6FB"/>
+   <SolidColorBrush x:Key="Row.Inserted" Color="#E2F2E3"/>
+   <SolidColorBrush x:Key="Row.Deleted" Color="#FBE3E3"/>
+   <SolidColorBrush x:Key="Grid.Header" Color="#F7F8FA"/>
+   <SolidColorBrush x:Key="Grid.Lines" Color="#EBECF0"/>
+   <Color x:Key="Syntax.Keyword">#0033B3</Color>
+   <Color x:Key="Syntax.Literal">#067D17</Color>
+   <Color x:Key="Syntax.Numeric">#1750EB</Color>
+   <Color x:Key="Syntax.Comment">#8C8C8C</Color>
+  </ResourceDictionary>
+ </ResourceDictionary.ThemeDictionaries>
+
+ <x:Double x:Key="DataGridRowSelectedBackgroundOpacity">1</x:Double>
+ <x:Double x:Key="DataGridRowSelectedHoveredBackgroundOpacity">1</x:Double>
+ <x:Double x:Key="DataGridRowSelectedUnfocusedBackgroundOpacity">1</x:Double>
+ <x:Double x:Key="DataGridRowSelectedHoveredUnfocusedBackgroundOpacity">1</x:Double>
+</ResourceDictionary>

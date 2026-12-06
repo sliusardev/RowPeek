@@ -8,7 +8,8 @@ namespace RowPeek;
 
 internal enum Engine { MySQL, PostgreSQL, SQLite }
 
-internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host, int Port, string User, string Database, bool Remote)
+internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host, int Port, string User, string Database, bool Remote,
+    bool VerifyServer = true)
 {
     [JsonIgnore] public string Password { get; set; } = "";
     [JsonIgnore] public string Endpoint => Engine == Engine.SQLite ? Database : $"{Host}:{Port}/{Database}";
@@ -27,9 +28,13 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
             var options = new MySqlConnectionStringBuilder
             {
                 Server = Host, Port = checked((uint)Port), UserID = User,
-                Password = Password, Database = Database, ConnectionTimeout = 5
+                Password = Password, Database = Database, ConnectionTimeout = 5,
+                // Found rows (not changed rows) keep the one-row conflict check valid when a value is set to itself.
+                UseAffectedRows = false,
+                // Legacy MySQL/MariaDB data may hold 0000-00-00; read it as MySqlDateTime instead of failing the page.
+                AllowZeroDateTime = true
             };
-            if (Remote) options.SslMode = MySqlSslMode.VerifyFull;
+            if (Remote) options.SslMode = VerifyServer ? MySqlSslMode.VerifyFull : MySqlSslMode.Required;
             return new MySqlConnection(options.ConnectionString);
         }
 
@@ -37,20 +42,55 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         {
             Host = Host, Port = Port, Username = User, Database = Database, Timeout = 5
         };
-        if (Remote) pg.SslMode = SslMode.VerifyFull;
+        if (Remote) pg.SslMode = VerifyServer ? SslMode.VerifyFull : SslMode.Require;
         if (Password.Length > 0)
             pg.Password = Password;
         return new NpgsqlConnection(pg.ConnectionString);
     }
 
-    public string TablesQuery => Engine == Engine.SQLite
-        ? "SELECT 'main', name FROM main.sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name"
-        : """
-        SELECT table_schema, table_name FROM information_schema.tables
-        WHERE table_type = 'BASE TABLE'
-          AND table_schema NOT IN ('information_schema','pg_catalog','performance_schema','mysql','sys')
-        ORDER BY table_schema, table_name
-        """;
+    public async Task<List<TableName>> Tables(DbConnection db, CancellationToken token)
+    {
+        var result = new List<TableName>();
+        using var cmd = db.CreateCommand();
+        if (Engine == Engine.SQLite)
+        {
+            cmd.CommandText = "SELECT name FROM pragma_database_list WHERE name <> 'temp' ORDER BY seq";
+            var schemas = new List<string>();
+            using (var reader = await cmd.ExecuteReaderAsync(token))
+                while (await reader.ReadAsync(token)) schemas.Add(reader.GetString(0));
+            foreach (var schema in schemas)
+            {
+                using var list = db.CreateCommand();
+                list.CommandText = $"SELECT name FROM {Quote(schema)}.sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name";
+                using var reader = await list.ExecuteReaderAsync(token);
+                while (await reader.ReadAsync(token)) result.Add(new TableName(schema, reader.GetString(0)));
+            }
+            return result;
+        }
+        cmd.CommandText = """
+            SELECT table_schema, table_name FROM information_schema.tables
+            WHERE table_type = 'BASE TABLE'
+              AND table_schema NOT IN ('information_schema','pg_catalog','performance_schema','mysql','sys')
+            ORDER BY table_schema, table_name
+            """;
+        using (var reader = await cmd.ExecuteReaderAsync(token))
+            while (await reader.ReadAsync(token))
+            {
+                string schema = reader.GetString(0);
+                if (Engine == Engine.MySQL && Database.Length > 0 && !schema.Equals(Database, StringComparison.OrdinalIgnoreCase)) continue;
+                result.Add(new TableName(schema, reader.GetString(1)));
+            }
+        return result;
+    }
+
+    /// True when the server rejected the login and a (different) password may help.
+    public static bool IsAuthFailure(Exception ex) => ex switch
+    {
+        MySqlException my => my.ErrorCode == MySqlErrorCode.AccessDenied,
+        PostgresException pg => pg.SqlState is "28P01" or "28000",
+        NpgsqlException np => np.Message.Contains("password", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
 
     public string Quote(string identifier)
     {

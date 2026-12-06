@@ -13,6 +13,7 @@ using AvaloniaEdit.Editing;
 using AvaloniaEdit;
 using AvaloniaEdit.Highlighting;
 using AvaloniaEdit.Highlighting.Xshd;
+using Avalonia.Controls.Templates;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -26,16 +27,14 @@ internal sealed class ResultGrid : DataGrid
         IsReadOnly = true;
         CanUserResizeColumns = true;
         CanUserSortColumns = false;
+        CanUserReorderColumns = false;
         GridLinesVisibility = DataGridGridLinesVisibility.All;
-        HeadersVisibility = DataGridHeadersVisibility.Column;
-        FontSize = 13;
-        RowHeight = 28;
+        HeadersVisibility = DataGridHeadersVisibility.All;
+        RowHeaderWidth = 44;
         AutoGenerateColumns = false;
-        Background = Brush.Parse("#2B2D30");
-        HorizontalGridLinesBrush = Brush.Parse("#45494F");
-        VerticalGridLinesBrush = Brush.Parse("#45494F");
-        ColumnHeaderHeight = 32;
+        SelectionMode = DataGridSelectionMode.Extended;
         BorderThickness = new Thickness(0);
+        FontFamily = DataPage.Mono;
         ApplyDensity();
     }
 
@@ -43,22 +42,59 @@ internal sealed class ResultGrid : DataGrid
     {
         RowHeight = UiSettings.Compact ? 24 : 28;
         FontSize = UiSettings.Compact ? 12 : 13;
-        ColumnHeaderHeight = UiSettings.Compact ? 30 : 32;
+        ColumnHeaderHeight = UiSettings.Compact ? 28 : 32;
     }
 
-    public async Task<(string[] Names, int Count, bool More)> Display(DbDataReader reader, CancellationToken token)
+    /// Shows 1-based row numbers in the row header, shifted by the current page offset.
+    public void NumberRows(Func<int> offset) => LoadingRow += (_, e) => e.Row.Header = new TextBlock
+    {
+        Text = (offset() + e.Row.Index + 1).ToString(), Classes = { "rowNumber" }, FontFamily = DataPage.Mono,
+        Width = RowHeaderWidth - 14, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0)
+    };
+
+    public void Clear()
+    {
+        Columns.Clear();
+        ItemsSource = null;
+    }
+
+    public async Task<(int Count, bool More)> Display(DbDataReader reader, CancellationToken token)
     {
         var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
-        var rows = new List<List<string>>();
+        var formats = Enumerable.Range(0, names.Length).Select(i => TableSql.FormatterFor(reader.GetDataTypeName(i))).ToArray();
+        var numeric = Enumerable.Range(0, names.Length).Select(i => TableSql.IsNumeric(reader.GetFieldType(i))).ToArray();
+        var rows = new List<string?[]>();
         while (rows.Count < 100 && await reader.ReadAsync(token))
-            rows.Add(Enumerable.Range(0, names.Length).Select(i => reader.IsDBNull(i) ? "NULL" :
-                reader.GetValue(i) is byte[] bytes ? $"[{bytes.Length} B]" : reader.GetValue(i).ToString() ?? "").ToList());
+            rows.Add(Enumerable.Range(0, names.Length).Select(i => reader.IsDBNull(i) ? null : formats[i](reader.GetValue(i))).ToArray());
         bool more = rows.Count == 100 && await reader.ReadAsync(token);
         Columns.Clear();
         for (int i = 0; i < names.Length; i++)
-            Columns.Add(new DataGridTextColumn { Header = names[i], Binding = new Binding($"[{i}]"), MinWidth = 92 });
+        {
+            int index = i;
+            var align = numeric[i] ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            Columns.Add(new DataGridTemplateColumn
+            {
+                Header = new TextBlock { Text = names[i], FontFamily = DataPage.Mono, FontSize = FontSize, VerticalAlignment = VerticalAlignment.Center },
+                MinWidth = 70,
+                CellTemplate = new FuncDataTemplate<string?[]>((_, _) =>
+                {
+                    var text = new TextBlock
+                    {
+                        Classes = { "cellText" }, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = align,
+                        TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 420, Margin = new Thickness(6, 0)
+                    };
+                    text.DataContextChanged += (_, _) =>
+                    {
+                        string? value = text.DataContext is string?[] row && index < row.Length ? row[index] : null;
+                        text.Text = value ?? "<null>";
+                        text.Classes.Set("placeholder", value == null);
+                    };
+                    return text;
+                })
+            });
+        }
         ItemsSource = rows;
-        return (names, rows.Count, more);
+        return (rows.Count, more);
     }
 }
 
@@ -66,7 +102,11 @@ internal sealed class ConsolePage : Grid
 {
     private readonly HashSet<string> completions = new(StringComparer.OrdinalIgnoreCase);
     private CompletionWindow? completionWindow;
-    private readonly TextBlock completionStatus = new() { VerticalAlignment = VerticalAlignment.Center };
+    private bool completionsLoaded;
+    private readonly TextBlock completionStatus = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(0, 0, 10, 0) };
+    private readonly Profile profile;
+    private readonly DbConnection db;
+    private readonly Func<Func<CancellationToken, Task>, Task> work;
     private static readonly string[] SqlKeywords =
     [
         "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "RIGHT", "INNER", "ON",
@@ -78,30 +118,45 @@ internal sealed class ConsolePage : Grid
 
     public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work)
     {
-        RowDefinitions = new RowDefinitions("Auto,Auto,*,4,*");
-        var execute = new Button { [!Button.ContentProperty] = Lang.Label("Run SQL"), Margin = new Thickness(8, 4) };
-        ButtonIcons.Set(execute, ButtonIcons.Run);
-        var target = new TextBlock { VerticalAlignment = VerticalAlignment.Center, [!TextBlock.TextProperty] = Lang.Live(() =>
+        this.profile = profile;
+        this.db = db;
+        this.work = work;
+        RowDefinitions = new RowDefinitions("Auto,*,Auto,*");
+        var execute = ButtonIcons.Tool("Run SQL", ButtonIcons.Run);
+        execute.Classes.Add("run");
+        var target = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(8, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis, [!TextBlock.TextProperty] = Lang.Live(() =>
             activeTable == null
                 ? Lang.T("SQL target: connection {0}", profile.Name)
                 : Lang.T("SQL target: connection {0} · table {1}.{2}", profile.Name, activeTable.Schema, activeTable.Table)) };
-        var message = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        var message = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(10, 0) };
         completionStatus.Bind(TextBlock.TextProperty, Lang.Label("SQL hints: Ctrl+Space"));
-        Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { execute, target, message } });
-        SetRow(completionStatus, 1);
-        completionStatus.Margin = new Thickness(10, 0, 0, 4);
-        completionStatus.Foreground = Brush.Parse("#A5B9CD");
-        Children.Add(completionStatus);
-        var editor = new TextEditor { Text = "SELECT 1 AS result;", ShowLineNumbers = true, FontSize = 15,
-            FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"), Padding = new Thickness(8) };
-        using var syntax = typeof(ConsolePage).Assembly.GetManifestResourceStream("RowPeek.Sql.xshd")!;
-        using var xml = XmlReader.Create(syntax);
-        editor.SyntaxHighlighting = HighlightingLoader.Load(xml, HighlightingManager.Instance);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
+        DockPanel.SetDock(right, Dock.Right);
+        var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
+            Children = { execute, ButtonIcons.Separator(), target } };
+        Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
+        var editor = new TextEditor { Text = "SELECT 1 AS result;", ShowLineNumbers = true, FontSize = 14,
+            FontFamily = DataPage.Mono, Padding = new Thickness(8) };
+        editor.Res(TextEditor.BackgroundProperty, "Bg.Editor").Res(TextEditor.ForegroundProperty, "Text.Primary")
+            .Res(TextEditor.LineNumbersForegroundProperty, "Text.Muted");
+        using (var syntax = typeof(ConsolePage).Assembly.GetManifestResourceStream("RowPeek.Sql.xshd")!)
+        using (var xml = XmlReader.Create(syntax))
+            editor.SyntaxHighlighting = HighlightingLoader.Load(xml, HighlightingManager.Instance);
+        void ApplySyntaxColors()
+        {
+            foreach (var name in new[] { "Keyword", "Literal", "Numeric", "Comment" })
+                if (editor.SyntaxHighlighting.GetNamedColor(name) is { } color)
+                    color.Foreground = new SimpleHighlightingBrush(AppTheme.ColorOf(this, "Syntax." + name));
+            editor.TextArea.TextView.Redraw();
+        }
+        AttachedToVisualTree += (_, _) => ApplySyntaxColors();
+        ActualThemeVariantChanged += (_, _) => ApplySyntaxColors();
         editor.TextArea.TextEntered += (_, e) =>
         {
             if (string.IsNullOrEmpty(e.Text)) return;
             if (e.Text == "." || (e.Text.Length == 1 && char.IsLetter(e.Text[0])))
-                OpenCompletion(editor);
+                _ = OpenCompletion(editor, false);
         };
         editor.TextArea.TextEntering += (_, e) =>
         {
@@ -109,38 +164,51 @@ internal sealed class ConsolePage : Grid
             if (!char.IsLetterOrDigit(e.Text[0]) && e.Text[0] != '_')
                 completionWindow.CompletionList.RequestInsertion(e);
         };
-        editor.AddHandler(KeyDownEvent, (_, e) =>
+        editor.AddHandler(KeyDownEvent, async (_, e) =>
         {
             if (e.Key == Key.Space && e.KeyModifiers.HasFlag(KeyModifiers.Control))
             {
                 e.Handled = true;
-                OpenCompletion(editor);
+                await OpenCompletion(editor, true);
             }
         }, RoutingStrategies.Bubble);
-        SetRow(editor, 2);
+        SetRow(editor, 1);
         Children.Add(editor);
-        var split = new GridSplitter { ResizeDirection = GridResizeDirection.Rows, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
-        SetRow(split, 3);
+        var split = new GridSplitter { ResizeDirection = GridResizeDirection.Rows, ResizeBehavior = GridResizeBehavior.PreviousAndNext, Height = 1 };
+        split.Res(GridSplitter.BackgroundProperty, "Border.Divider");
+        SetRow(split, 2);
         Children.Add(split);
         var results = new ResultGrid();
+        results.NumberRows(() => 0);
         void ApplyDensity() => results.ApplyDensity();
-        ApplyDensity();
-        UiSettings.Changed += ApplyDensity;
+        AttachedToVisualTree += (_, _) => { UiSettings.Changed += ApplyDensity; ApplyDensity(); };
         DetachedFromVisualTree += (_, _) => UiSettings.Changed -= ApplyDensity;
-        SetRow(results, 4);
+        SetRow(results, 3);
         Children.Add(results);
         foreach (var keyword in SqlKeywords) completions.Add(keyword);
-        _ = LoadDbCompletions(profile, db, work);
+        _ = LoadDbCompletions();
         Task Execute() => work(async token =>
         {
             using var cmd = db.CreateCommand();
             cmd.CommandText = string.IsNullOrEmpty(editor.SelectedText) ? editor.Text : editor.SelectedText;
             using var reader = await cmd.ExecuteReaderAsync(token);
-            var result = await results.Display(reader, token);
-            bool affected = reader.FieldCount == 0;
-            int changed = reader.RecordsAffected;
-            message.Bind(TextBlock.TextProperty, Lang.Live(() => affected ? Lang.T("Affected rows: {0}", changed) :
-                Lang.T("Rows shown: {0}", result.Count) + (result.More ? Lang.T(" · limit 100") : "")));
+            // Show the last result set that returns columns; statements without columns only add to the affected count.
+            (int Count, bool More)? shown = null;
+            int sets = 0;
+            do
+            {
+                if (reader.FieldCount > 0) { shown = await results.Display(reader, token); sets++; }
+            } while (await reader.NextResultAsync(token));
+            if (shown == null) results.Clear();
+            int changed = Math.Max(0, reader.RecordsAffected);
+            message.Bind(TextBlock.TextProperty, Lang.Live(() =>
+            {
+                if (shown is not { } r) return Lang.T("Affected rows: {0}", changed);
+                string text = Lang.T("Rows shown: {0}", r.Count) + (r.More ? Lang.T(" · limit 100") : "");
+                if (sets > 1) text += Lang.T(" · last of {0} result sets", sets);
+                if (changed > 0) text += " · " + Lang.T("Affected rows: {0}", changed);
+                return text;
+            }));
         });
         execute.Click += async (_, _) => await Execute();
         AddHandler(KeyDownEvent, async (_, e) =>
@@ -148,9 +216,11 @@ internal sealed class ConsolePage : Grid
             if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
             { e.Handled = true; await Execute(); }
         }, RoutingStrategies.Tunnel);
+        left.Children.Add(message);
     }
 
-    private async Task LoadDbCompletions(Profile profile, DbConnection db, Func<Func<CancellationToken, Task>, Task> work)
+    /// Loads identifiers once; if the session was busy the load is retried on the next completion request.
+    private async Task LoadDbCompletions()
     {
         await work(async token =>
         {
@@ -158,19 +228,14 @@ internal sealed class ConsolePage : Grid
             using var cmd = db.CreateCommand();
             if (profile.Engine == Engine.SQLite)
             {
-                cmd.CommandText = "SELECT name FROM main.sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name";
-                using var tableReader = await cmd.ExecuteReaderAsync(token);
-                var tables = new List<string>();
-                while (await tableReader.ReadAsync(token))
-                    tables.Add(tableReader.GetString(0));
-                words.AddRange(tables);
-                foreach (var table in tables)
+                foreach (var table in await profile.Tables(db, token))
                 {
+                    words.Add(table.Table);
                     using var col = db.CreateCommand();
-                    col.CommandText = $"PRAGMA table_info({profile.Quote(table)})";
+                    col.CommandText = $"SELECT name FROM pragma_table_info({TableSql.Parameter(col, table.Table).ParameterName}, {TableSql.Parameter(col, table.Schema).ParameterName})";
                     using var colReader = await col.ExecuteReaderAsync(token);
                     while (await colReader.ReadAsync(token))
-                        words.Add(colReader.GetString(1));
+                        words.Add(colReader.GetString(0));
                 }
             }
             else
@@ -191,12 +256,15 @@ internal sealed class ConsolePage : Grid
                 }
             }
             foreach (var word in words.Where(w => w.Length > 0)) completions.Add(word);
+            completionsLoaded = true;
             completionStatus.Bind(TextBlock.TextProperty, Lang.Label("SQL hints ready · Ctrl+Space"));
         });
     }
 
-    private void OpenCompletion(TextEditor editor)
+    /// Database identifiers are retried only on an explicit Ctrl+Space, never on every typed letter.
+    private async Task OpenCompletion(TextEditor editor, bool explicitRequest)
     {
+        if (!completionsLoaded && explicitRequest) await LoadDbCompletions();
         completionWindow?.Close();
         completionWindow = new CompletionWindow(editor.TextArea);
         var list = completionWindow.CompletionList.CompletionData;
