@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace RowPeek;
 
 internal enum LogKind { Statement, Info, Warning, Error, Success }
@@ -27,38 +29,82 @@ internal sealed class LogOperation(string title, string connection)
     /// Cancels the operation while it runs; cleared when it finishes.
     public Action? Stop { get; set; }
 
+    /// Collapses every whitespace run to one space, trims both ends and cuts the result to at most
+    /// <paramref name="max"/> chars (plus "…" when cut). Single forward scan; stops once the cut is certain.
     public static string OneLine(string sql, int max = 200)
     {
-        var text = string.Join(' ', sql.Split((char[])['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));
-        return text.Length <= max ? text : text[..max] + "…";
+        var sb = new StringBuilder(Math.Min(sql.Length, max + 1));
+        bool pendingSpace = false;
+        foreach (char c in sql)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                if (sb.Length > 0) pendingSpace = true;
+                continue;
+            }
+            if (pendingSpace)
+            {
+                pendingSpace = false;
+                sb.Append(' ');
+                if (sb.Length > max) break;
+            }
+            sb.Append(c);
+            if (sb.Length > max) break;
+        }
+        if (sb.Length <= max) return sb.ToString();
+
+        sb.Length = max;
+        // Do not leave a lone high surrogate at the cut.
+        if (max > 0 && char.IsHighSurrogate(sb[max - 1])) sb.Length--;
+        sb.Append('…');
+        return sb.ToString();
     }
 
     public LogEntry[] Entries() { lock (gate) return [.. entries]; }
 
-    public void Add(LogKind kind, string text) => Append(new LogEntry(DateTime.Now, kind, text));
+    public void Add(LogKind kind, string text)
+    {
+        lock (gate) AppendLocked(new LogEntry(DateTime.Now, kind, text));
+    }
 
     public void Statement(string sql, TimeSpan duration, long? rows, long? line = null)
     {
-        lock (gate) Statements++;
-        Append(new LogEntry(DateTime.Now, LogKind.Statement, OneLine(sql), duration, rows, line));
+        var entry = new LogEntry(DateTime.Now, LogKind.Statement, OneLine(sql), duration, rows, line);
+        lock (gate)
+        {
+            Statements++;
+            AppendLocked(entry);
+        }
     }
 
     public void Error(string message, string? sql = null, long? line = null)
     {
-        lock (gate) Errors++;
         string text = sql == null ? message : $"{message} · {OneLine(sql, 120)}";
-        Append(new LogEntry(DateTime.Now, LogKind.Error, text, null, null, line));
+        var entry = new LogEntry(DateTime.Now, LogKind.Error, text, null, null, line);
+        lock (gate)
+        {
+            Errors++;
+            AppendLocked(entry);
+        }
     }
 
     public void Report(double? progress, string? summary)
     {
-        lock (gate) { Progress = progress; Summary = summary; Version++; }
+        lock (gate)
+        {
+            if (State != OperationState.Running) return;
+            Progress = progress;
+            Summary = summary;
+            Version++;
+        }
     }
 
+    /// First finish wins: once the operation is no longer Running, later calls are ignored.
     public void Finish(OperationState state, string? summary = null)
     {
         lock (gate)
         {
+            if (State != OperationState.Running) return;
             State = state;
             Finished = DateTime.Now;
             if (summary != null) Summary = summary;
@@ -68,22 +114,26 @@ internal sealed class LogOperation(string title, string connection)
         }
     }
 
-    private void Append(LogEntry entry)
+    /// Requires <c>gate</c> to be held by the caller.
+    private void AppendLocked(LogEntry entry)
     {
-        lock (gate)
+        Version++;
+        bool error = entry.Kind == LogKind.Error;
+        if (error && keptErrors >= OperationLog.MaxErrors) { Trimmed++; return; }
+        entries.Add(entry);
+        if (error) keptErrors++; else kept++;
+        if (kept <= OperationLog.MaxEntries) return;
+        // Drop the oldest non-error entries in one pass (amortised), keeping every stored error.
+        int drop = Math.Max(1, OperationLog.MaxEntries / 5), removed = 0, write = 0;
+        for (int read = 0; read < entries.Count; read++)
         {
-            Version++;
-            bool error = entry.Kind == LogKind.Error;
-            if (error && keptErrors >= OperationLog.MaxErrors) { Trimmed++; return; }
-            entries.Add(entry);
-            if (error) keptErrors++; else kept++;
-            if (kept <= OperationLog.MaxEntries) return;
-            // Drop the oldest non-error entries in one pass (amortised), keeping every stored error.
-            int drop = Math.Max(1, OperationLog.MaxEntries / 5), removed = 0;
-            entries.RemoveAll(e => e.Kind != LogKind.Error && removed < drop && ++removed > 0);
-            kept -= removed;
-            Trimmed += removed;
+            var e = entries[read];
+            if (removed < drop && e.Kind != LogKind.Error) { removed++; continue; }
+            entries[write++] = e;
         }
+        entries.RemoveRange(write, entries.Count - write);
+        kept -= removed;
+        Trimmed += removed;
     }
 }
 

@@ -37,6 +37,37 @@ public class OperationLogTests
     }
 
     [Fact]
+    public void OneLine_collapses_whitespace_runs_on_long_multiline_input()
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < 20000; i++) sb.Append("word").Append(i % 3 == 0 ? "\r\n\t  " : " \t").Append(' ');
+        string input = sb.ToString();
+
+        string text = LogOperation.OneLine(input);
+
+        Assert.Equal(201, text.Length);
+        Assert.EndsWith("…", text);
+        Assert.DoesNotContain("  ", text);
+        Assert.DoesNotContain('\n', text);
+        Assert.DoesNotContain('\t', text);
+        Assert.StartsWith("word word word word", text);
+        Assert.Equal("word word", LogOperation.OneLine(" \r\n word \t\t word \n\n "));
+    }
+
+    [Fact]
+    public void OneLine_does_not_leave_a_lone_high_surrogate_at_the_cut()
+    {
+        // 199 chars then a surrogate pair: the kept 200 chars would end in a high surrogate.
+        string input = new string('x', 199) + "\U0001F600" + "tail";
+
+        string text = LogOperation.OneLine(input, 200);
+
+        Assert.Equal(199 + "…".Length, text.Length);
+        Assert.False(char.IsHighSurrogate(text[^2]));
+        Assert.EndsWith("…", text);
+    }
+
+    [Fact]
     public void Old_entries_are_trimmed_but_errors_are_kept()
     {
         var op = new OperationLog().Start("import", "c");
@@ -69,6 +100,48 @@ public class OperationLogTests
         Assert.Equal(OperationState.Succeeded, op.State);
         Assert.Equal("done", op.Summary);
         Assert.True(op.Version > before);
+        Assert.Null(op.Stop);
+    }
+
+    [Fact]
+    public void Report_after_Finish_does_not_change_Progress_or_Summary()
+    {
+        var op = new OperationLog().Start("t", "c");
+        op.Finish(OperationState.Succeeded, "done");
+        int version = op.Version;
+        op.Report(0.5, "half way");
+        Assert.Null(op.Progress);
+        Assert.Equal("done", op.Summary);
+        Assert.Equal(version, op.Version);
+    }
+
+    [Fact]
+    public void Second_Finish_does_not_change_State()
+    {
+        var op = new OperationLog().Start("t", "c");
+        op.Finish(OperationState.Succeeded, "first");
+        op.Finish(OperationState.Failed, "second");
+        Assert.Equal(OperationState.Succeeded, op.State);
+        Assert.Equal("first", op.Summary);
+    }
+
+    [Fact]
+    public void Error_with_sql_stores_the_sql_text_in_the_entry()
+    {
+        var op = new OperationLog().Start("t", "c");
+        op.Error("syntax error", "SELECT\n   *  FROM users");
+        var entry = Assert.Single(op.Entries());
+        Assert.Equal(LogKind.Error, entry.Kind);
+        Assert.Equal("syntax error · SELECT * FROM users", entry.Text);
+        Assert.Equal(1, op.Errors);
+    }
+
+    [Fact]
+    public void Finish_clears_Stop()
+    {
+        var op = new OperationLog().Start("t", "c");
+        op.Stop = () => { };
+        op.Finish(OperationState.Cancelled);
         Assert.Null(op.Stop);
     }
 
