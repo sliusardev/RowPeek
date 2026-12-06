@@ -1,0 +1,122 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Platform.Storage;
+using Avalonia.Styling;
+
+namespace RowPeek;
+
+internal sealed class ProfileDialog : Window
+{
+    public ProfileDialog(Profile? original)
+    {
+        Title = original == null ? Lang.T("New connection") : Lang.T("Connection settings");
+        Width = 430;
+        Height = 660;
+        MinHeight = 420;
+        RequestedThemeVariant = ThemeVariant.Dark;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        var body = new StackPanel { Spacing = 8, Margin = new Thickness(22) };
+        Content = new ScrollViewer { Content = body };
+        TextBox Field(StackPanel parent, string label, string value)
+        {
+            parent.Children.Add(new TextBlock { Text = label });
+            var input = new TextBox { Text = value };
+            parent.Children.Add(input);
+            return input;
+        }
+        var name = Field(body, Lang.T("Connection name"), original?.Name ?? "");
+        body.Children.Add(new TextBlock { Text = Lang.T("Database engine") });
+        var engine = new ComboBox { ItemsSource = Enum.GetValues<Engine>(), SelectedItem = original?.Engine ?? Engine.MySQL, HorizontalAlignment = HorizontalAlignment.Stretch };
+        body.Children.Add(engine);
+        var network = new StackPanel { Spacing = 5 };
+        body.Children.Add(network);
+        var remote = new CheckBox { Content = Lang.T("Remote server (TLS)"), IsChecked = original?.Remote ?? false };
+        network.Children.Add(remote);
+        var host = Field(network, Lang.T("Host"), original?.Host ?? "127.0.0.1");
+        var port = Field(network, Lang.T("Port"), (original?.Port ?? 3306).ToString());
+        var user = Field(network, Lang.T("User"), original?.User ?? "root");
+        var password = Field(network, Lang.T("Password · this session only"), original?.Password ?? "");
+        password.PasswordChar = '●';
+        var database = Field(network, Lang.T("Database"), original?.Database ?? "");
+        var local = new StackPanel { Spacing = 6 };
+        body.Children.Add(local);
+        var file = Field(local, Lang.T("SQLite file"), original?.Engine == Engine.SQLite ? original.Database : "");
+        var browse = new Button { Content = Lang.T("Browse…") };
+        local.Children.Add(browse);
+        browse.Click += async (_, _) =>
+        {
+            var paths = await StorageProvider.OpenFilePickerAsync(new() { Title = Lang.T("Open SQLite database") });
+            if (paths.FirstOrDefault()?.TryGetLocalPath() is string path) file.Text = path;
+        };
+        void ShowFields()
+        {
+            local.IsVisible = Equals(engine.SelectedItem, Engine.SQLite);
+            network.IsVisible = !local.IsVisible;
+        }
+        ShowFields();
+        engine.SelectionChanged += (_, _) =>
+        {
+            ShowFields();
+            if (!network.IsVisible) return;
+            bool mysql = Equals(engine.SelectedItem, Engine.MySQL);
+            port.Text = mysql ? "3306" : "5432";
+            user.Text = mysql ? "root" : "postgres";
+            database.Text = mysql ? "" : "postgres";
+            password.Text = "";
+        };
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        body.Children.Add(error);
+        var save = new Button { Content = Lang.T("Save connection") };
+
+        Profile? ReadProfile(bool requireName)
+        {
+            var kind = (Engine)engine.SelectedItem!;
+            int number = 0;
+            if (requireName && string.IsNullOrWhiteSpace(name.Text)) { error.Text = Lang.T("Enter a connection name."); return null; }
+            if (kind == Engine.SQLite && !File.Exists(file.Text)) { error.Text = Lang.T("Select an existing file."); return null; }
+            if (kind != Engine.SQLite && (string.IsNullOrWhiteSpace(host.Text) || string.IsNullOrWhiteSpace(user.Text)
+                || !int.TryParse(port.Text, out number) || number is < 1 or > 65535))
+            { error.Text = Lang.T("Check the host, user, and port (1–65535)."); return null; }
+            return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
+                number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
+                kind != Engine.SQLite && remote.IsChecked == true) { Password = password.Text ?? "" };
+        }
+        var test = new Button { Content = Lang.T("Test connection") };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { test, save } };
+        ButtonIcons.Set(test, ButtonIcons.Check);
+        ButtonIcons.Set(save, ButtonIcons.Save);
+        ButtonIcons.Set(browse, ButtonIcons.Folder);
+        body.Children.Add(actions);
+        void ClearFeedback() => error.Text = "";
+        foreach (var field in new[] { name, host, port, user, password, database, file })
+            field.TextChanged += (_, _) => ClearFeedback();
+        remote.IsCheckedChanged += (_, _) => ClearFeedback();
+        engine.SelectionChanged += (_, _) => ClearFeedback();
+        save.Click += (_, _) => { if (ReadProfile(true) is { } profile) Close(profile); };
+
+        CancellationTokenSource? pending = null;
+        Closed += (_, _) => pending?.Cancel();
+        test.Click += async (_, _) =>
+        {
+            if (ReadProfile(false) is not { } profile) return;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            pending = timeout;
+            body.IsEnabled = false;
+            error.Text = Lang.T("Testing connection…");
+            try
+            {
+                using var db = profile.CreateConnection();
+                await db.OpenAsync(timeout.Token);
+                using var command = db.CreateCommand();
+                command.CommandText = profile.Engine == Engine.SQLite ? "SELECT 1 FROM pragma_schema_version" : "SELECT 1";
+                if (Convert.ToInt32(await command.ExecuteScalarAsync(timeout.Token)) != 1)
+                    throw new InvalidOperationException(Lang.T("Unexpected test result."));
+                error.Text = Lang.T("Connected successfully.");
+            }
+            catch (OperationCanceledException) { error.Text = Lang.T("Connection test cancelled or timed out."); }
+            catch (Exception ex) { error.Text = Lang.T("Connection failed: {0}", ex.Message); }
+            finally { pending = null; body.IsEnabled = true; }
+        };
+    }
+}

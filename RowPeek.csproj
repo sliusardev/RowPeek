@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ApplicationIcon>Assets\rowpeek.ico</ApplicationIcon>
+    <Nullable>enable</Nullable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.AvaloniaEdit" Version="11.3.0" />
+    <InternalsVisibleTo Include="RowPeek.EditorCheck" />
+    <EmbeddedResource Include="Sql.xshd" />
+    <EmbeddedResource Include="Locales/*.json" WithCulture="false" />
+    <AvaloniaResource Include="Assets\rowpeek.ico" />
+    <AvaloniaResource Include="Assets\rowpeek-icon.png" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.7" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.12" />
+    <PackageReference Include="Npgsql" Version="9.0.4" />
+    <PackageReference Include="MySqlConnector" Version="3.0.0" />
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
+  </ItemGroup>
+</Project>

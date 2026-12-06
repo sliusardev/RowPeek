@@ -1,0 +1,12 @@
+<SyntaxDefinition name="SQL" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+ <Color name="Keyword" foreground="#BCAAF6" fontWeight="bold"/>
+ <Color name="Literal" foreground="#A6DCC0"/>
+ <Color name="Numeric" foreground="#F1BD89"/>
+ <Color name="Comment" foreground="#8C9EAB"/>
+ <RuleSet ignoreCase="true">
+  <Span color="Comment" begin="--"/><Span color="Comment" begin="/\*" end="\*/" multiline="true"/>
+  <Span color="Literal" begin="'" end="'" multiline="true"/>
+  <Rule color="Numeric">\b[0-9]+(\.[0-9]+)?\b</Rule>
+  <Keywords color="Keyword"><Word>SELECT</Word><Word>FROM</Word><Word>WHERE</Word><Word>AS</Word><Word>AND</Word><Word>OR</Word><Word>NOT</Word><Word>IN</Word><Word>IS</Word><Word>NULL</Word><Word>TRUE</Word><Word>FALSE</Word><Word>JOIN</Word><Word>LEFT</Word><Word>RIGHT</Word><Word>INNER</Word><Word>ON</Word><Word>GROUP</Word><Word>BY</Word><Word>ORDER</Word><Word>ASC</Word><Word>DESC</Word><Word>LIMIT</Word><Word>OFFSET</Word><Word>UPDATE</Word><Word>INSERT</Word><Word>INTO</Word><Word>DELETE</Word><Word>SET</Word><Word>VALUES</Word><Word>DISTINCT</Word><Word>COUNT</Word><Word>WITH</Word><Word>HAVING</Word></Keywords>
+ </RuleSet>
+</SyntaxDefinition>

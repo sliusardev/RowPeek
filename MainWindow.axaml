@@ -1,0 +1,140 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="using:RowPeek" x:Class="RowPeek.MainWindow" x:ClassModifier="internal"
+ Title="RowPeek" Width="1180" Height="780" MinWidth="860" MinHeight="580"
+ RequestedThemeVariant="Dark" Background="#2B2D30" Foreground="#DFE1E5" FontSize="13">
+ <Window.Styles>
+  <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+  <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"/>
+  <Style Selector="TextBlock.caption"><Setter Property="Foreground" Value="#9DA3AA"/><Setter Property="FontSize" Value="12"/></Style>
+  <Style Selector="TextBlock.heading"><Setter Property="Foreground" Value="#F0F1F2"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="14"/></Style>
+  <Style Selector="TextBox, ComboBox"><Setter Property="Background" Value="#3A3D41"/><Setter Property="BorderBrush" Value="#55595E"/><Setter Property="BorderThickness" Value="1"/></Style>
+  <Style Selector="Button">
+   <Setter Property="CornerRadius" Value="6"/>
+   <Setter Property="Padding" Value="11,6"/>
+   <Setter Property="MinHeight" Value="30"/>
+   <Setter Property="Background" Value="#43474D"/>
+   <Setter Property="BorderBrush" Value="#5A6067"/>
+   <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="Button:pointerover"><Setter Property="Background" Value="#4C5158"/></Style>
+  <Style Selector="Button:pressed"><Setter Property="Background" Value="#555B63"/></Style>
+  <Style Selector="Button:disabled"><Setter Property="Opacity" Value="0.62"/></Style>
+  <Style Selector="Button.ghost"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/></Style>
+  <Style Selector="Button.iconToolbar"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="#00000000"/><Setter Property="BorderThickness" Value="1"/><Setter Property="MinHeight" Value="22"/><Setter Property="Padding" Value="4,2"/><Setter Property="CornerRadius" Value="4"/></Style>
+  <Style Selector="Button.iconToolbar:pointerover"><Setter Property="Background" Value="#464B53"/><Setter Property="BorderBrush" Value="#5A6067"/></Style>
+  <Style Selector="Button.columnHeader"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="2,0"/><Setter Property="MinHeight" Value="18"/></Style>
+  <Style Selector="Button.columnHeader:pointerover"><Setter Property="Background" Value="#3A4047"/></Style>
+  <Style Selector="Button.iconOnly"><Setter Property="Width" Value="32"/><Setter Property="Padding" Value="6,4"/><Setter Property="HorizontalContentAlignment" Value="Center"/></Style>
+  <Style Selector="Button.tabClose"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="MinHeight" Value="14"/><Setter Property="Height" Value="14"/><Setter Property="Width" Value="14"/><Setter Property="Padding" Value="0"/><Setter Property="FontSize" Value="10"/><Setter Property="Opacity" Value="0.88"/></Style>
+  <Style Selector="Button.tabClose:pointerover"><Setter Property="Background" Value="#5A6067"/></Style>
+  <Style Selector="Button.profileAction"><Setter Property="Width" Value="22"/><Setter Property="MinHeight" Value="20"/><Setter Property="Padding" Value="2"/></Style>
+  <Style Selector="TabItem">
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="Padding" Value="12,5,8,5"/>
+   <Setter Property="MinHeight" Value="30"/>
+   <Setter Property="Margin" Value="0"/>
+   <Setter Property="Background" Value="#00000000"/>
+   <Setter Property="Foreground" Value="#C8CED6"/>
+   <Setter Property="BorderBrush" Value="#00000000"/>
+   <Setter Property="Template"><ControlTemplate><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0" Padding="{TemplateBinding Padding}"><ContentPresenter Content="{TemplateBinding Header}" VerticalAlignment="Center"/></Border></ControlTemplate></Setter>
+  </Style>
+  <Style Selector="TabItem:selected"><Setter Property="Background" Value="#42464D"/><Setter Property="BorderBrush" Value="#42464D"/><Setter Property="Foreground" Value="#F0F2F4"/></Style>
+  <Style Selector="TabItem:pointerover"><Setter Property="Background" Value="#383C42"/></Style>
+  <Style Selector="TabControl"><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/></Style>
+  <Style Selector="TabControl > TabStrip"><Setter Property="Background" Value="#272A2E"/><Setter Property="Width" Value="260"/><Setter Property="Padding" Value="6,8,6,8"/></Style>
+  <Style Selector="ListBoxItem"><Setter Property="MinHeight" Value="30"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="8,4"/><Setter Property="CornerRadius" Value="5"/></Style>
+  <Style Selector="ListBoxItem:selected"><Setter Property="Background" Value="#2E4C69"/><Setter Property="BorderBrush" Value="#66AFE9"/><Setter Property="BorderThickness" Value="1"/></Style>
+  <Style Selector="Button.primary"><Setter Property="Background" Value="#4E94CE"/><Setter Property="Foreground" Value="#F7FBFF"/><Setter Property="BorderBrush" Value="#79B8EB"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <Style Selector="Button.primary:pointerover"><Setter Property="Background" Value="#5BA1DA"/></Style>
+  <Style Selector="Button.navBack"><Setter Property="Background" Value="#3F4A57"/><Setter Property="BorderBrush" Value="#687382"/><Setter Property="Foreground" Value="#F0F3F7"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="12,5"/></Style>
+  <Style Selector="DataGridColumnHeader"><Setter Property="Background" Value="#3A3D41"/><Setter Property="Foreground" Value="#C8D1DA"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <Style Selector="DataGridRow:nth-child(even)"><Setter Property="Background" Value="#31353A"/></Style>
+  <Style Selector="DataGridRow:pointerover"><Setter Property="Background" Value="#3A414A"/></Style>
+  <Style Selector="DataGridRow:selected"><Setter Property="Background" Value="#2E4C69"/></Style>
+  <Style Selector="DataGridCell:current"><Setter Property="BorderBrush" Value="#66AFE9"/><Setter Property="BorderThickness" Value="1"/></Style>
+  <Style Selector="TreeViewItem"><Setter Property="FontSize" Value="13"/><Setter Property="MinHeight" Value="28"/></Style>
+  <Style Selector="TreeViewItem:pointerover"><Setter Property="Background" Value="#3A414A"/></Style>
+  <Style Selector="TreeViewItem:selected"><Setter Property="Background" Value="#2E4C69"/></Style>
+ </Window.Styles>
+ <Grid RowDefinitions="54,*,Auto">
+  <Border Background="#2B2D30" BorderBrush="#4C5055" BorderThickness="0,0,0,1" Padding="18,0">
+   <DockPanel><Button DockPanel.Dock="Left" Name="backToWorkspace" IsVisible="{Binding IsVisible, ElementName=settingsPage}" VerticalAlignment="Center" Margin="0,0,14,0" Classes="navBack" Content="{local:Tr 'Back to workspace'}" ToolTip.Tip="Esc"/>
+    <Button Name="settingsButton" DockPanel.Dock="Right" VerticalAlignment="Center" Classes="ghost" ToolTip.Tip="{local:Tr 'Application settings'}" Content="{local:Tr Settings}"/><StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+    <Border CornerRadius="6" Background="#7A3F68" Width="24" Height="24">
+     <PathIcon Width="16" Height="16" Foreground="#FFD9EC" Data="M1,14 L7,5 L10,9 L13,7 L19,14 Z M1,16 H19"/>
+    </Border>
+    <TextBlock Text="RowPeek" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    <Border Background="#5B5F64" Width="1" Height="18" Margin="5,0"/>
+    <TextBlock Name="workspaceTitle" Text="{local:Tr 'Workspace'}" Classes="caption" VerticalAlignment="Center"/>
+   </StackPanel></DockPanel>
+  </Border>
+  <Grid Name="workspace" Grid.Row="1" ColumnDefinitions="278,3,*">
+   <Border Background="#2B2D30" BorderBrush="#4C5055" BorderThickness="0,0,1,0">
+   <Grid RowDefinitions="Auto,Auto,*" MinWidth="228">
+    <StackPanel Margin="12,10,12,8" Spacing="8" Name="form">
+     <DockPanel><Button DockPanel.Dock="Right" Name="addProfile" Content="{local:Tr Add}" ToolTip.Tip="{local:Tr 'New connection'}" AutomationProperties.Name="{local:Tr 'New connection'}"/><TextBlock Text="{local:Tr Connections}" Classes="heading" VerticalAlignment="Center"/></DockPanel>
+     <Border Background="#31343A" BorderBrush="#50555D" BorderThickness="1" CornerRadius="10" Padding="6">
+     <ListBox Name="profiles" MaxHeight="190" Background="Transparent">
+      <ListBox.ContextMenu>
+       <ContextMenu>
+        <MenuItem Name="profileConnectItem" Header="{local:Tr Connect}"/>
+        <MenuItem Name="profileEditItem" Header="{local:Tr 'Edit profile'}"/>
+       </ContextMenu>
+      </ListBox.ContextMenu>
+      <ListBox.ItemTemplate><DataTemplate><Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+       <StackPanel>
+        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Classes="caption" Text="{Binding Engine}"/>
+       </StackPanel>
+       <Button Grid.Column="1" Classes="ghost,profileAction" Tag="edit" ToolTip.Tip="{local:Tr 'Edit profile'}">
+        <PathIcon Width="12" Height="12" Foreground="#C5CDD8" Data="M4,20 L5,15 16,4 20,8 9,19 Z M14,6 L18,10"/>
+       </Button>
+      </Grid></DataTemplate></ListBox.ItemTemplate>
+     </ListBox></Border>
+    </StackPanel>
+    <Border Grid.Row="1" Margin="0,4,0,0" BorderBrush="#4C5055" BorderThickness="0,1,0,1" Padding="12,9,12,8">
+     <TextBlock Classes="heading" Text="{local:Tr 'Database explorer'}"/>
+    </Border>
+    <Border Grid.Row="2" Margin="8,8,8,10" CornerRadius="10" Background="#31343A" BorderBrush="#50555D" BorderThickness="1">
+    <Grid><TreeView Name="tree" Margin="5"/><TextBlock Name="treeHint" Classes="caption" Margin="14,8" TextWrapping="Wrap" Text="{local:Tr 'Connect to browse schemas.'}"/></Grid>
+    </Border>
+   </Grid>
+   </Border>
+   <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="#4C5055"/>
+   <Grid Grid.Column="2" RowDefinitions="36,*">
+    <Border Background="#2B2D30" BorderBrush="#4C5055" BorderThickness="0,0,0,1" Padding="14,0"><Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+     <TextBlock Name="paneTitle" Classes="heading" VerticalAlignment="Center" Text="{local:Tr 'Data browser'}"/>
+     <Button Name="console" Grid.Column="1" IsEnabled="False" VerticalAlignment="Center" ToolTip.Tip="{local:Tr 'Open SQL console'}" Content="SQL"/>
+     <Button Grid.Column="2" Name="cancel" Content="{local:Tr 'Cancel query'}" IsVisible="False" Margin="6,0,0,0" VerticalAlignment="Center"/>
+    </Grid></Border>
+    <ContentControl Grid.Row="1" Name="documents" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    <TextBlock Grid.Row="1" Name="hint" Text="{local:Tr 'Create or open a connection.'}" Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+   </Grid>
+  </Grid>
+  <Grid Name="settingsPage" Grid.Row="1" IsVisible="False" Background="#2B2D30" ColumnDefinitions="260,*,24">
+   <Border Background="#2F3338" Padding="16,16" BorderBrush="#4C5055" BorderThickness="0,0,1,0">
+    <StackPanel Spacing="18">
+
+     <TextBlock Classes="heading" Text="{local:Tr 'Application settings'}"/>
+     <Border Padding="10,7" CornerRadius="4" Background="#3A3D41"><TextBlock Text="{local:Tr General}"/></Border>
+    </StackPanel>
+   </Border>
+   <StackPanel Grid.Column="1" MaxWidth="660" Margin="34,30,0,0" Spacing="15" HorizontalAlignment="Stretch">
+    <TextBlock Text="{local:Tr General}" FontSize="24" FontWeight="SemiBold"/>
+    <Border BorderBrush="#4C5055" BorderThickness="0,1,0,1" Padding="0,18">
+     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="10">
+      <TextBlock Text="{local:Tr 'Interface language'}" VerticalAlignment="Center" FontWeight="SemiBold"/>
+      <ComboBox Grid.Column="1" Name="language" MinWidth="120" AutomationProperties.Name="{local:Tr 'Interface language'}"/>
+      <TextBlock Grid.Row="1" Text="{local:Tr 'Data density'}" VerticalAlignment="Center" FontWeight="SemiBold"/>
+      <ComboBox Grid.Row="1" Grid.Column="1" Name="densityMode" MinWidth="120"/>
+     </Grid>
+    </Border>
+    <Button Name="saveSettings" Classes="primary" Content="{local:Tr 'Save settings'}"/>
+    <TextBlock Name="settingsFeedback" TextWrapping="Wrap" Foreground="#8EC7FF"/>
+   </StackPanel>
+  </Grid>
+  <Border Grid.Row="2" Background="#2B2D30" Padding="14,7" BorderBrush="#4C5055" BorderThickness="0,1,0,0">
+   <Grid ColumnDefinitions="Auto,*,Auto"><Ellipse Name="signal" Width="7" Height="7" Fill="#8B97A4"/><TextBlock Grid.Column="1" Name="status" Text="{local:Tr 'No connection'}" Margin="8,0" TextWrapping="Wrap" FontSize="12"/><TextBlock Grid.Column="2" Text="Ctrl + Enter" Classes="caption" Margin="12,0,0,0"/></Grid>
+  </Border>
+ </Grid>
+</Window>
