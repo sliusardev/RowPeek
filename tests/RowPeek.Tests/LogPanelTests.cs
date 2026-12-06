@@ -72,4 +72,30 @@ public class LogPanelTests
         Assert.True(window.logPanel.IsOpen);
         window.Close();
     }
+
+    [Fact]
+    public void A_NaN_log_height_in_the_settings_file_falls_back_to_220()
+    {
+        string path = Path.Combine(AppPaths.DataDirectory, "log-height.txt");
+        try
+        {
+            File.WriteAllText(path, "NaN");
+            Assert.Equal(220, UiSettings.LoadLogHeight());
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void SaveLog_clamps_the_height_to_2000()
+    {
+        bool openBefore = UiSettings.LogOpen;
+        double heightBefore = UiSettings.LogHeight;
+        try
+        {
+            UiSettings.SaveLog(true, 5000);
+            Assert.Equal(2000, UiSettings.LogHeight);
+            Assert.Equal("2000", File.ReadAllText(Path.Combine(AppPaths.DataDirectory, "log-height.txt")).Trim());
+        }
+        finally { UiSettings.SaveLog(openBefore, heightBefore); }
+    }
 }
