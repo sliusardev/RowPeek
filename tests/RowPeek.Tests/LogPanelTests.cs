@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
@@ -97,5 +98,67 @@ public class LogPanelTests
             Assert.Equal("2000", File.ReadAllText(Path.Combine(AppPaths.DataDirectory, "log-height.txt")).Trim());
         }
         finally { UiSettings.SaveLog(openBefore, heightBefore); }
+    }
+
+    [AvaloniaFact]
+    public void New_entries_are_appended_to_the_same_list()
+    {
+        var log = new OperationLog();
+        var panel = new LogPanel(log);
+        var op = log.Start("import", "c");
+        op.Statement("A", TimeSpan.Zero, 1);
+        panel.Refresh();
+        var source = panel.entries.ItemsSource;
+        op.Statement("B", TimeSpan.Zero, 1);
+        op.Report(0.5, "half");
+        panel.Refresh();
+        Assert.Same(source, panel.entries.ItemsSource);
+        Assert.Equal(["A", "B"], panel.entries.ItemsSource!.Cast<LogEntry>().Select(e => e.Text));
+    }
+
+    [AvaloniaFact]
+    public void Trimming_or_another_operation_rebuilds_the_list()
+    {
+        var log = new OperationLog();
+        var panel = new LogPanel(log);
+        var op = log.Start("import", "c");
+        op.Statement("A", TimeSpan.Zero, 1);
+        panel.Refresh();
+        var source = panel.entries.ItemsSource;
+        for (int i = 0; i < OperationLog.MaxEntries; i++) op.Statement("x", TimeSpan.Zero, 1);
+        panel.Refresh();
+        Assert.NotSame(source, panel.entries.ItemsSource);
+        Assert.Equal(LogKind.Info, panel.entries.ItemsSource!.Cast<LogEntry>().First().Kind);
+
+        var other = log.Start("export", "c");
+        other.Add(LogKind.Info, "only");
+        panel.Open(other);
+        Assert.Equal(["only"], panel.entries.ItemsSource!.Cast<LogEntry>().Select(e => e.Text));
+    }
+
+    [AvaloniaFact]
+    public void The_list_follows_the_tail_only_when_scrolled_to_the_bottom()
+    {
+        var log = new OperationLog();
+        var panel = new LogPanel(log);
+        using var ui = new Ui();
+        ui.Window.Content = panel;
+        panel.Open(null);
+        var op = log.Start("import", "c");
+        for (int i = 0; i < 200; i++) op.Statement($"S{i}", TimeSpan.Zero, 1);
+        panel.Refresh();
+        ui.Window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        ui.Window.UpdateLayout();
+        Assert.True(panel.AtBottom());
+
+        var viewer = panel.entries.GetVisualDescendants().OfType<ScrollViewer>().First();
+        viewer.Offset = new Avalonia.Vector(0, 0);
+        ui.Window.UpdateLayout();
+        Assert.False(panel.AtBottom());
+        op.Statement("late", TimeSpan.Zero, 1);
+        panel.Refresh();
+        ui.Window.UpdateLayout();
+        Assert.Equal(0, viewer.Offset.Y);
     }
 }

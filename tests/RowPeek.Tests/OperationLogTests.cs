@@ -178,4 +178,43 @@ public class OperationLogTests
         })));
         Assert.Equal(4000, op.Statements);
     }
+
+    [Fact]
+    public void Entries_get_increasing_sequence_numbers_and_can_be_read_incrementally()
+    {
+        var op = new OperationLog().Start("import", "c");
+        op.Statement("A", TimeSpan.Zero, 1);
+        op.Add(LogKind.Info, "B");
+        long seen = op.LastSeq;
+        op.Error("C");
+        op.Statement("D", TimeSpan.Zero, null);
+        var all = op.Entries();
+        Assert.Equal(all.Select(e => e.Seq).Order(), all.Select(e => e.Seq));
+        Assert.Equal(["C", "D"], op.EntriesAfter(seen).Select(e => e.Text));
+        Assert.Empty(op.EntriesAfter(op.LastSeq));
+        Assert.Equal(4, op.EntriesAfter(0).Length);
+    }
+
+    [Fact]
+    public void Trimming_counts_resets()
+    {
+        var op = new OperationLog().Start("import", "c");
+        for (int i = 0; i < OperationLog.MaxEntries; i++) op.Statement("x", TimeSpan.Zero, 1);
+        Assert.Equal(0, op.Resets);
+        op.Statement("x", TimeSpan.Zero, 1);
+        Assert.Equal(1, op.Resets);
+        Assert.True(op.EntriesAfter(0).Length <= OperationLog.MaxEntries);
+    }
+
+    [Fact]
+    public void Title_and_summary_are_capped()
+    {
+        var op = new OperationLog().Start(new string('t', 1000), "c");
+        Assert.True(op.Title.Length <= 201);
+        op.Report(0.5, new string('s', 5000));
+        Assert.True(op.Summary!.Length <= 501);
+        op.Finish(OperationState.Failed, "line one\nline two " + new string('f', 5000));
+        Assert.DoesNotContain('\n', op.Summary);
+        Assert.True(op.Summary.Length <= 501);
+    }
 }

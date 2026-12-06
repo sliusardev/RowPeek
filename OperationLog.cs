@@ -5,7 +5,11 @@ namespace RowPeek;
 internal enum LogKind { Statement, Info, Warning, Error, Success }
 internal enum OperationState { Running, Succeeded, Failed, Cancelled }
 
-internal sealed record LogEntry(DateTime Time, LogKind Kind, string Text, TimeSpan? Duration = null, long? Rows = null, long? Line = null);
+internal sealed record LogEntry(DateTime Time, LogKind Kind, string Text, TimeSpan? Duration = null, long? Rows = null, long? Line = null)
+{
+    /// Order of the entry inside its operation (1, 2, …); 0 for rows the panel makes itself.
+    public long Seq { get; init; }
+}
 
 /// One logged operation (drop, import, console run …). Thread-safe: imports write from a worker thread,
 /// the panel reads snapshots on a timer and compares Version.
@@ -14,8 +18,13 @@ internal sealed class LogOperation(string title, string connection)
     private readonly object gate = new();
     private readonly List<LogEntry> entries = [];
     private int kept, keptErrors;
+    private long seq;
 
-    public string Title { get; } = title;
+    public string Title { get; } = OneLine(title, 200);
+    /// Sequence number of the newest stored entry.
+    public long LastSeq { get; private set; }
+    /// Grows each time old entries are dropped, so a reader that appends incrementally knows to start over.
+    public int Resets { get; private set; }
     public string Connection { get; } = connection;
     public DateTime Started { get; } = DateTime.Now;
     public DateTime? Finished { get; private set; }
@@ -62,6 +71,17 @@ internal sealed class LogOperation(string title, string connection)
 
     public LogEntry[] Entries() { lock (gate) return [.. entries]; }
 
+    /// Stored entries newer than <paramref name="after"/>, oldest first.
+    public LogEntry[] EntriesAfter(long after)
+    {
+        lock (gate)
+        {
+            int i = entries.Count;
+            while (i > 0 && entries[i - 1].Seq > after) i--;
+            return entries.GetRange(i, entries.Count - i).ToArray();
+        }
+    }
+
     public void Add(LogKind kind, string text)
     {
         lock (gate) AppendLocked(new LogEntry(DateTime.Now, kind, OneLine(text, 500)));
@@ -94,7 +114,7 @@ internal sealed class LogOperation(string title, string connection)
         {
             if (State != OperationState.Running) return;
             Progress = progress;
-            Summary = summary;
+            Summary = summary == null ? null : OneLine(summary, 500);
             Version++;
         }
     }
@@ -107,7 +127,7 @@ internal sealed class LogOperation(string title, string connection)
             if (State != OperationState.Running) return;
             State = state;
             Finished = DateTime.Now;
-            if (summary != null) Summary = summary;
+            if (summary != null) Summary = OneLine(summary, 500);
             Progress = null;
             Stop = null;
             Version++;
@@ -120,6 +140,8 @@ internal sealed class LogOperation(string title, string connection)
         Version++;
         bool error = entry.Kind == LogKind.Error;
         if (error && keptErrors >= OperationLog.MaxErrors) { Trimmed++; return; }
+        entry = entry with { Seq = ++seq };
+        LastSeq = seq;
         entries.Add(entry);
         if (error) keptErrors++; else kept++;
         if (kept <= OperationLog.MaxEntries) return;
@@ -134,6 +156,7 @@ internal sealed class LogOperation(string title, string connection)
         entries.RemoveRange(write, entries.Count - write);
         kept -= removed;
         Trimmed += removed;
+        Resets++;
     }
 }
 

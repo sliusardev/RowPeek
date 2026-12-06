@@ -5,6 +5,8 @@ using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using System.Collections.ObjectModel;
 
 namespace RowPeek;
 
@@ -21,8 +23,11 @@ internal sealed class LogPanel : DockPanel
         TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Grid body = new() { ColumnDefinitions = new ColumnDefinitions("Auto,1,*") };
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    private int seenLog = -1, seenOp = -1;
+    private int seenLog = -1;
+    private ObservableCollection<LogEntry> rows = [];
     private LogOperation? shownOp;
+    private long shownSeq;
+    private int shownResets = -1;
 
     public bool IsOpen => body.IsVisible;
     public event Action<bool>? OpenChanged;
@@ -49,12 +54,13 @@ internal sealed class LogPanel : DockPanel
         Grid.SetColumn(split, 1); body.Children.Add(split);
         Grid.SetColumn(entries, 2); body.Children.Add(entries);
         Children.Add(body);
+        entries.ItemsSource = rows;
         body.IsVisible = UiSettings.LogOpen;
 
         toggle.Click += (_, _) => SetOpen(!IsOpen);
         clear.Click += (_, _) => { log.ClearFinished(); Refresh(); };
         stop.Click += (_, _) => (operations.SelectedItem as LogOperation)?.Stop?.Invoke();
-        operations.SelectionChanged += (_, _) => { seenOp = -1; Refresh(); };
+        operations.SelectionChanged += (_, _) => Refresh();
         log.Started += op => Dispatcher.UIThread.Post(() => Open(op));
         timer.Tick += (_, _) => Refresh();
         AttachedToVisualTree += (_, _) => timer.Start();
@@ -91,21 +97,50 @@ internal sealed class LogPanel : DockPanel
             operations.SelectedItem = selected is LogOperation s && list.Contains(s) ? s : list.FirstOrDefault();
         }
         var op = operations.SelectedItem as LogOperation;
-        if (op != shownOp || op != null && op.Version != seenOp)
-        {
-            shownOp = op;
-            seenOp = op?.Version ?? -1;
-            var rows = new List<LogEntry>();
-            if (op is { Trimmed: > 0 })
-                rows.Add(new LogEntry(op.Started, LogKind.Info, Lang.T("… {0:N0} earlier entries are not shown", op.Trimmed)));
-            if (op != null) rows.AddRange(op.Entries());
-            entries.ItemsSource = rows;
-            if (rows.Count > 0 && op?.State == OperationState.Running) entries.ScrollIntoView(rows[^1]);
-        }
+        if (op != shownOp || op != null && op.Resets != shownResets) Rebuild(op);
+        else if (op != null && op.LastSeq > shownSeq) Append(op.EntriesAfter(shownSeq));
         stop.IsEnabled = op is { State: OperationState.Running, Stop: not null };
         clear.IsEnabled = log.Operations.Any(o => o.State != OperationState.Running);
         headline.Text = op == null ? "" : $"{op.Title} · {op.Summary ?? StateText(op.State)}";
         headline.Res(TextBlock.ForegroundProperty, Tone(op?.State));
+    }
+
+    /// One collection reset (not thousands of Add events) when the operation changes or old entries were dropped.
+    private void Rebuild(LogOperation? op)
+    {
+        shownOp = op;
+        shownResets = op?.Resets ?? -1;
+        var list = new List<LogEntry>();
+        if (op is { Trimmed: > 0 })
+            list.Add(new LogEntry(op.Started, LogKind.Info, Lang.T("… {0:N0} earlier entries are not shown", op.Trimmed)));
+        var stored = op?.Entries() ?? [];
+        list.AddRange(stored);
+        shownSeq = stored.Length > 0 ? stored[^1].Seq : 0;
+        rows = new ObservableCollection<LogEntry>(list);
+        entries.ItemsSource = rows;
+        if (rows.Count > 0 && op?.State == OperationState.Running) ScrollToEnd();
+    }
+
+    private void Append(LogEntry[] fresh)
+    {
+        if (fresh.Length == 0) return;
+        bool follow = AtBottom();
+        foreach (var e in fresh) rows.Add(e);
+        shownSeq = fresh[^1].Seq;
+        if (follow) ScrollToEnd();
+    }
+
+    /// Scrolls once the new rows are measured; a ScrollIntoView before layout does nothing.
+    private void ScrollToEnd() => Dispatcher.UIThread.Post(() =>
+    {
+        if (rows.Count > 0) entries.ScrollIntoView(rows[^1]);
+    }, DispatcherPriority.Loaded);
+
+    /// True when the entry list shows its last row (or cannot scroll at all).
+    internal bool AtBottom()
+    {
+        var viewer = entries.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        return viewer == null || viewer.Offset.Y + viewer.Viewport.Height >= viewer.Extent.Height - 4;
     }
 
     private static string StateText(OperationState state) => state switch
