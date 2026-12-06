@@ -43,6 +43,12 @@ RowPeek is a desktop database client for everyday work with PostgreSQL, MySQL, a
 - Cancellation of a running operation
 - Autocomplete for SQL keywords, schemas, tables, and columns (`Ctrl+Space`, letter and dot triggers)
 
+### Log panel and object management
+
+- Log panel under the documents: every statement of explorer operations and SQL console runs, with timing, rows, and errors; last 5,000 entries per operation plus up to 1,000 errors
+- Create/attach and drop schemas, drop and empty tables (Ctrl/Shift multi-select, Delete key) with typed-name confirmation
+- Engine-specific SQL (`CASCADE`, `RESTART IDENTITY`, `ATTACH`/`DETACH`) shown before it runs; system schemas are protected
+
 ### Interface and settings
 
 - JetBrains New UI–style dark and light themes, plus "follow system"
@@ -113,6 +119,10 @@ Server settings for live tests: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROW
 - `MainWindow.axaml`, `MainWindow.cs` - workspace shell, Database Explorer, per-connection sessions and operations, document list, settings
 - `Themes.axaml`, `AppTheme.cs` - semantic colour palette (dark/light) and theme switching
 - `Dialogs.cs` - confirmation and password dialogs
+- `OperationLog.cs` - operation and log-entry model with bounded memory
+- `LogPanel.cs` - bottom "Log" panel
+- `SchemaOps.cs` - per-engine SQL for creating/dropping schemas and dropping/emptying tables
+- `ObjectDialogs.cs` - create-schema and drop/empty dialogs with typed-name confirmation
 - `DataPage.cs` - table toolbar, filters, sorting, value filter, staged edit/insert/delete, conflict handling, CSV export
 - `DataViews.cs` - SQL editor, completion, result grid, SQL execution
 - `TableSql.cs` - primary keys, storage-engine transactions, filter parser, value formatting, row/cell model
@@ -131,7 +141,6 @@ Server settings for live tests: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROW
 - SSH tunneling is not connected to profile opening yet
 - MariaDB and Percona Server use the MySQL code path but have not been run through the live tests yet
 - Database dump export is not implemented
-- Table truncate/clear is not implemented
 - Password storage is currently session-oriented rather than a secure credential-vault integration
 - Clean-machine installers have not been verified for Windows, macOS, and Linux
 

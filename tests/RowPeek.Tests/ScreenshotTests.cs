@@ -27,6 +27,16 @@ public class ScreenshotTests
         await window.OpenTable(s, new TableName("main", "users"));
         ((DataPage)window.tabs.SelectedContent!).Rows()[0][1].Set("Grace");
         window.current = s;
+        await window.Run(s, "Drop tables: archive", (op, _) =>
+        {
+            op.Statement("DROP TABLE \"main\".\"archive\"", TimeSpan.FromMilliseconds(4), 0);
+            op.Add(LogKind.Success, Lang.T("Done"));
+            return Task.CompletedTask;
+        });
+        await window.Run(s, "SQL console", (op, _) => throw new InvalidOperationException("no such table: nope"));
+        window.logPanel.Open(null);
+        Dispatcher.UIThread.RunJobs();
+        window.logPanel.Refresh();
         foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
         {
             Application.Current!.RequestedThemeVariant = variant;

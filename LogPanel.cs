@@ -40,8 +40,8 @@ internal sealed class LogPanel : DockPanel
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);
 
-        operations.ItemTemplate = new FuncDataTemplate<LogOperation>((op, _) => OperationRow(op));
-        entries.ItemTemplate = new FuncDataTemplate<LogEntry>((e, _) => EntryRow(e));
+        operations.ItemTemplate = new FuncDataTemplate<LogOperation>((op, _) => op == null ? new Panel() : OperationRow(op));
+        entries.ItemTemplate = new FuncDataTemplate<LogEntry>((e, _) => e == null ? new Panel() : EntryRow(e));
         foreach (var list in new[] { operations, entries }) list.Res(ListBox.BackgroundProperty, "Bg.Editor");
         body.Children.Add(operations);
         var split = new GridSplitter { ResizeDirection = GridResizeDirection.Columns, Width = 1 };
