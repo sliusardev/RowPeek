@@ -218,4 +218,59 @@ public class EngineTests
         Assert.NotNull(ui.Failure);
         Assert.Equal("a", s.Scalar($"SELECT title FROM {t} WHERE id=1"));
     }
+
+    private static string DropExtra(bool mysql, string name) => mysql ? $"DROP DATABASE IF EXISTS {name}" : $"DROP SCHEMA IF EXISTS {name} CASCADE";
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Schema_create_drop_and_listing(string engine)
+    {
+        using var server = new Server(engine);
+        var admin = Admin(engine);
+        const string extra = "rowpeek_check_extra";
+        server.Exec(DropExtra(server.MySql, extra));
+        try
+        {
+            var op = new OperationLog().Start("create", engine);
+            await SchemaOps.Execute(server.Admin, [SchemaOps.CreateSchema(admin, extra)], op, default);
+            var names = await admin.Schemas(server.Admin, default); // empty schema must be listed
+            Assert.Contains(extra, names);
+            Assert.DoesNotContain(names, n => SchemaOps.IsProtected(admin.Engine, n));
+            if (server.MySql) Assert.Equal([Scratch.ToUpperInvariant()], (await server.Profile.Schemas(server.Db, default)).Select(n => n.ToUpperInvariant()));
+            server.Exec($"CREATE TABLE {admin.Quote(extra)}.{admin.Quote("t")}(id INT PRIMARY KEY)");
+            await SchemaOps.Execute(server.Admin, [SchemaOps.DropSchema(admin, extra, cascade: true)], op, default);
+            Assert.DoesNotContain(extra, await admin.Schemas(server.Admin, default));
+            Assert.Equal(2, op.Statements);
+        }
+        finally { server.Exec(DropExtra(server.MySql, extra)); }
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Truncate_resets_identity_and_cascade_drops_dependants(string engine)
+    {
+        using var server = new Server(engine);
+        var p = server.Profile;
+        string serial = server.MySql ? "INT AUTO_INCREMENT PRIMARY KEY" : "SERIAL PRIMARY KEY";
+        server.Exec($"CREATE TABLE {server.Table("items")}(id {serial}, name VARCHAR(20))");
+        server.Exec($"INSERT INTO {server.Table("items")}(name) VALUES ('a'),('b')");
+        var items = new TableName(Scratch, "items");
+        var rows = await SchemaOps.Rows(server.Db, p, items, default);
+        Assert.True(rows.Any);
+        Assert.NotEqual(0L, rows.Estimate); // never 0 for a non-empty table, whatever the statistics say
+        var op = new OperationLog().Start("truncate", engine);
+        await SchemaOps.Execute(server.Db, [SchemaOps.Truncate(p, items, restartIdentity: true)], op, default);
+        var empty = await SchemaOps.Rows(server.Db, p, items, default);
+        Assert.False(empty.Any);
+        Assert.Equal(0L, empty.Estimate);
+        server.Exec($"INSERT INTO {server.Table("items")}(name) VALUES ('c')");
+        Assert.Equal("1", server.Scalar($"SELECT MAX(id) FROM {server.Table("items")}"));
+        if (!server.MySql)
+        {
+            server.Exec($"CREATE VIEW {server.Table("v")} AS SELECT * FROM {server.Table("items")}");
+            await Assert.ThrowsAnyAsync<Exception>(() => SchemaOps.Execute(server.Db, [SchemaOps.DropTable(p, items, false)], op, default));
+            Assert.Equal(1, op.Errors);
+            await SchemaOps.Execute(server.Db, [SchemaOps.DropTable(p, items, true)], op, default);
+        }
+        else await SchemaOps.Execute(server.Db, [SchemaOps.DropTable(p, items, false)], op, default);
+        Assert.DoesNotContain(await p.Tables(server.Db, default), t => t.Table == "items");
+    }
 }
