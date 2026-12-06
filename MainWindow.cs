@@ -468,7 +468,7 @@ internal sealed partial class MainWindow : Window
     internal void NewConsole(Session s, TableName? table)
     {
         if (s.Database is not { } db || s.Busy) return;
-        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job)));
+        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log));
     }
 
     private TabItem AddTab(Session s, TableName? table, Control page)

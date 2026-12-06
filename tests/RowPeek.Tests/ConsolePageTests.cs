@@ -65,4 +65,41 @@ public class ConsolePageTests
         await ui.Idle();
         Assert.Contains(page.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == Lang.T("SQL hints ready · Ctrl+Space"));
     }
+
+    private static async Task<(Ui Ui, OperationLog Log)> RunConsole(Sqlite f, string sql)
+    {
+        var ui = new Ui();
+        var log = new OperationLog();
+        var page = new ConsolePage(f.Profile, f.Db, null, ui.Work, log);
+        ui.Window.Content = page;
+        await ui.Idle();
+        page.GetVisualDescendants().OfType<TextEditor>().Single().Text = sql;
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        return (ui, log);
+    }
+
+    [AvaloniaFact]
+    public async Task Console_run_is_logged_with_rows()
+    {
+        using var f = new Sqlite();
+        var (ui, log) = await RunConsole(f, "UPDATE stock SET title = title");
+        using var _ = ui;
+        var op = Assert.Single(log.Operations);
+        Assert.Equal(OperationState.Succeeded, op.State);
+        var entry = Assert.Single(op.Entries());
+        Assert.Equal("UPDATE stock SET title = title", entry.Text);
+        Assert.Equal(3, entry.Rows);
+    }
+
+    [AvaloniaFact]
+    public async Task Console_error_is_logged_red()
+    {
+        using var f = new Sqlite();
+        var (ui, log) = await RunConsole(f, "SELECT * FROM nope");
+        using var _ = ui;
+        var op = Assert.Single(log.Operations);
+        Assert.Equal(OperationState.Failed, op.State);
+        Assert.Contains(op.Entries(), e => e.Kind == LogKind.Error && e.Text.Contains("nope"));
+        Assert.NotNull(ui.Failure);
+    }
 }

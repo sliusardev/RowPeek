@@ -116,7 +116,7 @@ internal sealed class ConsolePage : Grid
         "LIKE", "ILIKE", "BETWEEN", "EXISTS", "UNION", "WITH", "HAVING"
     ];
 
-    public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work)
+    public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null)
     {
         this.profile = profile;
         this.db = db;
@@ -189,26 +189,41 @@ internal sealed class ConsolePage : Grid
         _ = LoadDbCompletions();
         Task Execute() => work(async token =>
         {
-            using var cmd = db.CreateCommand();
-            cmd.CommandText = string.IsNullOrEmpty(editor.SelectedText) ? editor.Text : editor.SelectedText;
-            using var reader = await cmd.ExecuteReaderAsync(token);
-            // Show the last result set that returns columns; statements without columns only add to the affected count.
-            (int Count, bool More)? shown = null;
-            int sets = 0;
-            do
+            string sql = string.IsNullOrEmpty(editor.SelectedText) ? editor.Text : editor.SelectedText;
+            var op = log?.Start(Lang.T("SQL console"), profile.Name);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try
             {
-                if (reader.FieldCount > 0) { shown = await results.Display(reader, token); sets++; }
-            } while (await reader.NextResultAsync(token));
-            if (shown == null) results.Clear();
-            int changed = Math.Max(0, reader.RecordsAffected);
-            message.Bind(TextBlock.TextProperty, Lang.Live(() =>
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = sql;
+                using var reader = await cmd.ExecuteReaderAsync(token);
+                // Show the last result set that returns columns; statements without columns only add to the affected count.
+                (int Count, bool More)? shown = null;
+                int sets = 0;
+                do
+                {
+                    if (reader.FieldCount > 0) { shown = await results.Display(reader, token); sets++; }
+                } while (await reader.NextResultAsync(token));
+                if (shown == null) results.Clear();
+                int changed = Math.Max(0, reader.RecordsAffected);
+                op?.Statement(sql, clock.Elapsed, shown?.Count ?? changed);
+                op?.Finish(OperationState.Succeeded, shown == null ? Lang.T("Affected rows: {0}", changed) : Lang.T("Rows shown: {0}", shown.Value.Count));
+                message.Bind(TextBlock.TextProperty, Lang.Live(() =>
+                {
+                    if (shown is not { } r) return Lang.T("Affected rows: {0}", changed);
+                    string text = Lang.T("Rows shown: {0}", r.Count) + (r.More ? Lang.T(" · limit 100") : "");
+                    if (sets > 1) text += Lang.T(" · last of {0} result sets", sets);
+                    if (changed > 0) text += " · " + Lang.T("Affected rows: {0}", changed);
+                    return text;
+                }));
+            }
+            catch (Exception ex)
             {
-                if (shown is not { } r) return Lang.T("Affected rows: {0}", changed);
-                string text = Lang.T("Rows shown: {0}", r.Count) + (r.More ? Lang.T(" · limit 100") : "");
-                if (sets > 1) text += Lang.T(" · last of {0} result sets", sets);
-                if (changed > 0) text += " · " + Lang.T("Affected rows: {0}", changed);
-                return text;
-            }));
+                bool cancelled = token.IsCancellationRequested || ex is OperationCanceledException;
+                if (!cancelled) op?.Error(ex.Message, sql);
+                op?.Finish(cancelled ? OperationState.Cancelled : OperationState.Failed, cancelled ? Lang.T("Cancelled") : ex.Message);
+                throw;
+            }
         });
         execute.Click += async (_, _) => await Execute();
         AddHandler(KeyDownEvent, async (_, e) =>
