@@ -9,7 +9,7 @@ namespace RowPeek;
 /// Small modal dialogs in the application's flat style.
 internal static class Dialogs
 {
-    private static Window Shell(string title, Control body, params Button[] actions)
+    internal static Window Shell(string title, Control body, params Button[] actions)
     {
         var window = new Window
         {
@@ -30,7 +30,7 @@ internal static class Dialogs
         return window;
     }
 
-    private static Button Action(string key, bool primary, bool danger = false)
+    internal static Button Action(string key, bool primary, bool danger = false)
     {
         var button = new Button { Content = Lang.T(key), MinWidth = 84, HorizontalContentAlignment = HorizontalAlignment.Center };
         if (primary) button.Classes.Add(danger ? "danger" : "primary");
