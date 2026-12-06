@@ -29,6 +29,16 @@ public class OperationLogTests
     }
 
     [Fact]
+    public void Long_error_and_info_text_is_capped()
+    {
+        var log = new OperationLog();
+        var op = log.Start("t", "c");
+        op.Error(new string('e', 10000));
+        op.Add(LogKind.Info, new string('i', 10000));
+        Assert.All(op.Entries(), e => Assert.True(e.Text.Length <= 501));
+    }
+
+    [Fact]
     public void OneLine_cuts_long_sql()
     {
         string text = LogOperation.OneLine(new string('x', 500));

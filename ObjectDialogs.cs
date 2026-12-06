@@ -103,10 +103,10 @@ internal sealed class DropDialog
     internal readonly Button ok;
     public string Expected { get; }
 
-    public DropDialog(Profile p, DropKind kind, string? schema, IReadOnlyList<TableName> tables, IReadOnlyList<DropTarget> targets, IReadOnlyList<string> unsaved)
+    public DropDialog(Profile p, DropKind kind, string? schema, IReadOnlyList<TableName> tables, IReadOnlyList<DropTarget> targets, IReadOnlyList<string> unsaved, bool qualify = false)
     {
         profile = p; this.kind = kind; this.schema = schema; this.tables = tables;
-        Expected = kind == DropKind.DropSchema ? schema! : tables.Count == 1 ? tables[0].Table : tables.Count.ToString();
+        Expected = kind == DropKind.DropSchema ? schema! : tables.Count == 1 ? (qualify ? $"{tables[0].Schema}.{tables[0].Table}" : tables[0].Table) : tables.Count.ToString();
         var body = new StackPanel { Spacing = 8 };
         string question = kind switch
         {

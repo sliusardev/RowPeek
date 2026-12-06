@@ -64,7 +64,7 @@ internal sealed class LogOperation(string title, string connection)
 
     public void Add(LogKind kind, string text)
     {
-        lock (gate) AppendLocked(new LogEntry(DateTime.Now, kind, text));
+        lock (gate) AppendLocked(new LogEntry(DateTime.Now, kind, OneLine(text, 500)));
     }
 
     public void Statement(string sql, TimeSpan duration, long? rows, long? line = null)
@@ -79,7 +79,7 @@ internal sealed class LogOperation(string title, string connection)
 
     public void Error(string message, string? sql = null, long? line = null)
     {
-        string text = sql == null ? message : $"{message} · {OneLine(sql, 120)}";
+        string text = OneLine(sql == null ? message : $"{message} · {OneLine(sql, 120)}", 500);
         var entry = new LogEntry(DateTime.Now, LogKind.Error, text, null, null, line);
         lock (gate)
         {

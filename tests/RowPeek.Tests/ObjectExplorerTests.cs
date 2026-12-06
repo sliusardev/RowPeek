@@ -195,4 +195,91 @@ public class ObjectExplorerTests
         }
         finally { w.Close(); Cleanup(file); }
     }
+
+    private static SqliteConnection Open(string file)
+    {
+        var c = new SqliteConnection($"Data Source={file};Pooling=False");
+        c.Open();
+        return c;
+    }
+
+    [AvaloniaFact]
+    public async Task Same_named_tables_in_two_schemas_get_qualified_labels()
+    {
+        var (w, s) = await Connected();
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var c = Open(file)) { using var cmd = c.CreateCommand(); cmd.CommandText = "CREATE TABLE users(id INTEGER)"; cmd.ExecuteNonQuery(); }
+            await w.CreateSchema(s, d => { d.name.Text = "other"; d.file!.Text = file; return Task.FromResult(d.Sql); });
+            var tree = w.FindControl<TreeView>("tree")!;
+            var nodes = s.Node.Items.OfType<TreeViewItem>().SelectMany(i => i.Items.OfType<TreeViewItem>())
+                .Where(i => ((MainWindow.TableNode)i.Tag!).Table.Table == "users").ToList();
+            Assert.Equal(2, nodes.Count);
+            tree.SelectedItem = nodes[0];
+            DropDialog? seen = null;
+            await w.DropTables(s, [((MainWindow.TableNode)nodes[0].Tag!).Table], false, d => { seen = d; return Task.FromResult<IReadOnlyList<string>?>(null); });
+            Assert.NotNull(seen);
+            var schema = ((MainWindow.TableNode)nodes[0].Tag!).Table.Schema;
+            Assert.Equal($"{schema}.users", seen!.Expected);
+        }
+        finally { w.Close(); Cleanup(file); }
+    }
+
+    [AvaloniaFact]
+    public async Task Failed_attach_removes_the_file_it_created()
+    {
+        var (w, s) = await Connected();
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.db");
+        try
+        {
+            // "main" is already in use, so the ATTACH fails after the file was created.
+            await w.CreateSchema(s, d => { d.name.Text = "main"; d.file!.Text = file; return Task.FromResult(d.Sql); });
+            Assert.Equal(OperationState.Failed, w.log.Operations[^1].State);
+            Assert.False(File.Exists(file));
+        }
+        finally { w.Close(); Cleanup(file); }
+    }
+
+    [AvaloniaFact]
+    public async Task Delete_with_mixed_selection_targets_the_tables()
+    {
+        var (w, s) = await Connected();
+        var tree = w.FindControl<TreeView>("tree")!;
+        var table = s.Node.Items.OfType<TreeViewItem>().Single().Items.OfType<TreeViewItem>().First();
+        tree.SelectedItems.Clear();
+        tree.SelectedItems.Add(s.Node);
+        tree.SelectedItems.Add(table);
+        Assert.Equal(table.Tag, w.DeleteTarget(s.Node));
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Expanded_schemas_survive_refresh()
+    {
+        var (w, s) = await Connected();
+        var schema = s.Node.Items.OfType<TreeViewItem>().Single();
+        schema.IsExpanded = false;
+        await w.RefreshTree(s);
+        s.Node.Items.OfType<TreeViewItem>().Single().IsExpanded = true;
+        await w.RefreshTree(s);
+        Assert.True(s.Node.Items.OfType<TreeViewItem>().Single().IsExpanded);
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public void PostgreSQL_schema_names_differing_in_case_are_separate_nodes()
+    {
+        var w = new MainWindow();
+        w.Show();
+        var s = w.AddSession(new Profile(Guid.NewGuid(), "pg", Engine.PostgreSQL, "127.0.0.1", 5432, "u", "d", false));
+        w.FillTree(s, ["foo", "Foo"], [new TableName("foo", "a"), new TableName("Foo", "b")]);
+        var nodes = s.Node.Items.OfType<TreeViewItem>().ToList();
+        Assert.Equal(2, nodes.Count);
+        Assert.Equal("foo", ((MainWindow.SchemaNode)nodes[0].Tag!).Schema);
+        Assert.Equal("Foo", ((MainWindow.SchemaNode)nodes[1].Tag!).Schema);
+        Assert.Equal(["a"], nodes[0].Items.OfType<TreeViewItem>().Select(i => ((MainWindow.TableNode)i.Tag!).Table.Table));
+        Assert.Equal(["b"], nodes[1].Items.OfType<TreeViewItem>().Select(i => ((MainWindow.TableNode)i.Tag!).Table.Table));
+        w.Close();
+    }
 }

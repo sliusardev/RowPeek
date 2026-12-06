@@ -13,6 +13,8 @@ public class SchemaOpsTests
     [InlineData("PostgreSQL", "pg_toast", true)]
     [InlineData("PostgreSQL", "information_schema", true)]
     [InlineData("PostgreSQL", "public", false)]
+    [InlineData("PostgreSQL", "pg_temp_3", true)]
+    [InlineData("PostgreSQL", "pg_toast_temp_3", true)]
     [InlineData("MySQL", "MySQL", true)]
     [InlineData("MySQL", "performance_schema", true)]
     [InlineData("MySQL", "sys", true)]

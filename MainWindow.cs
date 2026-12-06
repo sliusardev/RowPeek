@@ -79,7 +79,7 @@ internal sealed partial class MainWindow : Window
         {
             if (tree.SelectedItem is not TreeViewItem item) return;
             if (e.Key == Key.Enter) { e.Handled = true; await Activate(item, false); }
-            else if (item.Tag is TableNode tn && e.Key == Key.Delete)
+            else if (e.Key == Key.Delete && DeleteTarget(item) is { } tn)
             {
                 e.Handled = true;
                 await DropSelected(tn);
@@ -257,6 +257,10 @@ internal sealed partial class MainWindow : Window
         Engine.SQLite => "Attach database file…", Engine.MySQL => "New database…", _ => "New schema…"
     };
 
+    /// Delete acts on the selected tables whenever the selection has any, even if a connection node is first.
+    internal TableNode? DeleteTarget(TreeViewItem item) => item.Tag as TableNode
+        ?? tree.SelectedItems.OfType<TreeViewItem>().Select(i => i.Tag).OfType<TableNode>().FirstOrDefault();
+
     internal List<TableName> SelectedTables(Session s) => tree.SelectedItems.OfType<TreeViewItem>()
         .Select(i => i.Tag).OfType<TableNode>().Where(t => t.Session == s).Select(t => t.Table).ToList();
 
@@ -285,8 +289,7 @@ internal sealed partial class MainWindow : Window
         catch { /* the original failure is what gets reported */ }
     }
 
-    private static bool SameSchema(Engine engine, string a, string b) =>
-        a.Equals(b, engine == Engine.MySQL ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    private static bool SameSchema(Engine engine, string a, string b) => SchemaOps.SameSchema(engine, a, b);
 
     internal async Task CreateSchema(Session s, Func<SchemaDialog, Task<string?>>? ask = null)
     {
@@ -297,6 +300,7 @@ internal sealed partial class MainWindow : Window
         string title = Lang.T(s.Profile.Engine == Engine.SQLite ? "Attach database file" : s.Profile.Engine == Engine.MySQL ? "New database" : "New schema");
         await Run(s, $"{title} @{s.Profile.Name}", async (op, token) =>
         {
+            string? createdFile = null;
             try
             {
                 if (s.Profile.Engine == Engine.SQLite && dialog.file?.Text?.Trim() is { Length: > 0 } path && !File.Exists(path))
@@ -305,18 +309,24 @@ internal sealed partial class MainWindow : Window
                     using (var fresh = new SqliteConnection(new SqliteConnectionStringBuilder
                            { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
                         await fresh.OpenAsync(token);
+                    createdFile = path;
                     op.Add(LogKind.Info, Lang.T("Created database file {0}", path));
                 }
                 await SchemaOps.Execute(db, [sql], op, token);
             }
             catch
             {
+                if (createdFile != null)
+                {
+                    SqliteConnection.ClearAllPools();
+                    try { File.Delete(createdFile); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
                 await RefreshAfterFailure(s, null);
                 throw;
             }
             var (schemas, _) = await Refresh(s, token);
             string created = dialog.name.Text!.Trim();
-            if (s.Profile.Engine == Engine.MySQL && !schemas.Contains(created, StringComparer.OrdinalIgnoreCase))
+            if (s.Profile.Engine == Engine.MySQL && !schemas.Contains(created, SchemaOps.SchemaComparer(s.Profile.Engine)))
                 op.Add(LogKind.Warning, Lang.T("Created. This profile is bound to database {0}; open {1} with another profile or change the profile's database.", s.Profile.Database, created));
             else op.Add(LogKind.Success, Lang.T("Created {0}", created));
         });
@@ -334,14 +344,16 @@ internal sealed partial class MainWindow : Window
     {
         if (s.Database is not { } db || s.Busy || tables.Count == 0) return;
         var targets = new List<DropTarget>();
+        bool qualify = s.Node.Items.OfType<TreeViewItem>().Count(i => i.Tag is SchemaNode) > 1
+            || tables.Select(t => t.Schema).Distinct(SchemaOps.SchemaComparer(s.Profile.Engine)).Count() > 1;
         await Work(s, async token =>
         {
-            foreach (var t in tables) targets.Add(new DropTarget(t.Table, await SchemaOps.Rows(db, s.Profile, t, token)));
+            foreach (var t in tables) targets.Add(new DropTarget(qualify ? $"{t.Schema}.{t.Table}" : t.Table, await SchemaOps.Rows(db, s.Profile, t, token)));
         });
         if (targets.Count != tables.Count) return; // counting failed; Work already reported it
         var open = TabsOf(s, tables.Contains);
         var unsaved = open.Where(t => t.Content is DataPage { HasChanges: true }).Select(t => ((Document)t.Tag!).Table!.Table).ToList();
-        var dialog = new DropDialog(s.Profile, truncate ? DropKind.TruncateTables : DropKind.DropTables, null, tables, targets, unsaved);
+        var dialog = new DropDialog(s.Profile, truncate ? DropKind.TruncateTables : DropKind.DropTables, null, tables, targets, unsaved, qualify);
         var statements = await (ask ?? (d => d.Show(this)))(dialog);
         if (statements == null) return;
         string title = truncate ? Lang.T("Empty tables") : Lang.T("Drop tables");
@@ -422,21 +434,21 @@ internal sealed partial class MainWindow : Window
         var schemas = await s.Profile.Schemas(db, token);
         // MySQL schema names from the table list may differ in case from schemata on case-insensitive servers.
         foreach (var t in tables)
-            if (!schemas.Contains(t.Schema, StringComparer.OrdinalIgnoreCase)) schemas.Add(t.Schema);
+            if (!schemas.Contains(t.Schema, SchemaOps.SchemaComparer(s.Profile.Engine))) schemas.Add(t.Schema);
         return (schemas, tables);
     }
 
-    private void FillTree(Session s, List<string> schemas, List<TableName> tables)
+    internal void FillTree(Session s, List<string> schemas, List<TableName> tables)
     {
         var expanded = s.Node.Items.OfType<TreeViewItem>().Where(i => i.IsExpanded && i.Tag is SchemaNode)
-            .Select(i => ((SchemaNode)i.Tag!).Schema).ToHashSet();
+            .Select(i => ((SchemaNode)i.Tag!).Schema).ToHashSet(SchemaOps.SchemaComparer(s.Profile.Engine));
         s.Node.Items.Clear();
         foreach (var name in schemas)
         {
-            var group = tables.Where(t => t.Schema.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+            var group = tables.Where(t => SameSchema(s.Profile.Engine, t.Schema, name)).ToList();
             var schema = new TreeViewItem
             {
-                Tag = new SchemaNode(s, group.FirstOrDefault()?.Schema ?? name),
+                Tag = new SchemaNode(s, name),
                 Header = NodeHeader(ButtonIcons.Schema, "Icon.Schema", name, group.Count.ToString()),
                 IsExpanded = expanded.Contains(name)
             };
@@ -496,7 +508,7 @@ internal sealed partial class MainWindow : Window
             bool cancelled = token.IsCancellationRequested || ex is OperationCanceledException;
             if (cancelled) op.Add(LogKind.Warning, Lang.T("Cancelled"));
             else if (op.Errors == 0) op.Error(ex.Message);
-            op.Finish(cancelled ? OperationState.Cancelled : OperationState.Failed, cancelled ? Lang.T("Cancelled") : ex.Message);
+            op.Finish(cancelled ? OperationState.Cancelled : OperationState.Failed, cancelled ? Lang.T("Cancelled") : LogOperation.OneLine(ex.Message, 500));
             throw;
         }
     });

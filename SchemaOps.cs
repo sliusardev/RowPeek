@@ -16,7 +16,14 @@ internal static class SchemaOps
     };
 
     public static bool IsProtected(Engine engine, string schema) =>
-        Protected[engine].Contains(schema, StringComparer.OrdinalIgnoreCase);
+        Protected[engine].Contains(schema, StringComparer.OrdinalIgnoreCase)
+        || (engine == Engine.PostgreSQL && (schema.StartsWith("pg_temp_", StringComparison.Ordinal) || schema.StartsWith("pg_toast_temp_", StringComparison.Ordinal)));
+
+    /// MySQL database names and SQLite aliases are case-insensitive here; PostgreSQL schema names are case-sensitive.
+    public static StringComparer SchemaComparer(Engine engine) =>
+        engine == Engine.PostgreSQL ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    public static bool SameSchema(Engine engine, string a, string b) => SchemaComparer(engine).Equals(a, b);
 
     public static string Name(Profile p, TableName t) => $"{p.Quote(t.Schema)}.{p.Quote(t.Table)}";
 
