@@ -110,5 +110,14 @@
   "{0}–{1} of {2:N0}": "{0}–{1} з {2:N0}",
   "Total rows matching the filter: {0:N0}": "Усього рядків за фільтром: {0:N0}",
   "Changes applied: {0}": "Застосовано змін: {0}",
-  "Exported: {0}": "Експортовано: {0}"
+  "Exported: {0}": "Експортовано: {0}",
+  "Log": "Журнал",
+  "Show or hide the log": "Показати або сховати журнал",
+  "Clear finished operations": "Очистити завершені операції",
+  "Stop the operation": "Зупинити операцію",
+  "Done": "Готово",
+  "Failed": "Помилка",
+  "… {0:N0} earlier entries are not shown": "… {0:N0} попередніх записів не показано",
+  "line {0}: ": "рядок {0}: ",
+  "{0:N0} rows": "{0:N0} рядків"
 }

@@ -205,7 +205,7 @@
       </DockPanel>
      </Border>
      <Grid>
-      <TreeView Name="tree" Margin="4,4,4,4" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+      <TreeView Name="tree" SelectionMode="Multiple" Margin="4,4,4,4" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
       <StackPanel Name="treeHint" Margin="18,18" Spacing="10" VerticalAlignment="Top">
        <TextBlock Name="treeHintText" Classes="caption" TextWrapping="Wrap" Text="{local:Tr 'No connections yet.'}"/>
        <Button Name="treeHintAdd" Classes="primary" HorizontalAlignment="Left" Content="{local:Tr 'New connection'}"/>
@@ -214,12 +214,14 @@
     </DockPanel>
    </Border>
    <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{DynamicResource Border.Divider}" MinWidth="1"/>
-   <Grid Grid.Column="2">
+   <Grid Grid.Column="2" Name="documentArea" RowDefinitions="*,Auto,Auto">
     <ContentControl Name="documents" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     <StackPanel Name="hintPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" IsHitTestVisible="False">
      <TextBlock Name="hint" Text="{local:Tr 'Create or open a connection.'}" Classes="caption" HorizontalAlignment="Center"/>
      <TextBlock Classes="muted" FontSize="12" HorizontalAlignment="Center" Text="{local:Tr 'Double-click a table to open it · Ctrl+Enter runs SQL'}"/>
     </StackPanel>
+    <GridSplitter Grid.Row="1" Name="logSplitter" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Height="1" Background="{DynamicResource Border.Divider}"/>
+    <ContentControl Grid.Row="2" Name="logHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
    </Grid>
   </Grid>
 

@@ -29,6 +29,8 @@ internal sealed partial class MainWindow : Window
     internal sealed record Document(Session Session, TableName? Table);
 
     internal readonly List<Session> sessions = [];
+    internal readonly OperationLog log = new();
+    internal readonly LogPanel logPanel;
     internal readonly TabControl tabs = new() { Classes = { "documents" } };
     private readonly Button addProfile = ButtonIcons.Tool("New connection", ButtonIcons.New);
     private readonly Button refreshTree = ButtonIcons.Tool("Refresh", ButtonIcons.Refresh);
@@ -46,6 +48,17 @@ internal sealed partial class MainWindow : Window
         foreach (var tool in new Control[] { addProfile, ButtonIcons.Separator(), connectToggle, refreshTree, console })
             explorerTools.Children.Add(tool);
         documents.Content = tabs;
+        logPanel = new LogPanel(log);
+        logHost.Content = logPanel;
+        void LayoutLog()
+        {
+            var row = documentArea.RowDefinitions[2];
+            row.Height = logPanel.IsOpen ? new GridLength(UiSettings.LogHeight) : GridLength.Auto;
+            logSplitter.IsVisible = logPanel.IsOpen;
+        }
+        logPanel.OpenChanged += open => { UiSettings.SaveLog(open, UiSettings.LogHeight); LayoutLog(); };
+        logSplitter.DragCompleted += (_, _) => UiSettings.SaveLog(true, documentArea.RowDefinitions[2].ActualHeight);
+        LayoutLog();
         ConfigureSettings();
 
         addProfile.Click += async (_, _) => await Edit(null);
@@ -301,6 +314,26 @@ internal sealed partial class MainWindow : Window
             SetBusy(s, false);
         }
     }
+
+    /// Work plus a log entry: the operation's statements, its result and a Stop action appear in the Log panel.
+    internal Task Run(Session s, string title, Func<LogOperation, CancellationToken, Task> action) => Work(s, async token =>
+    {
+        var op = log.Start(title, s.Profile.Name);
+        op.Stop = () => s.Operation?.Cancel();
+        try
+        {
+            await action(op, token);
+            op.Finish(OperationState.Succeeded, op.Summary ?? Lang.T("Done"));
+        }
+        catch (Exception ex)
+        {
+            bool cancelled = token.IsCancellationRequested || ex is OperationCanceledException;
+            if (cancelled) op.Add(LogKind.Warning, Lang.T("Cancelled"));
+            else if (op.Errors == 0) op.Error(ex.Message);
+            op.Finish(cancelled ? OperationState.Cancelled : OperationState.Failed, cancelled ? Lang.T("Cancelled") : ex.Message);
+            throw;
+        }
+    });
 
     private void SetBusy(Session s, bool busy)
     {

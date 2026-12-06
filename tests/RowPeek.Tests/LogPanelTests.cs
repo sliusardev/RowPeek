@@ -1,0 +1,75 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using RowPeek;
+using Xunit;
+
+namespace RowPeek.Tests;
+
+public class LogPanelTests
+{
+    [AvaloniaFact]
+    public void Starting_an_operation_opens_and_selects_it()
+    {
+        var log = new OperationLog();
+        var panel = new LogPanel(log);
+        using var ui = new Ui();
+        ui.Window.Content = panel;
+        if (panel.IsOpen) panel.toggle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.False(panel.IsOpen);
+        var op = log.Start("Drop table users", "local");
+        op.Statement("DROP TABLE users", TimeSpan.FromMilliseconds(3), 0);
+        Dispatcher.UIThread.RunJobs();
+        panel.Refresh();
+        Assert.True(panel.IsOpen);
+        Assert.Same(op, panel.operations.SelectedItem);
+        Assert.Single(panel.entries.ItemsSource!.Cast<object>());
+    }
+
+    [AvaloniaFact]
+    public void Trimmed_entries_show_a_marker_row()
+    {
+        var log = new OperationLog();
+        var panel = new LogPanel(log);
+        var op = log.Start("import", "c");
+        for (int i = 0; i < OperationLog.MaxEntries + 10; i++) op.Statement("x", TimeSpan.Zero, 1);
+        panel.Refresh();
+        var first = Assert.IsType<LogEntry>(panel.entries.ItemsSource!.Cast<object>().First());
+        Assert.Equal(LogKind.Info, first.Kind);
+        Assert.Contains(op.Trimmed.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo(Lang.Current)), first.Text);
+    }
+
+    [AvaloniaFact]
+    public void Stop_is_enabled_only_for_a_running_operation_and_calls_it()
+    {
+        var log = new OperationLog();
+        var panel = new LogPanel(log);
+        bool stopped = false;
+        var op = log.Start("import", "c");
+        op.Stop = () => stopped = true;
+        panel.Refresh();
+        Assert.True(panel.stop.IsEnabled);
+        panel.stop.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.True(stopped);
+        op.Finish(OperationState.Cancelled);
+        panel.Refresh();
+        Assert.False(panel.stop.IsEnabled);
+    }
+
+    [AvaloniaFact]
+    public async Task Run_logs_success_and_failure_in_the_main_window()
+    {
+        var window = new MainWindow();
+        window.Show();
+        var s = window.AddSession(MainWindowTests.FileDatabase());
+        await window.Connect(s);
+        await window.Run(s, "ok", (op, _) => { op.Add(LogKind.Info, "hello"); return Task.CompletedTask; });
+        await window.Run(s, "bad", (_, _) => throw new InvalidOperationException("boom"));
+        var ops = window.log.Operations;
+        Assert.Equal(OperationState.Succeeded, ops[^2].State);
+        Assert.Equal(OperationState.Failed, ops[^1].State);
+        Assert.Contains(ops[^1].Entries(), e => e.Kind == LogKind.Error && e.Text.Contains("boom"));
+        Assert.True(window.logPanel.IsOpen);
+        window.Close();
+    }
+}

@@ -10,6 +10,19 @@ internal static class UiSettings
     public static bool Compact => Density == "compact";
     public static string Theme { get; private set; } = Read("theme.txt", ["dark", "light", "system"]);
 
+public static double LogHeight { get; private set; } =
+    double.TryParse(Read("log-height.txt", ["220"], any: true), System.Globalization.NumberStyles.Float,
+        System.Globalization.CultureInfo.InvariantCulture, out var h) ? Math.Clamp(h, 80, 2000) : 220;
+public static bool LogOpen { get; private set; } = Read("log-open.txt", ["true", "false"]) == "true";
+
+public static void SaveLog(bool open, double height)
+{
+    LogOpen = Write("log-open.txt", open ? "true" : "false") == "true";
+    LogHeight = Math.Clamp(height, 80, 2000);
+    Write("log-height.txt", LogHeight.ToString(System.Globalization.CultureInfo.InvariantCulture));
+}
+
+
     public static void SaveDensity(string density)
     {
         Density = Write("density.txt", density == "compact" ? "compact" : "comfortable");
@@ -32,16 +45,17 @@ internal static class UiSettings
         return value;
     }
 
-    /// Returns the stored value when it is one of the allowed values, otherwise the first (default) one.
-    private static string Read(string file, string[] allowed)
+    /// Returns the stored value when it is allowed (or any non-empty value with <c>any</c>), otherwise the first (default) one.
+private static string Read(string file, string[] allowed, bool any = false)
+{
+    try
     {
-        try
-        {
-            string path = Path.Combine(SettingsDirectory, file);
-            string value = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
-            return allowed.Contains(value) ? value : allowed[0];
-        }
-        catch (IOException) { return allowed[0]; }
-        catch (UnauthorizedAccessException) { return allowed[0]; }
+        string path = Path.Combine(SettingsDirectory, file);
+        string value = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+        return allowed.Contains(value) || any && value.Length > 0 ? value : allowed[0];
     }
+    catch (IOException) { return allowed[0]; }
+    catch (UnauthorizedAccessException) { return allowed[0]; }
+}
+
 }
