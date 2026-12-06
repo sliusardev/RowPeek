@@ -83,6 +83,27 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         return result;
     }
 
+    public async Task<List<string>> Schemas(DbConnection db, CancellationToken token)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = Engine switch
+        {
+            Engine.SQLite => "SELECT name FROM pragma_database_list WHERE name <> 'temp' ORDER BY seq",
+            Engine.MySQL => "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name",
+            _ => "SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY nspname"
+        };
+        var result = new List<string>();
+        using var reader = await cmd.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+        {
+            string name = reader.GetString(0);
+            if (Engine == Engine.MySQL && (SchemaOps.IsProtected(Engine, name)
+                || Database.Length > 0 && !name.Equals(Database, StringComparison.OrdinalIgnoreCase))) continue;
+            result.Add(name);
+        }
+        return result;
+    }
+
     /// True when the server rejected the login and a (different) password may help.
     public static bool IsAuthFailure(Exception ex) => ex switch
     {

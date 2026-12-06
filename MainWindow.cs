@@ -236,22 +236,37 @@ internal sealed partial class MainWindow : Window
         return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { glyph, label } };
     }
 
-    private void FillTree(Session s, List<TableName> tables)
+    internal async Task<(List<string> Schemas, List<TableName> Tables)> Catalog(Session s, CancellationToken token)
     {
+        var db = s.Database!;
+        var tables = await s.Profile.Tables(db, token);
+        var schemas = await s.Profile.Schemas(db, token);
+        // MySQL schema names from the table list may differ in case from schemata on case-insensitive servers.
+        foreach (var t in tables)
+            if (!schemas.Contains(t.Schema, StringComparer.OrdinalIgnoreCase)) schemas.Add(t.Schema);
+        return (schemas, tables);
+    }
+
+    private void FillTree(Session s, List<string> schemas, List<TableName> tables)
+    {
+        var expanded = s.Node.Items.OfType<TreeViewItem>().Where(i => i.IsExpanded && i.Tag is SchemaNode)
+            .Select(i => ((SchemaNode)i.Tag!).Schema).ToHashSet();
         s.Node.Items.Clear();
-        foreach (var group in tables.GroupBy(t => t.Schema))
+        foreach (var name in schemas)
         {
+            var group = tables.Where(t => t.Schema.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
             var schema = new TreeViewItem
             {
-                Tag = new SchemaNode(s, group.Key),
-                Header = NodeHeader(ButtonIcons.Schema, "Icon.Schema", group.Key, group.Count().ToString())
+                Tag = new SchemaNode(s, group.FirstOrDefault()?.Schema ?? name),
+                Header = NodeHeader(ButtonIcons.Schema, "Icon.Schema", name, group.Count.ToString()),
+                IsExpanded = expanded.Contains(name)
             };
             foreach (var table in group)
                 schema.Items.Add(new TreeViewItem { Tag = new TableNode(s, table), Header = NodeHeader(ButtonIcons.Table, "Icon.Table", table.Table) });
             s.Node.Items.Add(schema);
         }
         if (s.Node.Items.Count == 1 && s.Node.Items[0] is TreeViewItem only) only.IsExpanded = true;
-        if (tables.Count == 0)
+        if (schemas.Count == 0)
             s.Node.Items.Add(new TreeViewItem { IsEnabled = false, Header = new TextBlock { Text = Lang.T("This database has no tables."), Classes = { "muted" } } });
         s.Node.IsExpanded = true;
     }
@@ -305,9 +320,9 @@ internal sealed partial class MainWindow : Window
             try
             {
                 await db.OpenAsync(token);
-                var tables = await p.Tables(db, token);
                 s.Database = db;
-                FillTree(s, tables);
+                try { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); }
+                catch { s.Database = null; throw; }
                 UpdateNode(s);
                 return;
             }
@@ -342,8 +357,8 @@ internal sealed partial class MainWindow : Window
         UpdateNode(s);
     }
 
-    internal Task RefreshTree(Session s) => s.Database is not { } db ? Task.CompletedTask
-        : Work(s, async token => FillTree(s, await s.Profile.Tables(db, token)));
+    internal Task RefreshTree(Session s) => s.Database == null ? Task.CompletedTask
+        : Work(s, async token => { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); });
 
     private bool Pending(Session s)
     {

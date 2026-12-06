@@ -112,4 +112,19 @@ public class MainWindowTests
         Assert.False(a.Busy);
         window.Close();
     }
+
+    [AvaloniaFact]
+    public async Task Empty_attached_schema_is_shown_with_zero_tables()
+    {
+        var (window, s) = await Connected();
+        using (var cmd = s.Database!.CreateCommand())
+        {
+            cmd.CommandText = "ATTACH DATABASE ':memory:' AS spare";
+            cmd.ExecuteNonQuery();
+        }
+        await window.RefreshTree(s);
+        var names = s.Node.Items.OfType<TreeViewItem>().Select(i => ((MainWindow.SchemaNode)i.Tag!).Schema).ToList();
+        Assert.Equal(["main", "spare"], names);
+        window.Close();
+    }
 }

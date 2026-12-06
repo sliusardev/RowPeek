@@ -89,4 +89,12 @@ public class StorageTests
         Assert.False(UiSettings.Compact);
         UiSettings.SaveTheme("dark");
     }
+
+    [Fact]
+    public async Task Sqlite_schemas_include_attached_and_empty_ones()
+    {
+        using var f = new Sqlite();
+        f.Exec("ATTACH DATABASE ':memory:' AS empty");
+        Assert.Equal(["main", "aux", "empty"], await f.Profile.Schemas(f.Db, default));
+    }
 }
