@@ -31,8 +31,11 @@ internal static class SchemaOps
     private static string Charset(string charset) =>
         Charsets.Contains(charset) ? charset : throw new ArgumentException("Unknown character set", nameof(charset));
 
-    public static string Attach(Profile p, string file, string alias) =>
-        $"ATTACH DATABASE '{file.Replace("'", "''")}' AS {p.Quote(alias)}";
+    public static string Attach(Profile p, string file, string alias)
+    {
+        if (file.Contains('\0')) throw new ArgumentException("File path contains a NUL character", nameof(file));
+        return $"ATTACH DATABASE '{file.Replace("'", "''")}' AS {p.Quote(alias)}";
+    }
 
     public static string DropSchema(Profile p, string schema, bool cascade) => p.Engine switch
     {
@@ -75,8 +78,14 @@ internal static class SchemaOps
             null or DBNull => null,
             var v => Convert.ToInt64(v) is var n && n >= 0 ? n : null
         };
-        if (!any) estimate = 0;
-        return new RowInfo(any, estimate);
+        return new RowInfo(any, Normalize(any, estimate));
+    }
+
+    /// An empty table is 0; a non-empty table never reports 0, since statistics can be stale (PG reltuples, InnoDB TABLE_ROWS).
+    internal static long? Normalize(bool any, long? estimate)
+    {
+        if (!any) return 0;
+        return estimate == 0 ? null : estimate;
     }
 
     /// Runs statements in order and logs each; the first failure is logged and rethrown.

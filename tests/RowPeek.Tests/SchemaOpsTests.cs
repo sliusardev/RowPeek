@@ -37,6 +37,18 @@ public class SchemaOpsTests
         Assert.Equal("ATTACH DATABASE 'C:\\it''s.db' AS \"aux\"", SchemaOps.Attach(P(Engine.SQLite), "C:\\it's.db", "aux"));
 
     [Fact]
+    public void Attach_rejects_nul_in_path() =>
+        Assert.Throws<ArgumentException>(() => SchemaOps.Attach(P(Engine.SQLite), "a\0b.db", "aux"));
+
+    [Theory]
+    [InlineData(true, 0L, null)]
+    [InlineData(true, 5L, 5L)]
+    [InlineData(false, 0L, 0L)]
+    [InlineData(true, null, null)]
+    public void Normalize_never_reports_zero_for_non_empty(bool any, long? estimate, long? expected) =>
+        Assert.Equal(expected, SchemaOps.Normalize(any, estimate));
+
+    [Fact]
     public void Drop_schema_sql()
     {
         Assert.Equal("DROP SCHEMA \"app\" CASCADE", SchemaOps.DropSchema(P(Engine.PostgreSQL), "app", true));
