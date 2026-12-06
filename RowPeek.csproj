@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ApplicationIcon>Assets\rowpeek.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
@@ -20,6 +20,8 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.12" />
     <PackageReference Include="Npgsql" Version="9.0.4" />
     <PackageReference Include="MySqlConnector" Version="3.0.0" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.4.1-pre1" />
     <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
   </ItemGroup>
 </Project>
