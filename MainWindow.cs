@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Runtime.ExceptionServices;
+using Microsoft.Data.Sqlite;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -80,8 +82,7 @@ internal sealed partial class MainWindow : Window
             else if (item.Tag is TableNode tn && e.Key == Key.Delete)
             {
                 e.Handled = true;
-                var selected = SelectedTables(tn.Session);
-                await DropTables(tn.Session, selected.Count > 0 ? selected : [tn.Table], false);
+                await DropSelected(tn);
             }
             else if (item.Tag is Session s && e.Key == Key.F2) { e.Handled = true; await Edit(s); }
             else if (item.Tag is Session d && e.Key == Key.Delete) { e.Handled = true; await Delete(d); }
@@ -262,6 +263,31 @@ internal sealed partial class MainWindow : Window
     private List<TabItem> TabsOf(Session s, Func<TableName, bool> match) => tabs.Items.OfType<TabItem>()
         .Where(t => t.Tag is Document { Table: { } table } d && d.Session == s && match(table)).ToList();
 
+    /// Re-reads the catalog and rebuilds the tree; tabs listed in <paramref name="closeIfGone"/> whose table no longer exists are reverted and closed.
+    private async Task<(List<string> Schemas, List<TableName> Tables)> Refresh(Session s, CancellationToken token, IEnumerable<TabItem>? closeIfGone = null)
+    {
+        var (schemas, all) = await Catalog(s, token);
+        FillTree(s, schemas, all);
+        if (closeIfGone != null)
+            foreach (var tab in closeIfGone.ToList())
+                if (tab.Tag is Document { Table: { } t } && !all.Contains(t))
+                {
+                    if (tab.Content is DataPage page) page.Revert();
+                    tabs.Items.Remove(tab);
+                }
+        return (schemas, all);
+    }
+
+    /// Best-effort refresh after a failed operation, so the tree and tabs reflect what really happened.
+    private async Task RefreshAfterFailure(Session s, IEnumerable<TabItem>? closeIfGone)
+    {
+        try { await Refresh(s, CancellationToken.None, closeIfGone); }
+        catch { /* the original failure is what gets reported */ }
+    }
+
+    private static bool SameSchema(Engine engine, string a, string b) =>
+        a.Equals(b, engine == Engine.MySQL ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     internal async Task CreateSchema(Session s, Func<SchemaDialog, Task<string?>>? ask = null)
     {
         if (s.Database is not { } db || s.Busy) return;
@@ -271,14 +297,36 @@ internal sealed partial class MainWindow : Window
         string title = Lang.T(s.Profile.Engine == Engine.SQLite ? "Attach database file" : s.Profile.Engine == Engine.MySQL ? "New database" : "New schema");
         await Run(s, $"{title} @{s.Profile.Name}", async (op, token) =>
         {
-            await SchemaOps.Execute(db, [sql], op, token);
-            var (schemas, tables) = await Catalog(s, token);
-            FillTree(s, schemas, tables);
+            try
+            {
+                if (s.Profile.Engine == Engine.SQLite && dialog.file?.Text?.Trim() is { Length: > 0 } path && !File.Exists(path))
+                {
+                    // Profiles open SQLite read-write without "create"; make the new file with a throwaway connection.
+                    using (var fresh = new SqliteConnection(new SqliteConnectionStringBuilder
+                           { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
+                        await fresh.OpenAsync(token);
+                    op.Add(LogKind.Info, Lang.T("Created database file {0}", path));
+                }
+                await SchemaOps.Execute(db, [sql], op, token);
+            }
+            catch
+            {
+                await RefreshAfterFailure(s, null);
+                throw;
+            }
+            var (schemas, _) = await Refresh(s, token);
             string created = dialog.name.Text!.Trim();
             if (s.Profile.Engine == Engine.MySQL && !schemas.Contains(created, StringComparer.OrdinalIgnoreCase))
                 op.Add(LogKind.Warning, Lang.T("Created. This profile is bound to database {0}; open {1} with another profile or change the profile's database.", s.Profile.Database, created));
             else op.Add(LogKind.Success, Lang.T("Created {0}", created));
         });
+    }
+
+    /// Delete key on a table node: drops the selected tables, or just this one when nothing else is selected.
+    internal Task DropSelected(TableNode tn, Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
+    {
+        var selected = SelectedTables(tn.Session);
+        return DropTables(tn.Session, selected.Count > 0 ? selected : [tn.Table], false, ask);
     }
 
     internal async Task DropTables(Session s, IReadOnlyList<TableName> tables, bool truncate,
@@ -296,17 +344,21 @@ internal sealed partial class MainWindow : Window
         var dialog = new DropDialog(s.Profile, truncate ? DropKind.TruncateTables : DropKind.DropTables, null, tables, targets, unsaved);
         var statements = await (ask ?? (d => d.Show(this)))(dialog);
         if (statements == null) return;
-        foreach (var tab in open) if (tab.Content is DataPage page) page.Revert();
         string title = truncate ? Lang.T("Empty tables") : Lang.T("Drop tables");
         await Run(s, $"{title}: {string.Join(", ", tables.Select(t => t.Table))}", async (op, token) =>
         {
-            await SchemaOps.Execute(db, statements, op, token);
-            if (truncate)
-                foreach (var tab in open) { if (tab.Content is DataPage page) await page.Load(0, token); }
-            else
-                foreach (var tab in open) tabs.Items.Remove(tab);
-            var (schemas, all) = await Catalog(s, token);
-            FillTree(s, schemas, all);
+            Exception? failure = null;
+            try
+            {
+                await SchemaOps.Execute(db, statements, op, token);
+                if (truncate)
+                    foreach (var tab in open)
+                        if (tab.Content is DataPage page) { page.Revert(); await page.Load(0, token); }
+            }
+            catch (Exception ex) { failure = ex; }
+            if (failure != null) await RefreshAfterFailure(s, truncate ? null : open);
+            else await Refresh(s, token, truncate ? null : open);
+            if (failure != null) ExceptionDispatchInfo.Throw(failure);
             op.Add(LogKind.Success, Lang.T("Done"));
         });
         UpdateChrome();
@@ -315,19 +367,22 @@ internal sealed partial class MainWindow : Window
     internal async Task DropSchema(Session s, string schema, Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
     {
         if (s.Database is not { } db || s.Busy || SchemaOps.IsProtected(s.Profile.Engine, schema)) return;
-        int count = 0;
-        await Work(s, async token => count = (await s.Profile.Tables(db, token)).Count(t => t.Schema == schema));
-        var open = TabsOf(s, t => t.Schema == schema);
+        int count = -1;
+        await Work(s, async token => count = (await s.Profile.Tables(db, token)).Count(t => SameSchema(s.Profile.Engine, t.Schema, schema)));
+        if (count < 0) return; // counting failed; Work already reported it
+        var open = TabsOf(s, t => SameSchema(s.Profile.Engine, t.Schema, schema));
         var unsaved = open.Where(t => t.Content is DataPage { HasChanges: true }).Select(t => ((Document)t.Tag!).Table!.Table).ToList();
         var dialog = new DropDialog(s.Profile, DropKind.DropSchema, schema, [], [new DropTarget(schema, new SchemaOps.RowInfo(count > 0, count))], unsaved);
         var statements = await (ask ?? (d => d.Show(this)))(dialog);
         if (statements == null) return;
-        foreach (var tab in open) { if (tab.Content is DataPage page) page.Revert(); tabs.Items.Remove(tab); }
         await Run(s, $"{Lang.T("Drop schema")}: {schema}", async (op, token) =>
         {
-            await SchemaOps.Execute(db, statements, op, token);
-            var (schemas, all) = await Catalog(s, token);
-            FillTree(s, schemas, all);
+            Exception? failure = null;
+            try { await SchemaOps.Execute(db, statements, op, token); }
+            catch (Exception ex) { failure = ex; }
+            if (failure != null) await RefreshAfterFailure(s, open);
+            else await Refresh(s, token, open);
+            if (failure != null) ExceptionDispatchInfo.Throw(failure);
             op.Add(LogKind.Success, Lang.T("Done"));
         });
         UpdateChrome();
