@@ -9,7 +9,7 @@ namespace RowPeek;
 
 internal static class Lang
 {
-    private static readonly string Settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RowPeek", "language.txt");
+    private static string Settings => Path.Combine(AppPaths.DataDirectory, "language.txt");
     public static readonly (string Code, string Label)[] Languages = [("en", "English"), ("uk", "Українська")];
     public static string Current { get; private set; } = ReadLanguage();
     private static Dictionary<string, string> Messages = Load(Current);

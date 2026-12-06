@@ -4,9 +4,8 @@ namespace RowPeek;
 
 internal static class ProfileStore
 {
-    private static readonly string DirectoryPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RowPeek");
-    private static readonly string FilePath = Path.Combine(DirectoryPath, "connections.json");
+    private static string DirectoryPath => AppPaths.DataDirectory;
+    private static string FilePath => Path.Combine(DirectoryPath, "connections.json");
 
     public static List<Profile> Load() => File.Exists(FilePath)
         ? JsonSerializer.Deserialize<List<Profile>>(File.ReadAllText(FilePath))

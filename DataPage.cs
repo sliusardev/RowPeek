@@ -23,15 +23,15 @@ internal sealed class DataPage : DockPanel
     private readonly ResultGrid grid = new();
     internal readonly TextBox where = FilterBox();
     internal readonly TextBox orderBy = FilterBox();
-    internal readonly Button save = ButtonIcons.Tool("Submit changes", ButtonIcons.Submit);
+    internal readonly Button save = ButtonIcons.Tool("Submit changes (Ctrl+S)", ButtonIcons.Save);
     internal readonly Button undo = ButtonIcons.Tool("Revert changes", ButtonIcons.Reset);
     internal readonly Button addRow = ButtonIcons.Tool("Add row", ButtonIcons.New);
     internal readonly Button removeRow = ButtonIcons.Tool("Delete rows", ButtonIcons.Minus);
     internal readonly Button refresh = ButtonIcons.Tool("Refresh", ButtonIcons.Refresh);
     private readonly Button back = ButtonIcons.Tool("Previous page", ButtonIcons.Previous);
     private readonly Button next = ButtonIcons.Tool("Next page", ButtonIcons.Next);
-    private readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0), FontSize = 12, Classes = { "caption" } };
-    private readonly TextBlock state = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(0, 0, 10, 0) };
+    internal readonly TextBlock count = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0), FontSize = 12, Classes = { "caption" } };
+    internal readonly TextBlock state = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(0, 0, 10, 0) };
     private readonly TextBlock empty = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, IsHitTestVisible = false };
     private readonly Profile profile;
     private readonly DbConnection db;
@@ -42,6 +42,8 @@ internal sealed class DataPage : DockPanel
     private Type[] types = [];
     private Func<object, string>[] formats = [];
     private string[]? keys;
+    private long? total;
+    private (string Text, string Tone)? notice;
     private bool transactional = true;
     private int[] keyIndices = [];
     private string filter = "";
@@ -80,13 +82,23 @@ internal sealed class DataPage : DockPanel
         var exportCsv = new Button { Content = "CSV", Classes = { "tool", "text" } };
         exportCsv.Bind(ToolTip.TipProperty, Lang.Label("Export page to CSV"));
         ButtonIcons.Set(exportCsv, ButtonIcons.Export);
+        // Left: what is shown (table, position, total). Right: what can be done with the data.
+        var title = new TextBlock
+        {
+            Text = table.Table, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 10, 0), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260
+        };
+        ToolTip.SetTip(title, $"{table.Schema}.{table.Table}");
         var left = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center,
-            Children = { refresh, ButtonIcons.Separator(), back, count, next, ButtonIcons.Separator(), addRow, removeRow,
-                ButtonIcons.Separator(), undo, save }
+            Children = { ButtonIcons.Themed(ButtonIcons.Table, "Icon.Table", 14), title, back, count, next, refresh }
         };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { state } };
+        var right = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center,
+            Children = { state, addRow, removeRow, ButtonIcons.Separator(), undo, save, ButtonIcons.Separator() }
+        };
         if (openConsole != null)
         {
             var sql = new Button { Content = "SQL", Classes = { "tool", "text" } };
@@ -130,9 +142,13 @@ internal sealed class DataPage : DockPanel
         where.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await ApplyFilters(); } };
         orderBy.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await ApplyFilters(); } };
         refresh.Click += async (_, _) => await work(t => Load(offset, t));
-        back.Click += async (_, _) => await work(t => Load(Math.Max(0, offset - 100), t));
-        next.Click += async (_, _) => await work(t => Load(checked(offset + 100), t));
+        back.Click += async (_, _) => await work(t => ReadPage(Math.Max(0, offset - 100), filter, sort, desc, t, recount: false));
+        next.Click += async (_, _) => await work(t => ReadPage(checked(offset + 100), filter, sort, desc, t, recount: false));
         save.Click += async (_, _) => await work(Save);
+        AddHandler(KeyDownEvent, async (_, e) =>
+        {
+            if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && save.IsEnabled) { e.Handled = true; await work(Save); }
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         undo.Click += (_, _) => Revert();
         addRow.Click += (_, _) => AddRow();
         removeRow.Click += (_, _) => DeleteSelected();
@@ -202,11 +218,18 @@ internal sealed class DataPage : DockPanel
     {
         int pending = rows.Sum(r => r.Inserted || r.Deleted ? 1 : r.Cells.Count(c => c.Dirty));
         save.IsEnabled = undo.IsEnabled = pending != 0;
+        // The apply action becomes the obvious next step while edits are pending.
+        save.Classes.Set("accent", pending > 0);
+        save.Bind(Button.ContentProperty, Lang.Live(() => pending > 0 ? Lang.T("Submit ({0})", pending) : ""));
         addRow.IsEnabled = Writable;
         removeRow.IsEnabled = Writable && grid.SelectedItems.Count > 0;
+        if (pending > 0) notice = null;
+        var shown = notice;
         state.Bind(TextBlock.TextProperty, Lang.Live(() => pending > 0 ? Lang.T("Pending changes: {0}", pending) :
+            shown is { } n ? n.Text :
             !Writable ? Lang.T("Read-only · no primary key") : transactional ? "" : Lang.T("No transactions · changes cannot be rolled back")));
-        state.Res(TextBlock.ForegroundProperty, pending > 0 || (Writable && !transactional) ? "Text.Warning" : "Text.Muted");
+        state.Res(TextBlock.ForegroundProperty, pending > 0 ? "Text.Warning" : shown is { } m ? m.Tone
+            : Writable && !transactional ? "Text.Warning" : "Text.Muted");
         ToolTip.SetTip(state, Writable && !transactional
             ? Lang.T("This table's storage engine has no transactions. Conflicts are checked before writing, but a failure in the middle cannot be undone.")
             : null);
@@ -214,7 +237,8 @@ internal sealed class DataPage : DockPanel
 
     public Task Load(int start, CancellationToken token) => ReadPage(start, filter, sort, desc, token);
 
-    private async Task ReadPage(int start, string predicate, string? sortBy, bool descending, CancellationToken token)
+    /// Reads one page. The total row count is refreshed on open, filter, refresh and save, but not while paging.
+    private async Task ReadPage(int start, string predicate, string? sortBy, bool descending, CancellationToken token, bool recount = true)
     {
         if (HasChanges) throw new InvalidOperationException(Lang.T("Save or discard your changes first."));
         if (keys == null)
@@ -224,6 +248,14 @@ internal sealed class DataPage : DockPanel
         }
         using var cmd = db.CreateCommand();
         string condition = TableSql.Predicate(cmd, profile, predicate, columns);
+        long? counted = total;
+        if (recount || total == null || predicate != filter)
+        {
+            using var countCmd = db.CreateCommand();
+            string countCondition = TableSql.Predicate(countCmd, profile, predicate, columns);
+            countCmd.CommandText = $"SELECT COUNT(*) FROM {Target}" + (countCondition.Length == 0 ? "" : " WHERE (" + countCondition + ")");
+            counted = Convert.ToInt64(await countCmd.ExecuteScalarAsync(token));
+        }
         var order = new List<string>();
         if (sortBy != null) order.Add(profile.Quote(sortBy) + (descending ? " DESC" : " ASC"));
         order.AddRange(keys.Where(k => k != sortBy).Select(profile.Quote));
@@ -238,8 +270,11 @@ internal sealed class DataPage : DockPanel
             page.Add(new TableRow(Enumerable.Range(0, names.Length)
                 .Select(i => new TableCell(reader.GetValue(i), UpdateState, false, fieldFormats[i])).ToArray(), false));
         bool more = page.Count == 100 && await reader.ReadAsync(token);
+        // A cached total can be stale while paging; never show fewer rows in total than the page itself proves.
+        if (counted is { } known) counted = Math.Max(known, start + page.Count + (more ? 1 : 0));
         columns = names; types = fieldTypes; formats = fieldFormats;
-        rows = page; filter = predicate; sort = sortBy; desc = descending; offset = start;
+        rows = page; filter = predicate; sort = sortBy; desc = descending; offset = start; total = counted;
+        notice = null;
         var orderText = sortBy == null ? "" : $"{OrderIdentifier(sortBy)} {(descending ? "DESC" : "ASC")}";
         if (orderBy.Text != orderText) orderBy.Text = orderText;
         if (where.Text != predicate) where.Text = predicate;
@@ -251,7 +286,10 @@ internal sealed class DataPage : DockPanel
         grid.ItemsSource = rows;
         empty.IsVisible = page.Count == 0;
         empty.Bind(TextBlock.TextProperty, Lang.Label(condition.Length == 0 ? "This page contains no rows." : "No rows match this filter."));
-        count.Bind(TextBlock.TextProperty, Lang.Live(() => page.Count == 0 ? Lang.T("0 rows") : $"{start + 1}–{start + page.Count}"));
+        long all = counted ?? 0;
+        count.Bind(TextBlock.TextProperty, Lang.Live(() => page.Count == 0 ? Lang.T("0 rows")
+            : Lang.T("{0}–{1} of {2:N0}", start + 1, start + page.Count, all)));
+        ToolTip.SetTip(count, Lang.T("Total rows matching the filter: {0:N0}", all));
         back.IsEnabled = start > 0; next.IsEnabled = more;
         UpdateState();
     }
@@ -321,7 +359,7 @@ internal sealed class DataPage : DockPanel
     }
 
     /// A literal the filter parser accepts and every engine compares correctly with the column's values.
-    private string FilterLiteral(object value, int index) => value switch
+    internal string FilterLiteral(object value, int index) => value switch
     {
         bool b => b ? "TRUE" : "FALSE",
         _ when TableSql.IsNumeric(value.GetType()) => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)!,
@@ -420,6 +458,7 @@ internal sealed class DataPage : DockPanel
     {
         grid.CommitEdit();
         if (!HasChanges) return;
+        int applied = rows.Count(r => r.Changed);
         // Check every changed row first, so a conflict is reported before anything is written
         // (this is the only protection on storage engines without transactions).
         foreach (var row in rows.Where(r => !r.Inserted && (r.Deleted || r.Cells.Any(c => c.Dirty))))
@@ -466,6 +505,8 @@ internal sealed class DataPage : DockPanel
         grid.ItemsSource = rows;
         UpdateState();
         await Load(offset, token);
+        notice = (Lang.T("Changes applied: {0}", applied), "Text.Success");
+        UpdateState();
     }
 
     private async Task ExportCsv()
@@ -493,9 +534,11 @@ internal sealed class DataPage : DockPanel
         text.AppendLine(string.Join(",", columns.Select(Escape)));
         foreach (var row in rows.Where(r => !r.Inserted))
             text.AppendLine(string.Join(",", row.Cells.Select(c => Escape(c.Original is DBNull ? null : c.Value))));
-        await using var stream = await file.OpenWriteAsync();
-        await using var writer = new StreamWriter(stream, new UTF8Encoding(true));
-        await writer.WriteAsync(text.ToString());
+        await using (var stream = await file.OpenWriteAsync())
+        await using (var writer = new StreamWriter(stream, new UTF8Encoding(true)))
+            await writer.WriteAsync(text.ToString());
+        notice = (Lang.T("Exported: {0}", file.Name), "Text.Success");
+        UpdateState();
     }
 
     /// Grid cell bound through DataContext, so rows recycled by the DataGrid re-attach to their new data.

@@ -1,0 +1,244 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using RowPeek;
+using Xunit;
+
+namespace RowPeek.Tests;
+
+public class DataPageTests
+{
+    private static long Key(TableRow row) => Convert.ToInt64(row[0].Original);
+
+    [AvaloniaFact]
+    public async Task Shows_page_position_and_total_rows()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "many");
+        Assert.Equal(Lang.T("{0}–{1} of {2:N0}", 1, 100, 250L), page.count.Text);
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => Equals(ToolTip.GetTip(b), Lang.T("Next page"))));
+        Assert.Equal(Lang.T("{0}–{1} of {2:N0}", 101, 200, 250L), page.count.Text);
+        Assert.Equal(101, Key(page.Rows()[0]));
+    }
+
+    [AvaloniaFact]
+    public async Task Paging_keeps_a_consistent_total_and_refresh_recounts_on_the_same_page()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "many");
+        var next = page.GetVisualDescendants().OfType<Button>().Single(b => Equals(ToolTip.GetTip(b), Lang.T("Next page")));
+        await ui.Click(next);
+        db.Exec("INSERT INTO many(id, n) VALUES (1000, 1)");
+        await ui.Click(next);
+        Assert.Equal(Lang.T("{0}–{1} of {2:N0}", 201, 251, 251L), page.count.Text);
+        db.Exec("DELETE FROM many WHERE id > 240");
+        await ui.Click(page.refresh);
+        Assert.Equal(Lang.T("{0}–{1} of {2:N0}", 201, 240, 240L), page.count.Text);
+        db.Exec("INSERT INTO many(id, n) VALUES (1000, 1)");
+        await ui.Click(page.refresh);
+        Assert.Equal(Lang.T("{0}–{1} of {2:N0}", 201, 241, 241L), page.count.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Where_and_order_by_are_applied_on_the_server()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        page.where.Text = "sku = 1 AND title LIKE '%a%'";
+        page.orderBy.Text = "site DESC";
+        await page.ApplyFilters(); await ui.Idle();
+        Assert.Equal([2L, 1L], page.Rows().Select(Key));
+        Assert.Equal(Lang.T("{0}–{1} of {2:N0}", 1, 2, 2L), page.count.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Invalid_filter_or_sort_keeps_the_current_page()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        page.orderBy.Text = "bad ???";
+        await page.ApplyFilters(); await ui.Idle();
+        Assert.NotNull(ui.Failure);
+        Assert.Equal(3, page.Rows().Count);
+        ui.Failure = null;
+        page.orderBy.Text = ""; page.where.Text = "site = ";
+        await page.ApplyFilters(); await ui.Idle();
+        Assert.NotNull(ui.Failure);
+        Assert.Equal(3, page.Rows().Count);
+    }
+
+    [AvaloniaFact]
+    public async Task Column_with_spaces_sorts_and_survives_refresh()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        await ui.Click(page.HeaderTool("first name", "sort"));
+        Assert.Equal("\"first name\" ASC", page.orderBy.Text);
+        await ui.Click(page.refresh);
+        Assert.Null(ui.Failure);
+        Assert.Equal("Amy", page.Rows()[0][page.Column("first name")].Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Header_sort_cycles_ascending_descending_none()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        await ui.Click(page.HeaderTool("site", "sort"));
+        Assert.Equal(1, Key(page.Rows()[0]));
+        await ui.Click(page.HeaderTool("site", "sort"));
+        Assert.Equal(3, Key(page.Rows()[0]));
+        Assert.True(page.HeaderTool("site", "sort").Classes.Contains("active"));
+        await ui.Click(page.HeaderTool("site", "sort"));
+        Assert.Equal("", page.orderBy.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Inline_edit_is_staged_reverted_and_submitted_by_composite_key()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        var grid = page.Grid();
+        grid.SelectedItem = page.Rows()[1]; grid.CurrentColumn = grid.Columns[2]; grid.Focus();
+        Assert.True(grid.BeginEdit());
+        await ui.Idle();
+        grid.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("cellEditor")).Text = "BETA";
+        grid.CommitEdit(); await ui.Idle();
+        Assert.True(page.HasChanges);
+        Assert.Equal("Bravo", db.Scalar("SELECT title FROM stock WHERE site=2"));
+        await ui.Click(page.undo);
+        Assert.False(page.HasChanges);
+
+        page.Rows()[1][2].Set("Beta");
+        Assert.True(page.save.Classes.Contains("accent"));
+        Assert.Equal(Lang.T("Submit ({0})", 1), page.save.Content);
+        await ui.Click(page.save);
+        Assert.Null(ui.Failure);
+        Assert.Equal("Beta", db.Scalar("SELECT title FROM stock WHERE site=2"));
+        Assert.Equal("Alpha", db.Scalar("SELECT title FROM stock WHERE site=1"));
+        Assert.False(page.save.Classes.Contains("accent"));
+        Assert.Equal(Lang.T("Changes applied: {0}", 1), page.state.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Conflict_is_detected_before_any_write()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        page.Rows()[0][2].Set("One");
+        page.Rows()[1][2].Set("Two");
+        db.Exec("UPDATE stock SET title='External' WHERE site=2");
+        await ui.Click(page.save);
+        Assert.NotNull(ui.Failure);
+        Assert.Equal("Alpha", db.Scalar("SELECT title FROM stock WHERE site=1"));
+        Assert.True(page.HasChanges);
+    }
+
+    [AvaloniaFact]
+    public async Task Null_and_empty_string_are_saved_distinctly()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        page.Rows()[0][2].Set(null);
+        page.Rows()[1][2].Set("");
+        await ui.Click(page.save);
+        Assert.Equal("<NULL>", db.Scalar("SELECT title FROM stock WHERE site=1"));
+        Assert.Equal("", db.Scalar("SELECT title FROM stock WHERE site=2"));
+    }
+
+    [AvaloniaFact]
+    public async Task New_rows_keep_defaults_and_escape_restores_default()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "many");
+        await ui.Click(page.addRow);
+        var row = page.Rows()[^1];
+        Assert.True(row.Inserted);
+        var grid = page.Grid();
+        grid.SelectedItem = row; grid.CurrentColumn = grid.Columns[page.Column("note")];
+        Assert.True(grid.BeginEdit());
+        await ui.Idle();
+        grid.GetVisualDescendants().OfType<TextBox>().Single(t => t.Classes.Contains("cellEditor")).Text = "typed";
+        grid.CancelEdit(); await ui.Idle();
+        Assert.Equal("<default>", row[page.Column("note")].Display);
+        row[0].Set("500");
+        await ui.Click(page.save);
+        Assert.Null(ui.Failure);
+        Assert.Equal("n/a", db.Scalar("SELECT note FROM many WHERE id=500"));
+    }
+
+    [AvaloniaFact]
+    public async Task Revert_removes_new_rows_and_delete_is_staged_until_submit()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        await ui.Click(page.addRow);
+        Assert.Equal(4, page.Rows().Count);
+        await ui.Click(page.undo);
+        Assert.Equal(3, page.Rows().Count);
+        page.Grid().SelectedItem = page.Rows()[2];
+        await ui.Click(page.removeRow);
+        Assert.True(page.Rows()[2].Deleted);
+        Assert.Equal("3", db.Scalar("SELECT count(*) FROM stock"));
+        await ui.Click(page.save);
+        Assert.Equal("2", db.Scalar("SELECT count(*) FROM stock"));
+    }
+
+    [AvaloniaFact]
+    public async Task Table_without_primary_key_is_read_only()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "audit");
+        Assert.True(page.Grid().IsReadOnly);
+        Assert.False(page.addRow.IsEnabled);
+        Assert.Equal(Lang.T("Read-only · no primary key"), page.state.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Attached_sqlite_schema_is_editable()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        Assert.Contains(new TableName("aux", "notes"), await db.Profile.Tables(db.Db, default));
+        var page = await ui.Open(db.Profile, db.Db, "aux", "notes");
+        Assert.False(page.Grid().IsReadOnly);
+        await ui.Click(page.addRow);
+        await ui.Click(page.save);
+        Assert.Equal("draft", db.Scalar("SELECT body FROM aux.notes WHERE id=2"));
+    }
+
+    [AvaloniaFact]
+    public async Task Value_filter_literals_match_column_types()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        Assert.Equal("TRUE", page.FilterLiteral(true, 0));
+        Assert.Equal("1.5", page.FilterLiteral(1.5, 0));
+        Assert.Equal("'O''Brien'", page.FilterLiteral("O'Brien", 2));
+        var many = await ui.Open(db.Profile, db.Db, "main", "many");
+        Assert.False(many.HeaderTool("blob", "filter").IsVisible);
+    }
+
+    [AvaloniaFact]
+    public async Task Density_applies_after_the_page_was_detached()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        ui.Window.Content = null; await ui.Idle();
+        ui.Window.Content = page; await ui.Idle();
+        UiSettings.SaveDensity("compact");
+        try { Assert.Equal(24, page.Grid().RowHeight); }
+        finally { UiSettings.SaveDensity("comfortable"); }
+        Assert.Equal(28, page.Grid().RowHeight);
+    }
+
+    [AvaloniaFact]
+    public async Task Null_cells_are_rendered_as_placeholder()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        db.Exec("UPDATE stock SET title = NULL WHERE site = 1");
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        var placeholder = page.Grid().GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.Classes.Contains("cellText") && t.Classes.Contains("placeholder"));
+        Assert.Contains(placeholder, t => t.Text == "<null>");
+    }
+}

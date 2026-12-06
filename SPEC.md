@@ -77,18 +77,18 @@
 
 ## Тестування
 
-Інтеграційна перевірка знаходиться у `tests/EditorCheck`:
+Тести знаходяться у `tests/RowPeek.Tests` (xUnit + Avalonia Headless):
 
 ```bash
-# SQLite (у пам'яті)
-dotnet run -c Release --project tests/EditorCheck/EditorCheck.csproj
+# усі тести: модульні, headless UI, SQLite, перевірки тем і перекладів, скриншоти
+dotnet test tests/RowPeek.Tests
 # + живі MySQL/MariaDB/Percona і PostgreSQL (створює й видаляє rowpeek_check)
-dotnet run -c Release --project tests/EditorCheck/EditorCheck.csproj -- --engines
+ROWPEEK_ENGINES=1 dotnet test tests/RowPeek.Tests
 ```
 
-Підключення для `--engines`: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD`, `ROWPEEK_PG_HOST/PORT/USER/PASSWORD/DATABASE` (типово `127.0.0.1`, `root`/`postgres`, без пароля).
+Підключення для live-тестів: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD`, `ROWPEEK_PG_HOST/PORT/USER/PASSWORD/DATABASE` (типово `127.0.0.1`, `root`/`postgres`, без пароля). Тести працюють в ізольованому каталозі даних (`ROWPEEK_DATA_DIR`), реальні профілі не змінюються. Скриншоти темної та світлої теми — у `TestResults/screens`.
 
-Перевіряються: повнота тем, схеми SQLite, функції у фільтрі, `WHERE`/`ORDER BY` (зокрема колонка з пробілом), сортування заголовками, edit/revert/submit, складений ключ, атомарний відкат конфлікту, NULL/порожній рядок, додавання/видалення рядків і DEFAULT, DATE/bool, щільність після перепідключення вкладки, read-only, кілька наборів результатів у консолі, MyISAM (нульові дати, конфлікт до запису).
+Перевіряються: повнота тем, схеми SQLite, функції у фільтрі, `WHERE`/`ORDER BY` (зокрема колонка з пробілом), сортування заголовками, edit/revert/submit, складений ключ, атомарний відкат конфлікту, NULL/порожній рядок, додавання/видалення рядків і DEFAULT, DATE/bool, щільність після перепідключення вкладки, read-only, кілька наборів результатів у консолі, загальна кількість рядків і пейджинг, підсвічене «Submit» з лічильником і Ctrl+S, зелені повідомлення про успіх, дії профілю лише в контекстному меню (F2/Delete), відсутність захардкоджених кольорів, повнота перекладу, MyISAM (нульові дати, конфлікт до запису).
 
 ## Поточна ітерація (виконано)
 

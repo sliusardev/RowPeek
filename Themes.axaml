@@ -28,6 +28,7 @@
    <SolidColorBrush x:Key="Text.Muted" Color="#6F737A"/>
    <SolidColorBrush x:Key="Text.Warning" Color="#E5C07B"/>
    <SolidColorBrush x:Key="Text.Error" Color="#F75464"/>
+   <SolidColorBrush x:Key="Text.Success" Color="#6AAB73"/>
    <SolidColorBrush x:Key="Text.OnAccent" Color="#FFFFFF"/>
    <SolidColorBrush x:Key="Accent" Color="#3574F0"/>
    <SolidColorBrush x:Key="Accent.Hover" Color="#4682FA"/>
@@ -74,6 +75,7 @@
    <SolidColorBrush x:Key="Text.Muted" Color="#8C8F99"/>
    <SolidColorBrush x:Key="Text.Warning" Color="#A86F00"/>
    <SolidColorBrush x:Key="Text.Error" Color="#D52D3A"/>
+   <SolidColorBrush x:Key="Text.Success" Color="#2E7D32"/>
    <SolidColorBrush x:Key="Text.OnAccent" Color="#FFFFFF"/>
    <SolidColorBrush x:Key="Accent" Color="#3574F0"/>
    <SolidColorBrush x:Key="Accent.Hover" Color="#3369D6"/>

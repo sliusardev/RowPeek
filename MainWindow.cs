@@ -12,30 +12,29 @@ namespace RowPeek;
 internal sealed partial class MainWindow : Window
 {
     /// One saved connection: its explorer node, open connection and the operation currently running on it.
-    private sealed class Session(Profile profile)
+    internal sealed class Session(Profile profile)
     {
         public Profile Profile { get; set; } = profile;
         public DbConnection? Database { get; set; }
         public CancellationTokenSource? Operation { get; set; }
         public Func<string>? Status { get; set; }
+        public string StatusTone { get; set; } = "Text.Secondary";
         public TreeViewItem Node { get; } = new();
         public int Consoles { get; set; }
         public bool Busy => Operation != null;
     }
 
-    private sealed record SchemaNode(Session Session, string Schema);
-    private sealed record TableNode(Session Session, TableName Table);
-    private sealed record Document(Session Session, TableName? Table);
+    internal sealed record SchemaNode(Session Session, string Schema);
+    internal sealed record TableNode(Session Session, TableName Table);
+    internal sealed record Document(Session Session, TableName? Table);
 
-    private readonly List<Session> sessions = [];
-    private readonly TabControl tabs = new() { Classes = { "documents" } };
+    internal readonly List<Session> sessions = [];
+    internal readonly TabControl tabs = new() { Classes = { "documents" } };
     private readonly Button addProfile = ButtonIcons.Tool("New connection", ButtonIcons.New);
     private readonly Button refreshTree = ButtonIcons.Tool("Refresh", ButtonIcons.Refresh);
     private readonly Button connectToggle = ButtonIcons.Tool("Connect", ButtonIcons.Connect);
-    private readonly Button editProfile = ButtonIcons.Tool("Edit profile", ButtonIcons.Edit);
-    private readonly Button deleteProfile = ButtonIcons.Tool("Delete profile", ButtonIcons.Delete);
     private readonly Button console = ButtonIcons.Tool("Open SQL console", ButtonIcons.Terminal);
-    private Session? current;
+    internal Session? current;
 
     public MainWindow()
     {
@@ -43,8 +42,8 @@ internal sealed partial class MainWindow : Window
         ButtonIcons.Set(settingsButton, ButtonIcons.Settings);
         ButtonIcons.Set(backToWorkspace, ButtonIcons.Back);
         ButtonIcons.Set(cancel, ButtonIcons.Stop);
-        foreach (var tool in new Control[] { addProfile, ButtonIcons.Separator(), connectToggle, refreshTree, console,
-                     ButtonIcons.Separator(), editProfile, deleteProfile })
+        // Profile edit/delete live in the context menu (and F2/Delete) so they are not mistaken for table actions.
+        foreach (var tool in new Control[] { addProfile, ButtonIcons.Separator(), connectToggle, refreshTree, console })
             explorerTools.Children.Add(tool);
         documents.Content = tabs;
         ConfigureSettings();
@@ -53,8 +52,6 @@ internal sealed partial class MainWindow : Window
         treeHintAdd.Click += async (_, _) => await Edit(null);
         connectToggle.Click += async (_, _) => { if (current != null) await Toggle(current); };
         refreshTree.Click += async (_, _) => { if (current != null) await RefreshTree(current); };
-        editProfile.Click += async (_, _) => { if (current != null) await Edit(current); };
-        deleteProfile.Click += async (_, _) => { if (current != null) await Delete(current); };
         console.Click += (_, _) => { if (current != null) NewConsole(current, ActiveTable(current)); };
         cancel.Click += (_, _) => current?.Operation?.Cancel();
 
@@ -65,7 +62,10 @@ internal sealed partial class MainWindow : Window
         };
         tree.KeyDown += async (_, e) =>
         {
-            if (e.Key == Key.Enter && tree.SelectedItem is TreeViewItem item) { e.Handled = true; await Activate(item, false); }
+            if (tree.SelectedItem is not TreeViewItem item) return;
+            if (e.Key == Key.Enter) { e.Handled = true; await Activate(item, false); }
+            else if (item.Tag is Session s && e.Key == Key.F2) { e.Handled = true; await Edit(s); }
+            else if (item.Tag is Session d && e.Key == Key.Delete) { e.Handled = true; await Delete(d); }
         };
         tree.ContextRequested += (_, e) =>
         {
@@ -132,8 +132,13 @@ internal sealed partial class MainWindow : Window
                 AppTheme.Apply(Application.Current!, UiSettings.Theme);
                 Fill();
                 settingsFeedback.Text = Lang.T("Settings saved.");
+                settingsFeedback.Res(TextBlock.ForegroundProperty, "Text.Success");
             }
-            catch (Exception ex) { settingsFeedback.Text = ex.Message; }
+            catch (Exception ex)
+            {
+                settingsFeedback.Text = ex.Message;
+                settingsFeedback.Res(TextBlock.ForegroundProperty, "Text.Error");
+            }
         };
     }
 
@@ -146,7 +151,7 @@ internal sealed partial class MainWindow : Window
 
     // ---------- explorer ----------
 
-    private Session AddSession(Profile profile)
+    internal Session AddSession(Profile profile)
     {
         var s = new Session(profile);
         s.Node.Tag = s;
@@ -254,23 +259,26 @@ internal sealed partial class MainWindow : Window
     // ---------- operations ----------
 
     /// Runs one database operation for a session; operations of other sessions keep running independently.
-    private async Task Work(Session s, Func<CancellationToken, Task> action)
+    internal async Task Work(Session s, Func<CancellationToken, Task> action)
     {
-        if (s.Busy) { s.Status = () => $"{s.Profile.Name} · {Lang.T("Another operation is still running.")}"; UpdateChrome(); return; }
+        if (s.Busy) { s.Status = () => $"{s.Profile.Name} · {Lang.T("Another operation is still running.")}"; s.StatusTone = "Text.Warning"; UpdateChrome(); return; }
         using var source = new CancellationTokenSource();
         s.Operation = source;
         s.Status = () => $"{s.Profile.Name} · {Lang.T("Running…")}";
+        s.StatusTone = "Text.Secondary";
         SetBusy(s, true);
         try
         {
             await action(source.Token);
             s.Status = null;
+            s.StatusTone = "Text.Secondary";
         }
         catch (Exception ex)
         {
             bool cancelled = source.IsCancellationRequested || ex is OperationCanceledException;
             string message = ex.Message;
             s.Status = () => $"{s.Profile.Name} · {(cancelled ? Lang.T("Cancelled") : message)}";
+            s.StatusTone = cancelled ? "Text.Warning" : "Text.Error";
         }
         finally
         {
@@ -288,7 +296,7 @@ internal sealed partial class MainWindow : Window
 
     private Task Toggle(Session s) => s.Database == null ? Connect(s) : Disconnect(s);
 
-    private Task Connect(Session s) => Work(s, async token =>
+    internal Task Connect(Session s) => Work(s, async token =>
     {
         var p = s.Profile;
         while (true)
@@ -314,7 +322,7 @@ internal sealed partial class MainWindow : Window
         }
     });
 
-    private Task Disconnect(Session s)
+    internal Task Disconnect(Session s)
     {
         if (s.Busy || Pending(s)) return Task.CompletedTask;
         CloseSession(s);
@@ -334,7 +342,7 @@ internal sealed partial class MainWindow : Window
         UpdateNode(s);
     }
 
-    private Task RefreshTree(Session s) => s.Database is not { } db ? Task.CompletedTask
+    internal Task RefreshTree(Session s) => s.Database is not { } db ? Task.CompletedTask
         : Work(s, async token => FillTree(s, await s.Profile.Tables(db, token)));
 
     private bool Pending(Session s)
@@ -343,6 +351,7 @@ internal sealed partial class MainWindow : Window
         if (dirty == null) return false;
         tabs.SelectedItem = dirty;
         s.Status = () => $"{s.Profile.Name} · {Lang.T("Save or discard your changes first.")}";
+        s.StatusTone = "Text.Warning";
         UpdateChrome();
         return true;
     }
@@ -393,7 +402,7 @@ internal sealed partial class MainWindow : Window
     private TableName? ActiveTable(Session s) =>
         tabs.SelectedItem is TabItem { Tag: Document { Table: { } table } d } && d.Session == s ? table : null;
 
-    private async Task OpenTable(Session s, TableName name)
+    internal async Task OpenTable(Session s, TableName name)
     {
         if (s.Database is not { } db) return;
         foreach (var item in tabs.Items.OfType<TabItem>())
@@ -408,7 +417,7 @@ internal sealed partial class MainWindow : Window
         });
     }
 
-    private void NewConsole(Session s, TableName? table)
+    internal void NewConsole(Session s, TableName? table)
     {
         if (s.Database is not { } db || s.Busy) return;
         AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job)));
@@ -438,12 +447,13 @@ internal sealed partial class MainWindow : Window
         return tab;
     }
 
-    private void CloseTab(TabItem tab)
+    internal void CloseTab(TabItem tab)
     {
         if (tab.Tag is not Document d || d.Session.Busy && tab.Content is Control { IsEnabled: false }) return;
         if (tab.Content is DataPage { HasChanges: true })
         {
             d.Session.Status = () => $"{d.Session.Profile.Name} · {Lang.T("Save or discard your changes first.")}";
+            d.Session.StatusTone = "Text.Warning";
             UpdateChrome();
             return;
         }
@@ -459,7 +469,6 @@ internal sealed partial class MainWindow : Window
     {
         var s = current;
         bool open = s?.Database != null, idle = s is { Busy: false };
-        editProfile.IsEnabled = deleteProfile.IsEnabled = idle;
         connectToggle.IsEnabled = idle;
         ButtonIcons.Set(connectToggle, open ? ButtonIcons.Disconnect : ButtonIcons.Connect);
         connectToggle.Bind(ToolTip.TipProperty, Lang.Label(open ? "Disconnect" : "Connect"));
@@ -470,6 +479,7 @@ internal sealed partial class MainWindow : Window
         workspaceTitle.Bind(TextBlock.TextProperty, Lang.Live(() => s?.Profile.Name ?? Lang.T("Workspace")));
         signal.Res(Avalonia.Controls.Shapes.Shape.FillProperty, open ? "Status.Connected" : "Status.Idle");
         cancel.IsVisible = s?.Busy == true;
+        status.Res(TextBlock.ForegroundProperty, s?.Status != null ? s.StatusTone : open ? "Text.Success" : "Text.Secondary");
         status.Bind(TextBlock.TextProperty, Lang.Live(() => s == null ? Lang.T("No connection")
             : s.Status?.Invoke() ?? $"{s.Profile.Name} · {s.Profile.Endpoint} · {(open ? Lang.T("Connected") : Lang.T("Disconnected"))}"));
     }

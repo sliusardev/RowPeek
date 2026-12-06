@@ -3,8 +3,7 @@ namespace RowPeek;
 /// Small persisted interface preferences (one text file per setting in local app data).
 internal static class UiSettings
 {
-    private static readonly string SettingsDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RowPeek");
+    private static string SettingsDirectory => AppPaths.DataDirectory;
     public static event Action? Changed;
 
     public static string Density { get; private set; } = Read("density.txt", ["comfortable", "compact"]);

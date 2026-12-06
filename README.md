@@ -100,13 +100,13 @@ dotnet publish RowPeek.csproj -c Release -r win-x64 --self-contained true
 ## Validation
 
 ```bash
-# SQLite (in memory)
-dotnet run -c Release --project tests/EditorCheck/EditorCheck.csproj
+# all tests: unit, headless UI, SQLite, theme/translation guards, screenshots
+dotnet test tests/RowPeek.Tests
 # plus live MySQL/MariaDB/Percona and PostgreSQL servers (creates and drops rowpeek_check)
-dotnet run -c Release --project tests/EditorCheck/EditorCheck.csproj -- --engines
+ROWPEEK_ENGINES=1 dotnet test tests/RowPeek.Tests
 ```
 
-Server settings for `--engines`: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROWPEEK_PG_HOST/PORT/USER/PASSWORD/DATABASE` (defaults: `127.0.0.1`, `root` / `postgres`, empty password). See `SPEC.md` for the full list of covered behaviour.
+Server settings for live tests: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROWPEEK_PG_HOST/PORT/USER/PASSWORD/DATABASE` (defaults: `127.0.0.1`, `root` / `postgres`, empty password). Tests use an isolated data directory (`ROWPEEK_DATA_DIR`), so real profiles and settings are never touched. Dark and light screenshots are written to `TestResults/screens`. See `SPEC.md` for the full list of covered behaviour.
 
 ## Code map
 
@@ -122,13 +122,14 @@ Server settings for `--engines`: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `RO
 - `UiSettings.cs` - persisted density and theme
 - `ButtonIcons.cs` - shared stroke icons and toolbar buttons
 - `Lang.cs`, `Locales/uk.json` - runtime localization
-- `tests/EditorCheck/Program.cs` - SQLite integration check; `EngineCheck.cs` - live MySQL/PostgreSQL check (`-- --engines`)
+- `AppPaths.cs` - local data directory (`ROWPEEK_DATA_DIR` override)
+- `tests/RowPeek.Tests` - xUnit + Avalonia Headless: unit, UI, SQLite, live-engine (`ROWPEEK_ENGINES=1`), guard and screenshot tests
 - `SPEC.md` - product specification and implementation status
 
 ## Current limitations
 
 - SSH tunneling is not connected to profile opening yet
-- MariaDB and Percona Server use the MySQL code path but have not been run through `--engines` yet
+- MariaDB and Percona Server use the MySQL code path but have not been run through the live tests yet
 - Database dump export is not implemented
 - Table truncate/clear is not implemented
 - Password storage is currently session-oriented rather than a secure credential-vault integration

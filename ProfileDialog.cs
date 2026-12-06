@@ -71,6 +71,7 @@ internal sealed class ProfileDialog : Window
             password.Text = "";
         };
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        void Feedback(string text, string tone) { error.Text = text; error.Res(TextBlock.ForegroundProperty, tone); }
         body.Children.Add(error);
         var save = new Button { Content = Lang.T("Save connection"), Classes = { "primary" } };
 
@@ -78,11 +79,11 @@ internal sealed class ProfileDialog : Window
         {
             var kind = (Engine)engine.SelectedItem!;
             int number = 0;
-            if (requireName && string.IsNullOrWhiteSpace(name.Text)) { error.Text = Lang.T("Enter a connection name."); return null; }
-            if (kind == Engine.SQLite && !File.Exists(file.Text)) { error.Text = Lang.T("Select an existing file."); return null; }
+            if (requireName && string.IsNullOrWhiteSpace(name.Text)) { Feedback(Lang.T("Enter a connection name."), "Text.Error"); return null; }
+            if (kind == Engine.SQLite && !File.Exists(file.Text)) { Feedback(Lang.T("Select an existing file."), "Text.Error"); return null; }
             if (kind != Engine.SQLite && (string.IsNullOrWhiteSpace(host.Text) || string.IsNullOrWhiteSpace(user.Text)
                 || !int.TryParse(port.Text, out number) || number is < 1 or > 65535))
-            { error.Text = Lang.T("Check the host, user, and port (1–65535)."); return null; }
+            { Feedback(Lang.T("Check the host, user, and port (1–65535)."), "Text.Error"); return null; }
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
                 kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false) { Password = password.Text ?? "" };
@@ -109,7 +110,7 @@ internal sealed class ProfileDialog : Window
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             pending = timeout;
             body.IsEnabled = false;
-            error.Text = Lang.T("Testing connection…");
+            Feedback(Lang.T("Testing connection…"), "Text.Secondary");
             try
             {
                 using var db = profile.CreateConnection();
@@ -118,10 +119,10 @@ internal sealed class ProfileDialog : Window
                 command.CommandText = profile.Engine == Engine.SQLite ? "SELECT 1 FROM pragma_schema_version" : "SELECT 1";
                 if (Convert.ToInt32(await command.ExecuteScalarAsync(timeout.Token)) != 1)
                     throw new InvalidOperationException(Lang.T("Unexpected test result."));
-                error.Text = Lang.T("Connected successfully.");
+                Feedback("✓ " + Lang.T("Connected successfully."), "Text.Success");
             }
-            catch (OperationCanceledException) { error.Text = Lang.T("Connection test cancelled or timed out."); }
-            catch (Exception ex) { error.Text = Lang.T("Connection failed: {0}", ex.Message); }
+            catch (OperationCanceledException) { Feedback(Lang.T("Connection test cancelled or timed out."), "Text.Warning"); }
+            catch (Exception ex) { Feedback(Lang.T("Connection failed: {0}", ex.Message), "Text.Error"); }
             finally { pending = null; body.IsEnabled = true; }
         };
     }

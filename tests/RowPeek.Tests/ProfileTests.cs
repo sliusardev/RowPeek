@@ -1,0 +1,92 @@
+using System.Text.Json;
+using MySqlConnector;
+using Npgsql;
+using RowPeek;
+using Xunit;
+
+namespace RowPeek.Tests;
+
+public class ProfileTests
+{
+    private static Profile Network(Engine engine, bool remote, bool verify = true) =>
+        new(Guid.NewGuid(), "p", engine, "db.example", engine == Engine.MySQL ? 3306 : 5432, "user", "app", remote, verify) { Password = "secret" };
+
+    [Theory]
+    [InlineData(false, true, MySqlSslMode.Preferred)]
+    [InlineData(true, true, MySqlSslMode.VerifyFull)]
+    [InlineData(true, false, MySqlSslMode.Required)]
+    public void MySql_tls_modes(bool remote, bool verify, MySqlSslMode expected)
+    {
+        var builder = new MySqlConnectionStringBuilder(Network(Engine.MySQL, remote, verify).CreateConnection().ConnectionString);
+        Assert.Equal(expected, builder.SslMode);
+        Assert.False(builder.UseAffectedRows);
+        Assert.True(builder.AllowZeroDateTime);
+    }
+
+    [Theory]
+    [InlineData(false, true, SslMode.Prefer)]
+    [InlineData(true, true, SslMode.VerifyFull)]
+    [InlineData(true, false, SslMode.Require)]
+    public void PostgreSql_tls_modes(bool remote, bool verify, SslMode expected)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(Network(Engine.PostgreSQL, remote, verify).CreateConnection().ConnectionString);
+        Assert.Equal(expected, builder.SslMode);
+        Assert.Equal("app", builder.Database);
+    }
+
+    [Fact]
+    public void Quotes_identifiers_per_engine()
+    {
+        Assert.Equal("`a``b`", Network(Engine.MySQL, false).Quote("a`b"));
+        Assert.Equal("\"a\"\"b\"", Network(Engine.PostgreSQL, false).Quote("a\"b"));
+    }
+
+    [Fact]
+    public void Password_is_never_serialized_and_old_profiles_verify_tls()
+    {
+        string json = JsonSerializer.Serialize(Network(Engine.MySQL, true));
+        Assert.DoesNotContain("secret", json);
+        var legacy = JsonSerializer.Deserialize<Profile>("""{"Id":"6f1c1b8e-6f43-4f7e-9f8f-1f2e3d4c5b6a","Name":"old","Engine":0,"Host":"h","Port":3306,"User":"u","Database":"d","Remote":true}""")!;
+        Assert.True(legacy.VerifyServer);
+    }
+
+    [Fact]
+    public void Authentication_failures_are_recognised()
+    {
+        Assert.True(Profile.IsAuthFailure(new PostgresException("bad password", "FATAL", "FATAL", "28P01")));
+        Assert.False(Profile.IsAuthFailure(new PostgresException("no table", "ERROR", "ERROR", "42P01")));
+        Assert.False(Profile.IsAuthFailure(new InvalidOperationException("password")));
+    }
+}
+
+public class StorageTests
+{
+    [Fact]
+    public void Profiles_are_saved_updated_and_deleted()
+    {
+        var profile = new Profile(Guid.NewGuid(), "one", Engine.SQLite, "", 0, "", "x.db", false);
+        ProfileStore.Save(profile);
+        ProfileStore.Save(profile with { Name = "renamed" });
+        Assert.Equal("renamed", ProfileStore.Load().Single(p => p.Id == profile.Id).Name);
+        ProfileStore.Delete(profile.Id);
+        Assert.DoesNotContain(ProfileStore.Load(), p => p.Id == profile.Id);
+    }
+
+    [Fact]
+    public void Data_directory_is_isolated_for_tests() =>
+        Assert.Contains("rowpeek-tests-", AppPaths.DataDirectory);
+
+    [Fact]
+    public void Settings_normalise_unknown_values()
+    {
+        UiSettings.SaveTheme("neon");
+        Assert.Equal("dark", UiSettings.Theme);
+        UiSettings.SaveTheme("light");
+        Assert.Equal("light", UiSettings.Theme);
+        UiSettings.SaveDensity("compact");
+        Assert.True(UiSettings.Compact);
+        UiSettings.SaveDensity("whatever");
+        Assert.False(UiSettings.Compact);
+        UiSettings.SaveTheme("dark");
+    }
+}

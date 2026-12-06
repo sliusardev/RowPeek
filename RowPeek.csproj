@@ -9,7 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.AvaloniaEdit" Version="11.3.0" />
-    <InternalsVisibleTo Include="RowPeek.EditorCheck" />
+    <InternalsVisibleTo Include="RowPeek.Tests" />
     <EmbeddedResource Include="Sql.xshd" />
     <EmbeddedResource Include="Locales/*.json" WithCulture="false" />
     <AvaloniaResource Include="Assets\rowpeek.ico" />

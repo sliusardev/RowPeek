@@ -38,6 +38,12 @@
   <Style Selector="Button.tool:disabled"><Setter Property="Opacity" Value="0.35"/></Style>
   <Style Selector="Button.tool:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent"/></Style>
 
+  <!-- Highlighted call to action inside a toolbar (e.g. Submit with pending edits) -->
+  <Style Selector="Button.tool.accent"><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/><Setter Property="Padding" Value="8,4"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="12"/></Style>
+  <Style Selector="Button.tool.accent /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent}"/></Style>
+  <Style Selector="Button.tool.accent:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent.Hover}"/><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/></Style>
+  <Style Selector="Button.tool.accent:pressed /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent}"/></Style>
+
   <Style Selector="Button.headerTool">
    <Setter Property="Background" Value="Transparent"/>
    <Setter Property="BorderThickness" Value="0"/>
@@ -199,7 +205,7 @@
       </DockPanel>
      </Border>
      <Grid>
-      <TreeView Name="tree" Margin="4,4,4,4"/>
+      <TreeView Name="tree" Margin="4,4,4,4" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
       <StackPanel Name="treeHint" Margin="18,18" Spacing="10" VerticalAlignment="Top">
        <TextBlock Name="treeHintText" Classes="caption" TextWrapping="Wrap" Text="{local:Tr 'No connections yet.'}"/>
        <Button Name="treeHintAdd" Classes="primary" HorizontalAlignment="Left" Content="{local:Tr 'New connection'}"/>
@@ -238,7 +244,7 @@
      <Border Height="1" Background="{DynamicResource Border.Subtle}" Margin="0,8"/>
      <StackPanel Orientation="Horizontal" Spacing="12">
       <Button Name="saveSettings" Classes="primary" Content="{local:Tr 'Save settings'}"/>
-      <TextBlock Name="settingsFeedback" VerticalAlignment="Center" Foreground="{DynamicResource Text.Secondary}"/>
+      <TextBlock Name="settingsFeedback" VerticalAlignment="Center"/>
      </StackPanel>
     </StackPanel>
    </ScrollViewer>

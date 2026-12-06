@@ -1,6 +1,6 @@
 <Solution>
   <Folder Name="/tests/">
-    <Project Path="tests/EditorCheck/EditorCheck.csproj" />
+    <Project Path="tests/RowPeek.Tests/RowPeek.Tests.csproj" />
   </Folder>
   <Project Path="RowPeek.csproj" />
 </Solution>
