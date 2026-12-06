@@ -77,6 +77,12 @@ internal sealed partial class MainWindow : Window
         {
             if (tree.SelectedItem is not TreeViewItem item) return;
             if (e.Key == Key.Enter) { e.Handled = true; await Activate(item, false); }
+            else if (item.Tag is TableNode tn && e.Key == Key.Delete)
+            {
+                e.Handled = true;
+                var selected = SelectedTables(tn.Session);
+                await DropTables(tn.Session, selected.Count > 0 ? selected : [tn.Table], false);
+            }
             else if (item.Tag is Session s && e.Key == Key.F2) { e.Handled = true; await Edit(s); }
             else if (item.Tag is Session d && e.Key == Key.Delete) { e.Handled = true; await Delete(d); }
         };
@@ -84,7 +90,7 @@ internal sealed partial class MainWindow : Window
         {
             if (e.Source is Visual v && v.FindAncestorOfType<TreeViewItem>(true) is { } item)
             {
-                tree.SelectedItem = item;
+                if (!tree.SelectedItems.Contains(item)) { tree.SelectedItems.Clear(); tree.SelectedItem = item; }
                 tree.ContextMenu = ContextMenuFor(item);
             }
             else tree.ContextMenu = null;
@@ -195,31 +201,136 @@ internal sealed partial class MainWindow : Window
         }
     }
 
-    private ContextMenu ContextMenuFor(TreeViewItem item)
+    internal ContextMenu ContextMenuFor(TreeViewItem item)
     {
         var menu = new ContextMenu();
-        MenuItem Add(string key, Func<Task> action, bool enabled = true)
+        MenuItem AddText(string header, Func<Task> action, bool enabled)
         {
-            var entry = new MenuItem { Header = Lang.T(key), IsEnabled = enabled };
+            var entry = new MenuItem { Header = header, IsEnabled = enabled };
             entry.Click += async (_, _) => await action();
             menu.Items.Add(entry);
             return entry;
         }
+        MenuItem Add(string key, Func<Task> action, bool enabled = true) => AddText(Lang.T(key), action, enabled);
         var s = SessionOf(item)!;
         bool open = s.Database != null, idle = !s.Busy;
         if (item.Tag is TableNode t)
         {
-            Add("Open table", () => OpenTable(s, t.Table), idle);
-            Add("Open SQL console", () => { NewConsole(s, t.Table); return Task.CompletedTask; }, idle);
+            var selected = SelectedTables(s);
+            if (!selected.Contains(t.Table)) selected = [t.Table];
+            if (selected.Count == 1)
+            {
+                Add("Open table", () => OpenTable(s, t.Table), idle);
+                Add("Open SQL console", () => { NewConsole(s, t.Table); return Task.CompletedTask; }, idle);
+                menu.Items.Add(new Separator());
+                Add("Empty table…", () => DropTables(s, selected, true), idle);
+                Add("Drop table…", () => DropTables(s, selected, false), idle);
+            }
+            else
+            {
+                AddText(Lang.T("Empty tables ({0})…", selected.Count), () => DropTables(s, selected, true), idle);
+                AddText(Lang.T("Drop tables ({0})…", selected.Count), () => DropTables(s, selected, false), idle);
+            }
+            return menu;
+        }
+        if (item.Tag is SchemaNode n)
+        {
+            Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
+            Add("Drop schema…", () => DropSchema(s, n.Schema), open && idle && !SchemaOps.IsProtected(s.Profile.Engine, n.Schema));
+            menu.Items.Add(new Separator());
+            Add("Refresh", () => RefreshTree(s), open && idle);
             return menu;
         }
         Add(open ? "Disconnect" : "Connect", () => Toggle(s), idle);
         Add("Refresh", () => RefreshTree(s), open && idle);
         Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
+        Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
         menu.Items.Add(new Separator());
         Add("Edit profile", () => Edit(s), idle);
         Add("Delete profile", () => Delete(s), idle);
         return menu;
+    }
+
+    private static string NewSchemaKey(Session s) => s.Profile.Engine switch
+    {
+        Engine.SQLite => "Attach database file…", Engine.MySQL => "New database…", _ => "New schema…"
+    };
+
+    internal List<TableName> SelectedTables(Session s) => tree.SelectedItems.OfType<TreeViewItem>()
+        .Select(i => i.Tag).OfType<TableNode>().Where(t => t.Session == s).Select(t => t.Table).ToList();
+
+    private List<TabItem> TabsOf(Session s, Func<TableName, bool> match) => tabs.Items.OfType<TabItem>()
+        .Where(t => t.Tag is Document { Table: { } table } d && d.Session == s && match(table)).ToList();
+
+    internal async Task CreateSchema(Session s, Func<SchemaDialog, Task<string?>>? ask = null)
+    {
+        if (s.Database is not { } db || s.Busy) return;
+        var dialog = SchemaDialog.Create(s.Profile);
+        string? sql = await (ask ?? (d => d.Show(this)))(dialog);
+        if (sql == null) return;
+        string title = Lang.T(s.Profile.Engine == Engine.SQLite ? "Attach database file" : s.Profile.Engine == Engine.MySQL ? "New database" : "New schema");
+        await Run(s, $"{title} @{s.Profile.Name}", async (op, token) =>
+        {
+            await SchemaOps.Execute(db, [sql], op, token);
+            var (schemas, tables) = await Catalog(s, token);
+            FillTree(s, schemas, tables);
+            string created = dialog.name.Text!.Trim();
+            if (s.Profile.Engine == Engine.MySQL && !schemas.Contains(created, StringComparer.OrdinalIgnoreCase))
+                op.Add(LogKind.Warning, Lang.T("Created. This profile is bound to database {0}; open {1} with another profile or change the profile's database.", s.Profile.Database, created));
+            else op.Add(LogKind.Success, Lang.T("Created {0}", created));
+        });
+    }
+
+    internal async Task DropTables(Session s, IReadOnlyList<TableName> tables, bool truncate,
+        Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
+    {
+        if (s.Database is not { } db || s.Busy || tables.Count == 0) return;
+        var targets = new List<DropTarget>();
+        await Work(s, async token =>
+        {
+            foreach (var t in tables) targets.Add(new DropTarget(t.Table, await SchemaOps.Rows(db, s.Profile, t, token)));
+        });
+        if (targets.Count != tables.Count) return; // counting failed; Work already reported it
+        var open = TabsOf(s, tables.Contains);
+        var unsaved = open.Where(t => t.Content is DataPage { HasChanges: true }).Select(t => ((Document)t.Tag!).Table!.Table).ToList();
+        var dialog = new DropDialog(s.Profile, truncate ? DropKind.TruncateTables : DropKind.DropTables, null, tables, targets, unsaved);
+        var statements = await (ask ?? (d => d.Show(this)))(dialog);
+        if (statements == null) return;
+        foreach (var tab in open) if (tab.Content is DataPage page) page.Revert();
+        string title = truncate ? Lang.T("Empty tables") : Lang.T("Drop tables");
+        await Run(s, $"{title}: {string.Join(", ", tables.Select(t => t.Table))}", async (op, token) =>
+        {
+            await SchemaOps.Execute(db, statements, op, token);
+            if (truncate)
+                foreach (var tab in open) { if (tab.Content is DataPage page) await page.Load(0, token); }
+            else
+                foreach (var tab in open) tabs.Items.Remove(tab);
+            var (schemas, all) = await Catalog(s, token);
+            FillTree(s, schemas, all);
+            op.Add(LogKind.Success, Lang.T("Done"));
+        });
+        UpdateChrome();
+    }
+
+    internal async Task DropSchema(Session s, string schema, Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
+    {
+        if (s.Database is not { } db || s.Busy || SchemaOps.IsProtected(s.Profile.Engine, schema)) return;
+        int count = 0;
+        await Work(s, async token => count = (await s.Profile.Tables(db, token)).Count(t => t.Schema == schema));
+        var open = TabsOf(s, t => t.Schema == schema);
+        var unsaved = open.Where(t => t.Content is DataPage { HasChanges: true }).Select(t => ((Document)t.Tag!).Table!.Table).ToList();
+        var dialog = new DropDialog(s.Profile, DropKind.DropSchema, schema, [], [new DropTarget(schema, new SchemaOps.RowInfo(count > 0, count))], unsaved);
+        var statements = await (ask ?? (d => d.Show(this)))(dialog);
+        if (statements == null) return;
+        foreach (var tab in open) { if (tab.Content is DataPage page) page.Revert(); tabs.Items.Remove(tab); }
+        await Run(s, $"{Lang.T("Drop schema")}: {schema}", async (op, token) =>
+        {
+            await SchemaOps.Execute(db, statements, op, token);
+            var (schemas, all) = await Catalog(s, token);
+            FillTree(s, schemas, all);
+            op.Add(LogKind.Success, Lang.T("Done"));
+        });
+        UpdateChrome();
     }
 
     private void UpdateNode(Session s)

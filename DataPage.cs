@@ -409,7 +409,7 @@ internal sealed class DataPage : DockPanel
         UpdateState();
     }
 
-    private void Revert()
+    internal void Revert()
     {
         grid.CancelEdit();
         foreach (var row in rows.Where(r => r.Inserted).ToList()) rows.Remove(row);

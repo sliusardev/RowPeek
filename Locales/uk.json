@@ -146,5 +146,15 @@
   "Drop": "Видалити",
   "Empty tables": "Очищення таблиць",
   "Drop schema": "Видалення схеми",
-  "Drop tables": "Видалення таблиць"
+  "Drop tables": "Видалення таблиць",
+  "Empty table…": "Очистити таблицю…",
+  "Drop table…": "Видалити таблицю…",
+  "Empty tables ({0})…": "Очистити таблиці ({0})…",
+  "Drop tables ({0})…": "Видалити таблиці ({0})…",
+  "Drop schema…": "Видалити схему…",
+  "New schema…": "Нова схема…",
+  "New database…": "Нова база даних…",
+  "Attach database file…": "Під'єднати файл бази…",
+  "Created {0}": "Створено {0}",
+  "Created. This profile is bound to database {0}; open {1} with another profile or change the profile's database.": "Створено. Цей профіль прив'язаний до бази {0}; відкрийте {1} окремим профілем або змініть базу в профілі."
 }
