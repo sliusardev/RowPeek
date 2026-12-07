@@ -68,6 +68,25 @@ public class SqlLiteralTests
     }
 
     [Fact]
+    public void Invalid_mysql_dates_keep_microseconds()
+    {
+        Assert.Equal("'2024-00-15 10:00:00.123456'", SqlLiteral.Format(Engine.MySQL, new MySqlDateTime(2024, 0, 15, 10, 0, 0, 123456)));
+        Assert.Equal("'2024-00-15 10:00:00.5'", SqlLiteral.Format(Engine.MySQL, new MySqlDateTime(2024, 0, 15, 10, 0, 0, 500000)));
+    }
+
+    [Fact]
+    public void Sqlite_reals_keep_infinity_and_their_storage_class()
+    {
+        Assert.Equal("9e999", SqlLiteral.Format(Engine.SQLite, double.PositiveInfinity));
+        Assert.Equal("-9e999", SqlLiteral.Format(Engine.SQLite, double.NegativeInfinity));
+        Assert.Equal("NULL", SqlLiteral.Format(Engine.SQLite, double.NaN));
+        Assert.Equal("2.0", SqlLiteral.Format(Engine.SQLite, 2.0));
+        Assert.Equal("-3.0", SqlLiteral.Format(Engine.SQLite, -3.0));
+        Assert.Equal("1E+300", SqlLiteral.Format(Engine.SQLite, 1e300));
+        Assert.Equal("2", SqlLiteral.Format(Engine.MySQL, 2.0));
+    }
+
+    [Fact]
     public void Postgres_text_values_keep_numbers_bare()
     {
         Assert.Equal("NULL", SqlLiteral.Postgres(null, true));

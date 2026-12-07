@@ -57,4 +57,25 @@ public class DumpStructureTests
         Assert.Equal("DROP TABLE IF EXISTS \"x\" CASCADE", DumpStructure.Drop(pg, "\"x\""));
         Assert.Equal("DROP TABLE IF EXISTS `x`", DumpStructure.Drop(my, "`x`"));
     }
+
+    [Fact]
+    public void Dependency_order_puts_each_item_after_what_it_reads()
+    {
+        // v1 reads v2, v2 reads t (not in the list), v3 has no dependencies; a cycle keeps the given order.
+        var deps = new Dictionary<string, string[]> { ["v1"] = ["v2"], ["v2"] = ["t"], ["v3"] = [] };
+        Assert.Equal(["v2", "v1", "v3"], DumpStructure.TopoOrder(["v1", "v2", "v3"], v => v, v => deps[v]));
+        var cycle = new Dictionary<string, string[]> { ["a"] = ["b"], ["b"] = ["a"] };
+        Assert.Equal(["a", "b"], DumpStructure.TopoOrder(["a", "b"], v => v, v => cycle[v]));
+    }
+
+    [Fact]
+    public void MySql_view_text_reads_from_tables_not_from_aliases()
+    {
+        const string total = "CREATE VIEW `total` AS select `t`.`id` AS `id`,`t`.`flag` AS `summary` from `t`";
+        const string summary = "CREATE VIEW `summary` AS select `total`.`id` AS `total` from `total`";
+        Assert.False(DumpStructure.ReadsFrom(total, "summary"));
+        Assert.True(DumpStructure.ReadsFrom(summary, "total"));
+        Assert.True(DumpStructure.ReadsFrom("select 1 from (`db`.`a` join `db`.`b` on(1))", "b"));
+        Assert.True(DumpStructure.ReadsFrom("select 1 from `db`.`a`", "a"));
+    }
 }

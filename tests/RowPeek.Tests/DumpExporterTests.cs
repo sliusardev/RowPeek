@@ -239,4 +239,42 @@ public class DumpExporterTests : IDisposable
             new DumpExporter(source, db, Op()).Run(Path.Combine(dir, "x.sql"), new ExportOptions([Child, new("aux", "child")]), default));
         Exec(db, "DETACH DATABASE aux");
     }
+
+    [Fact]
+    public async Task Virtual_table_shadow_tables_are_left_out()
+    {
+        Exec(db, "CREATE VIRTUAL TABLE docs USING fts5(body); INSERT INTO docs VALUES ('hello world'), ('bye now');");
+        var tables = (await source.Tables(db, default)).Where(t => t.Table.StartsWith("docs")).ToList();
+        Assert.Contains(tables, t => t.Table == "docs_data"); // the explorer lists them; the export must not copy them
+        string file = Path.Combine(dir, "fts.sql");
+        await new DumpExporter(source, db, Op()).Run(file, new ExportOptions(tables), default);
+        Assert.DoesNotContain("docs_data", File.ReadAllText(file));
+
+        var (p, target) = Target();
+        using (target)
+        {
+            await Import(p, target, file);
+            await Import(p, target, file); // DROP TABLE docs drops its shadow tables too
+            Assert.Equal("1", Scalar(target, "SELECT count(*) FROM docs WHERE docs MATCH 'hello'"));
+            Assert.Equal("2", Scalar(target, "SELECT count(*) FROM docs"));
+        }
+    }
+
+    [Fact]
+    public async Task Autoincrement_counters_are_kept()
+    {
+        Exec(db, "CREATE TABLE auto (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT); INSERT INTO auto (v) VALUES ('a'), ('b'), ('c'); DELETE FROM auto WHERE id = 3;");
+        string file = Path.Combine(dir, "auto.sql");
+        await new DumpExporter(source, db, Op()).Run(file, new ExportOptions([new("main", "auto")]), default);
+
+        var (p, target) = Target();
+        using (target)
+        {
+            await Import(p, target, file);
+            await Import(p, target, file);
+            Exec(target, "INSERT INTO auto (v) VALUES ('d')");
+            Assert.Equal("4", Scalar(target, "SELECT max(id) FROM auto"));
+            Assert.Equal("1", Scalar(target, "SELECT count(*) FROM sqlite_sequence WHERE name = 'auto'"));
+        }
+    }
 }

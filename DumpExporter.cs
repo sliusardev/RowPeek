@@ -65,17 +65,26 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
 
     private async Task Export(string target, List<string> written, Action<Output?> opened, CancellationToken token)
     {
-        var o = options;
         var comparer = SchemaOps.SchemaComparer(engine);
+        if (engine == Engine.SQLite)
+        {
+            var kept = new List<TableName>();
+            foreach (var group in options.Tables.GroupBy(t => t.Schema, comparer))
+            {
+                var shadow = await DumpStructure.SqliteShadowTables(db, profile, group.Key, token);
+                kept.AddRange(group.Where(t => !shadow.Contains(t.Table)));
+            }
+            options = options with { Tables = options.Tables.Where(kept.Contains).ToList() };
+            tablesTotal = options.Tables.Count;
+        }
+        var o = options;
         schemas = o.Tables.Select(t => t.Schema).Concat(o.ExtrasSchemas ?? []).Distinct(comparer).ToList();
         if (engine == Engine.SQLite && o.Tables.GroupBy(t => t.Table, StringComparer.OrdinalIgnoreCase)
                 .Any(g => g.Select(t => t.Schema).Distinct(comparer).Count() > 1))
             throw new InvalidOperationException(Lang.T("Tables from different SQLite schemas share a name; export them separately."));
         qualify = schemas.Count > 1 && engine != Engine.SQLite;
         await DumpStructure.Prepare(db, profile, qualify ? null : schemas.FirstOrDefault(), token);
-        if (engine == Engine.PostgreSQL)
-            // Text forms that read back the same in any session: hex bytea, ISO dates, exact floats.
-            await Exec("SET bytea_output = 'hex'; SET DateStyle = 'ISO, YMD'; SET IntervalStyle = 'postgres'; SET extra_float_digits = 3", token);
+        options = o = o with { Tables = await DumpStructure.ParentsFirst(db, profile, o.Tables, token) };
 
         bool structure = o.Content != ExportContent.DataOnly;
         var extras = new List<(string Schema, DumpExtras Extras)>();
@@ -205,16 +214,19 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
     private async Task<IReadOnlyList<string>> Table(StreamWriter w, TableName t, CancellationToken token)
     {
         var o = options;
-        var table = await DumpStructure.Table(db, profile, t, qualify, token);
+        var table = await DumpStructure.Table(db, profile, t, qualify, token, o.Tables);
         string name = DumpStructure.NameFor(profile, t, qualify);
         bool structure = o.Content != ExportContent.DataOnly, data = o.Content != ExportContent.StructureOnly;
+        if (data && table.Partitions.Where(x => !o.Tables.Contains(x)).ToList() is { Count: > 0 } missing)
+            op.Add(LogKind.Warning, Lang.T("{0} is partitioned; its rows are in partitions that are not exported: {1}.", Display(t),
+                string.Join(", ", missing.Select(Display))));
         w.Write($"\n-- Table {t.Schema}.{t.Table}\n");
         if (structure)
         {
             if (o.DropTables) Write(w, DumpStructure.Drop(profile, name));
             WriteAll(w, table.Create);
         }
-        long count = data ? await Data(w, table, name, token) : 0;
+        long count = data && !table.Partitioned ? await Data(w, table, name, token) : 0;
         if (structure) WriteAll(w, table.AfterData);
         if (data) WriteAll(w, table.SyncSequences);
         tablesDone++;
@@ -232,7 +244,7 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
         bool pg = engine == Engine.PostgreSQL;
         using var cmd = db.CreateCommand();
         cmd.CommandText = $"SELECT {string.Join(", ", columns.Select(c => pg ? profile.Quote(c.Name) + "::text" : profile.Quote(c.Name)))} "
-                          + $"FROM {SchemaOps.Name(profile, table.Name)}";
+                          + $"FROM {(pg ? "ONLY " : "")}{SchemaOps.Name(profile, table.Name)}"; // ONLY: rows of child tables are theirs
         cmd.CommandTimeout = 0;
         using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess, token);
         var decimals = columns.Select((_, i) => engine == Engine.MySQL && reader.GetDataTypeName(i).Contains("DECIMAL", StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -259,38 +271,52 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
         return count;
     }
 
-    /// Views, then (MySQL) routines and triggers, then SQLite triggers on views; each schema after USE when qualified.
+    /// Routines (a view may call them; their bodies are not checked when created), then views, then triggers
+    /// (SQLite triggers on views need the views). MySQL objects of several databases are named with their database.
     private void Objects(StreamWriter w, List<(string Schema, DumpExtras Extras)> extras)
     {
+        var comparer = SchemaOps.SchemaComparer(engine);
         foreach (var (schema, e) in extras)
         {
-            if (e.Views.Count + e.Routines.Count + e.Triggers.Count == 0) continue;
+            // A trigger of a table this export does not create would fail on import.
+            var triggers = e.Triggers.Where(r => r.Table == null || options.Tables.Any(t =>
+                comparer.Equals(t.Schema, schema) && string.Equals(t.Table, r.Table, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (e.Views.Count + e.Routines.Count + triggers.Count == 0) continue;
             w.Write($"\n-- Objects of {schema}\n");
-            if (qualify && engine == Engine.MySQL) Write(w, $"USE {profile.Quote(schema)}");
+            Programs(w, e.Routines);
             foreach (var v in e.Views)
             {
                 if (options.DropTables) Write(w, $"DROP {v.Kind} IF EXISTS {v.Name}" + (engine == Engine.PostgreSQL ? " CASCADE" : ""));
                 Write(w, v.Sql);
             }
-            if (engine == Engine.MySQL)
-            {
-                if (e.Routines.Count + e.Triggers.Count == 0) continue;
-                w.Write("DELIMITER ;;\n");
-                foreach (var r in e.Routines.Concat(e.Triggers))
-                {
-                    if (options.DropTables) w.Write($"DROP {r.Kind} IF EXISTS {r.Name};;\n");
-                    w.Write(r.Sql.TrimEnd());
-                    w.Write(";;\n");
-                }
-                w.Write("DELIMITER ;\n");
-            }
-            else
-                foreach (var r in e.Routines.Concat(e.Triggers))
-                {
-                    if (options.DropTables) Write(w, $"DROP {r.Kind} IF EXISTS {r.Name}");
-                    Write(w, r.Sql);
-                }
+            Programs(w, triggers);
         }
+    }
+
+    /// MySQL: inside DELIMITER ;; and under the sql_mode each one was created with (as mysqldump).
+    private void Programs(StreamWriter w, IReadOnlyList<DumpObject> list)
+    {
+        if (list.Count == 0) return;
+        if (engine != Engine.MySQL)
+        {
+            foreach (var r in list)
+            {
+                if (options.DropTables) Write(w, $"DROP {r.Kind} IF EXISTS {r.Name}");
+                Write(w, r.Sql);
+            }
+            return;
+        }
+        w.Write("DELIMITER ;;\n");
+        w.Write("SET @OLD_ROWPEEK_SQL_MODE=@@SQL_MODE;;\n");
+        foreach (var r in list)
+        {
+            if (r.SqlMode != null) w.Write($"SET SQL_MODE={SqlLiteral.Text(Engine.MySQL, r.SqlMode)};;\n");
+            if (options.DropTables) w.Write($"DROP {r.Kind} IF EXISTS {r.Name};;\n");
+            w.Write(r.Sql.TrimEnd());
+            w.Write(";;\n");
+        }
+        w.Write("SET SQL_MODE=@OLD_ROWPEEK_SQL_MODE;;\n");
+        w.Write("DELIMITER ;\n");
     }
 
     private static void Write(StreamWriter w, string sql)
@@ -333,11 +359,4 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
         return name;
     }
 
-    private async Task Exec(string sql, CancellationToken token)
-    {
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.CommandTimeout = 0;
-        await cmd.ExecuteNonQueryAsync(token);
-    }
 }

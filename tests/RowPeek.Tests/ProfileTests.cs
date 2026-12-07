@@ -108,6 +108,10 @@ public class StorageTests
         Assert.False(normal.AllowUserVariables);
         Assert.True(bulk.AllowUserVariables);
         Assert.Equal(0u, bulk.DefaultCommandTimeout);
+        // Export reads raw values: TINYINT(1) as a number, CHAR(36) as text (not bool/Guid).
+        Assert.True(normal.TreatTinyAsBoolean);
+        Assert.False(bulk.TreatTinyAsBoolean);
+        Assert.Equal(MySqlGuidFormat.None, bulk.GuidFormat);
 
         var pg = new Profile(Guid.NewGuid(), "p", Engine.PostgreSQL, "h", 5432, "u", "d", false);
         Assert.Equal(0, new NpgsqlConnectionStringBuilder(pg.CreateConnection(bulk: true).ConnectionString).CommandTimeout);

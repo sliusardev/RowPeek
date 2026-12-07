@@ -224,5 +224,6 @@
   "Export schema…": "Експортувати схему…",
   "Export database…": "Експортувати базу даних…",
   "Export {0}": "Експорт {0}",
-  "Saved {0}": "Збережено {0}"
+  "Saved {0}": "Збережено {0}",
+  "{0} is partitioned; its rows are in partitions that are not exported: {1}.": "{0} розбита на секції; її рядки лежать у секціях, які не експортуються: {1}."
 }

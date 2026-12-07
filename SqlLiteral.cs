@@ -32,7 +32,8 @@ internal static partial class SqlLiteral
         TimeSpan t => Text(engine, TimeText(t)),
         Guid g => Text(engine, g.ToString()),
         MySqlDateTime m => Text(engine, m.IsValidDateTime ? DateText(m.GetDateTime())
-            : $"{m.Year:0000}-{m.Month:00}-{m.Day:00} {m.Hour:00}:{m.Minute:00}:{m.Second:00}"),
+            : $"{m.Year:0000}-{m.Month:00}-{m.Day:00} {m.Hour:00}:{m.Minute:00}:{m.Second:00}"
+              + (m.Microsecond > 0 ? "." + m.Microsecond.ToString("000000", Invariant).TrimEnd('0') : "")),
         MySqlDecimal m => m.ToString(),
         MySqlGeometry g => Hex(engine, g.Value),
         _ => Text(engine, Convert.ToString(value, Invariant) ?? "")
@@ -40,7 +41,10 @@ internal static partial class SqlLiteral
 
     private static string Floating(Engine engine, double d, string text)
     {
-        if (double.IsFinite(d)) return text;
+        if (double.IsFinite(d))
+            // SQLite: 2.0 written as 2 would be stored as an integer in a column without REAL affinity.
+            return engine == Engine.SQLite && text.IndexOfAny(['.', 'E', 'e']) < 0 ? text + ".0" : text;
+        if (engine == Engine.SQLite && !double.IsNaN(d)) return d > 0 ? "9e999" : "-9e999"; // SQLite reads overflow as ±Inf
         if (engine != Engine.PostgreSQL) return "NULL";
         return double.IsNaN(d) ? "'NaN'" : d > 0 ? "'Infinity'" : "'-Infinity'";
     }

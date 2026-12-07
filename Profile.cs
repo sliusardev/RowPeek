@@ -40,6 +40,9 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
             {
                 options.AllowUserVariables = true; // dumps use SET @OLD_…=@@…
                 options.DefaultCommandTimeout = 0;
+                // Export reads values as stored: TINYINT(1) = 5 stays 5 (not true), CHAR(36) stays text (not a lower-case Guid).
+                options.TreatTinyAsBoolean = false;
+                options.GuidFormat = MySqlGuidFormat.None;
             }
             if (Remote) options.SslMode = VerifyServer ? MySqlSslMode.VerifyFull : MySqlSslMode.Required;
             return new MySqlConnection(options.ConnectionString);

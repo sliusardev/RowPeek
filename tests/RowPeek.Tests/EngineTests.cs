@@ -627,4 +627,185 @@ public class EngineTests
         await bulk.OpenAsync();
         return (await new DumpImporter(server.Profile, bulk, op).Run(file, options, default), op);
     }
+
+    /// Exports <paramref name="tables"/> (and the schema objects of <paramref name="extras"/>) on a bulk connection that
+    /// <paramref name="prepare"/> may set up first; returns the file and the export log.
+    private static async Task<(string File, LogOperation Op)> ExportFile(Profile profile, IReadOnlyList<TableName> tables, IReadOnlyList<string> extras,
+        string? prepare = null)
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.sql");
+        var op = new OperationLog().Start("export", "t");
+        using var bulk = profile.CreateConnection(bulk: true);
+        await bulk.OpenAsync();
+        if (prepare != null)
+        {
+            using var cmd = bulk.CreateCommand();
+            cmd.CommandText = prepare;
+            await cmd.ExecuteNonQueryAsync();
+        }
+        await new DumpExporter(profile, bulk, op).Run(file, new ExportOptions(tables, RowsPerInsert: 2, ExtrasSchemas: extras), default);
+        return (file, op);
+    }
+
+    private static string Errors(LogOperation op) => string.Join("\n", op.Entries().Where(e => e.Kind == LogKind.Error).Select(e => $"line {e.Line}: {e.Text}"));
+
+    [EngineTheory]
+    [InlineData("mysql")]
+    public async Task MySql_export_keeps_raw_values_object_order_and_sql_modes(string engine)
+    {
+        using var server = new Server(engine);
+        string T(string n) => server.Table(n);
+        server.Exec($"CREATE TABLE {T("raw")} (id INT PRIMARY KEY, flag TINYINT(1), g CHAR(36))");
+        server.Exec($"INSERT INTO {T("raw")} VALUES (1, 5, 'ABCDEF00-1111-2222-3333-444455556666'), (2, -1, 'not-a-guid'), (3, 1, NULL)");
+        server.Exec($"CREATE TABLE {T("other")} (id INT)");
+        server.Exec($"CREATE TRIGGER {T("tr_other")} BEFORE INSERT ON {T("other")} FOR EACH ROW SET NEW.id = 1");
+        server.Exec($"CREATE FUNCTION {T("seven")}() RETURNS INT DETERMINISTIC RETURN 7");
+        server.Exec($"CREATE VIEW {T("a_calls")} AS SELECT {T("seven")}() AS x");          // a view that calls a function
+        server.Exec($"CREATE VIEW {T("total")} AS SELECT id, flag AS summary FROM {T("raw")}"); // alias equal to another view's name
+        server.Exec($"CREATE VIEW {T("summary")} AS SELECT id AS total FROM {T("total")}");
+        server.Exec("SET SESSION sql_mode = 'ANSI_QUOTES'");
+        server.Exec($"CREATE PROCEDURE {T("p_ansi")}() SELECT \"id\" FROM raw");
+        server.Exec("SET SESSION sql_mode = DEFAULT");
+        string mode = server.Scalar($"SELECT SQL_MODE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '{Scratch}' AND ROUTINE_NAME = 'p_ansi'");
+
+        var (file, op) = await ExportFile(server.Profile, [new(Scratch, "raw")], [Scratch]);
+        try
+        {
+            Assert.DoesNotContain(op.Entries(), e => e.Kind is LogKind.Warning or LogKind.Error);
+            Assert.DoesNotContain("tr_other", File.ReadAllText(file)); // its table is not exported
+            server.Exec($"DROP DATABASE {Scratch}");
+            server.Exec($"CREATE DATABASE {Scratch}");
+            var (result, importOp) = await ImportFile(server, file, new ImportOptions(Schema: Scratch));
+            Assert.True(result.Failed == 0, Errors(importOp));
+
+            Assert.Equal("5,-1,1", server.Scalar($"SELECT GROUP_CONCAT(flag ORDER BY id) FROM {T("raw")}"));
+            Assert.Equal("ABCDEF00-1111-2222-3333-444455556666|not-a-guid", server.Scalar($"SELECT GROUP_CONCAT(g ORDER BY id SEPARATOR '|') FROM {T("raw")}"));
+            Assert.Equal("7", server.Scalar($"SELECT x FROM {T("a_calls")}"));
+            Assert.Equal("3", server.Scalar($"SELECT count(*) FROM {T("summary")}"));
+            Assert.Equal(mode, server.Scalar($"SELECT SQL_MODE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '{Scratch}' AND ROUTINE_NAME = 'p_ansi'"));
+            Assert.Contains("ANSI_QUOTES", mode);
+            Assert.Equal("0", server.Scalar($"SELECT count(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = '{Scratch}'"));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [EngineTheory]
+    [InlineData("mysql")]
+    public async Task MySql_export_of_several_databases_keeps_objects_in_their_database(string engine)
+    {
+        const string second = Scratch + "_2";
+        using var server = new Server(engine);
+        server.Exec($"DROP DATABASE IF EXISTS {second}");
+        server.Exec($"CREATE DATABASE {second}");
+        string file = "";
+        try
+        {
+            foreach (string db in new[] { Scratch, second })
+            {
+                server.Exec($"CREATE TABLE {db}.t (id INT)");
+                server.Exec($"INSERT INTO {db}.t VALUES (1)");
+                server.Exec($"CREATE VIEW {db}.v_{db} AS SELECT id FROM {db}.t");
+                server.Exec($"CREATE PROCEDURE {db}.p_{db}() SELECT COUNT(*) FROM t");
+                server.Exec($"CREATE TRIGGER {db}.tr_{db} BEFORE INSERT ON {db}.t FOR EACH ROW SET NEW.id = NEW.id + 1");
+            }
+            var admin = Admin(engine); // no database: several databases in one file
+            (file, var op) = await ExportFile(admin, [new(Scratch, "t"), new(second, "t")], [Scratch, second]);
+            Assert.DoesNotContain(op.Entries(), e => e.Kind is LogKind.Warning or LogKind.Error);
+            Assert.DoesNotContain("\nUSE ", File.ReadAllText(file));
+            server.Exec($"DROP DATABASE {second}");
+            server.Exec($"DROP DATABASE {Scratch}");
+            server.Exec($"CREATE DATABASE {Scratch}");
+            var (result, importOp) = await ImportFile(server, file, new ImportOptions(Schema: Scratch)); // USE is skipped by default
+            Assert.True(result.Failed == 0, Errors(importOp));
+            foreach (string db in new[] { Scratch, second })
+            {
+                Assert.Equal($"v_{db}", server.Scalar($"SELECT GROUP_CONCAT(TABLE_NAME) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = '{db}'"));
+                Assert.Equal($"p_{db}", server.Scalar($"SELECT GROUP_CONCAT(ROUTINE_NAME) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '{db}'"));
+                Assert.Equal($"tr_{db}", server.Scalar($"SELECT GROUP_CONCAT(TRIGGER_NAME) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = '{db}'"));
+                server.Exec($"INSERT INTO {db}.t VALUES (5)");
+                Assert.Equal("1,6", server.Scalar($"SELECT GROUP_CONCAT(id ORDER BY id) FROM {db}.t"));
+            }
+        }
+        finally
+        {
+            if (file.Length > 0) File.Delete(file);
+            server.Exec($"DROP DATABASE IF EXISTS {second}");
+        }
+    }
+
+    [EngineTheory]
+    [InlineData("postgresql")]
+    public async Task PostgreSql_export_keeps_partitions_types_sequences_and_session_independent_text(string engine)
+    {
+        using var server = new Server(engine);
+        string T(string n) => server.Table(n);
+        server.Exec($"""
+            CREATE TABLE {T("vals")} (id int PRIMARY KEY, d date, f float8, iv interval, ts timestamptz);
+            INSERT INTO {T("vals")} VALUES (1, '2024-01-02', 0.1::float8 + 0.2::float8, '-1 year 2 days -03:00:00', '2024-02-29 13:14:15.5+02');
+            CREATE TABLE {T("meas")} (id int, at date, v int, PRIMARY KEY (id, at)) PARTITION BY RANGE (at);
+            CREATE TABLE {T("meas_2023")} PARTITION OF {T("meas")} FOR VALUES FROM ('2023-01-01') TO ('2024-01-01');
+            CREATE TABLE {T("meas_2024")} PARTITION OF {T("meas")} FOR VALUES FROM ('2024-01-01') TO ('2025-01-01');
+            CREATE INDEX meas_v ON {T("meas")} (v);
+            INSERT INTO {T("meas")} VALUES (1, '2023-05-01', 10), (2, '2023-06-01', 20), (3, '2024-05-01', 30);
+            CREATE TABLE {T("par")} (id int, name text);
+            CREATE TABLE {T("chi")} (extra int) INHERITS ({T("par")});
+            INSERT INTO {T("par")} VALUES (1, 'parent');
+            INSERT INTO {T("chi")} VALUES (2, 'child', 9);
+            CREATE TABLE {T("nv")} (x int);
+            INSERT INTO {T("nv")} VALUES (-5);
+            ALTER TABLE {T("nv")} ADD CONSTRAINT pos CHECK (x > 0) NOT VALID;
+            CREATE SEQUENCE {T("shared_seq")} START WITH 100;
+            CREATE TABLE {T("s")} (id int DEFAULT nextval('{Scratch}.shared_seq'), note text);
+            INSERT INTO {T("s")} (note) VALUES ('a'), ('b');
+            CREATE DOMAIN {T("posint")} AS int CHECK (VALUE > 0);
+            CREATE TYPE {T("pair")} AS (a {Scratch}.posint, b text);
+            CREATE TYPE {T("floatrange")} AS RANGE (subtype = float8, subtype_diff = float8mi);
+            CREATE TABLE {T("dt")} (v {Scratch}.posint, p {Scratch}.pair, r {Scratch}.floatrange);
+            INSERT INTO {T("dt")} VALUES (3, ROW(4, 'x'), '[1.5,2.5)');
+            CREATE TABLE {T("idt")} (id int GENERATED ALWAYS AS IDENTITY (START WITH 1000), v text);
+            CREATE TABLE {T("col")} (t text COLLATE "C");
+            INSERT INTO {T("col")} VALUES ('b'), ('B'), ('a');
+            CREATE VIEW {T("v1")} AS SELECT 1 AS x;
+            CREATE VIEW {T("v2")} AS SELECT id FROM {T("vals")};
+            CREATE OR REPLACE VIEW {T("v1")} AS SELECT id AS x FROM {T("v2")};
+            """);
+        var tables = (await server.Profile.Tables(server.Db, default)).Where(t => t.Schema == Scratch).ToList();
+        var names = tables.Select(t => t.Table).ToList();
+        Assert.Contains("meas_2024", names);
+        var before = new List<string>();
+        foreach (string n in names) before.AddRange(await Snapshot(server.Admin, server.Profile, n));
+
+        // The export session's own settings must not leak into the text of the values.
+        var (file, op) = await ExportFile(server.Profile, tables, [Scratch],
+            "SET DateStyle = 'SQL, DMY'; SET extra_float_digits = 0; SET IntervalStyle = 'sql_standard'; SET TimeZone = 'Asia/Kolkata'");
+        try
+        {
+            Assert.DoesNotContain(op.Entries(), e => e.Kind is LogKind.Warning or LogKind.Error);
+            server.Exec($"DROP SCHEMA {Scratch} CASCADE");
+            server.Exec($"CREATE SCHEMA {Scratch}");
+            var (result, importOp) = await ImportFile(server, file, new ImportOptions(Schema: Scratch));
+            Assert.True(result.Failed == 0, Errors(importOp));
+
+            var after = new List<string>();
+            foreach (string n in names) after.AddRange(await Snapshot(server.Admin, server.Profile, n));
+            Assert.Equal(before, after); // no rows doubled through partitions or inheritance, dates and floats unchanged
+            Assert.Equal("0.30000000000000004", server.Scalar($"SELECT f::text FROM {T("vals")}"));
+            Assert.Equal("2024-01-02", server.Scalar($"SELECT d FROM {T("vals")}"));
+            Assert.Equal("p", server.Scalar($"SELECT relkind::text FROM pg_class WHERE oid = '{Scratch}.meas'::regclass"));
+            Assert.Equal("1", server.Scalar($"SELECT count(*) FROM pg_inherits WHERE inhrelid = '{Scratch}.meas_2024'::regclass"));
+            Assert.Equal("1", server.Scalar($"SELECT count(*) FROM pg_inherits WHERE inhrelid = '{Scratch}.chi'::regclass"));
+            Assert.Equal("1", server.Scalar($"SELECT count(*) FROM ONLY {T("par")}"));
+            Assert.Equal("3", server.Scalar($"SELECT count(*) FROM pg_indexes WHERE schemaname = '{Scratch}' AND indexdef LIKE '%(v)%'"));
+            Assert.ThrowsAny<Exception>(() => server.Exec($"INSERT INTO {T("nv")} VALUES (-1)"));
+            Assert.Equal("f", server.Scalar($"SELECT convalidated::text FROM pg_constraint WHERE conname = 'pos'").Substring(0, 1));
+            server.Exec($"INSERT INTO {T("s")} (note) VALUES ('c')");
+            Assert.Equal("102", server.Scalar($"SELECT max(id) FROM {T("s")}"));
+            server.Exec($"INSERT INTO {T("idt")} (v) VALUES ('first')");
+            Assert.Equal("1000", server.Scalar($"SELECT id FROM {T("idt")}"));
+            Assert.Equal("C", server.Scalar($"SELECT collation_name FROM information_schema.columns WHERE table_schema = '{Scratch}' AND table_name = 'col'"));
+            Assert.ThrowsAny<Exception>(() => server.Exec($"INSERT INTO {T("dt")} (v) VALUES (-1)"));
+            Assert.Equal("1", server.Scalar($"SELECT count(*) FROM {T("v1")}"));
+        }
+        finally { File.Delete(file); }
+    }
 }
