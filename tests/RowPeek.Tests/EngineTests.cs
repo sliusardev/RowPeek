@@ -273,4 +273,52 @@ public class EngineTests
         else await SchemaOps.Execute(server.Db, [SchemaOps.DropTable(p, items, false)], op, default);
         Assert.DoesNotContain(await p.Tables(server.Db, default), t => t.Table == "items");
     }
+
+    [EngineTheory]
+    [InlineData("mysql")]
+    [InlineData("postgresql")]
+    public async Task Dump_import_handles_engine_syntax(string engine)
+    {
+        using var server = new Server(engine);
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.sql");
+        string[] lines = server.MySql
+            ? [
+                "/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;",
+                "/*!40101 SET NAMES utf8mb4 */;",
+                "USE `somewhere_else`;",
+                "CREATE TABLE `parent` (`id` int PRIMARY KEY);",
+                "CREATE TABLE `child` (`pid` int, `note` text, FOREIGN KEY (`pid`) REFERENCES `parent` (`id`));",
+                "INSERT INTO `child` VALUES (1, 'it\\'s; fine');",
+                "DELIMITER ;;",
+                "CREATE TRIGGER `child_note` BEFORE INSERT ON `child` FOR EACH ROW BEGIN SET NEW.note = UPPER(NEW.note); SET NEW.pid = NEW.pid; END ;;",
+                "DELIMITER ;",
+                "INSERT INTO `parent` VALUES (1);"
+            ]
+            : [
+                "\\restrict abc",
+                "SELECT pg_catalog.set_config('search_path', 'rowpeek_check', false);",
+                "CREATE TABLE parent (id int PRIMARY KEY);",
+                "CREATE TABLE child (pid int REFERENCES parent (id), note text);",
+                "CREATE FUNCTION shout(t text) RETURNS text AS $$ BEGIN RETURN upper(t); END; $$ LANGUAGE plpgsql;",
+                "COPY child (pid, note) FROM stdin;",
+                "1\tit's; fine",
+                "1\t\\N",
+                "\\.",
+                "INSERT INTO parent VALUES (1);",
+                "\\unrestrict abc"
+            ];
+        File.WriteAllText(file, string.Join("\n", lines) + "\n");
+        try
+        {
+            var op = new OperationLog().Start("import", "t");
+            using var bulk = server.Profile.CreateConnection(bulk: true);
+            await bulk.OpenAsync();
+            var result = await new DumpImporter(server.Profile, bulk, op)
+                .Run(file, new ImportOptions(Schema: Scratch, DisableForeignKeys: true), default);
+            Assert.Equal(0, result.Failed);
+            Assert.Equal(server.MySql ? 1L : 2L, long.Parse(server.Scalar($"SELECT count(*) FROM {server.Table("child")}")));
+            Assert.Contains(op.Entries(), e => e.Text.StartsWith(server.MySql ? "CREATE TRIGGER" : "CREATE FUNCTION"));
+        }
+        finally { File.Delete(file); }
+    }
 }

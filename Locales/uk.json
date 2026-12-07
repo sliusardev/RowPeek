@@ -157,5 +157,12 @@
   "Attach database file…": "Під'єднати файл бази…",
   "Created {0}": "Створено {0}",
   "Created database file {0}": "Створено файл бази {0}",
-  "Created. This profile is bound to database {0}; open {1} with another profile or change the profile's database.": "Створено. Цей профіль прив'язаний до бази {0}; відкрийте {1} окремим профілем або змініть базу в профілі."
+  "Created. This profile is bound to database {0}; open {1} with another profile or change the profile's database.": "Створено. Цей профіль прив'язаний до бази {0}; відкрийте {1} окремим профілем або змініть базу в профілі.",
+  "Line {0}: psql command skipped: {1}": "Рядок {0}: команду psql пропущено: {1}",
+  "{0:N0} executed · {1:N0} skipped · {2:N0} errors in {3}": "{0:N0} виконано · {1:N0} пропущено · {2:N0} помилок за {3}",
+  "{0:P0} · {1:N0} executed · {2:N0} skipped · {3:N0} errors · {4:N0}/s · {5} left": "{0:P0} · {1:N0} виконано · {2:N0} пропущено · {3:N0} помилок · {4:N0}/с · лишилось {5}",
+  "Foreign key checks stay on: {0}": "Перевірка зовнішніх ключів лишається увімкненою: {0}",
+  "Could not restore foreign key checks: {0}": "Не вдалося повернути перевірку зовнішніх ключів: {0}",
+  "Hint: raise max_allowed_packet on the server, for example SET GLOBAL max_allowed_packet = 1073741824, and run the import again.": "Підказка: збільште max_allowed_packet на сервері, наприклад SET GLOBAL max_allowed_packet = 1073741824, і запустіть імпорт знову.",
+  "Hint: strict SQL mode rejects zero dates; add SET SQL_MODE = '' at the top of the file or relax the server's SQL mode.": "Підказка: суворий режим SQL не приймає нульові дати; додайте SET SQL_MODE = '' на початок файлу або послабте режим SQL сервера."
 }
