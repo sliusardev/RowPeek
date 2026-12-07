@@ -159,4 +159,54 @@ public class TableStructureTests
         }
         finally { w.Close(); Cleanup(p); }
     }
+
+    [Fact]
+    public void Matching_columns_are_listed_briefly()
+    {
+        Assert.Null(MainWindow.ColumnList([]));
+        Assert.Equal("email", MainWindow.ColumnList(["email"]));
+        Assert.Equal("a, b, c +2", MainWindow.ColumnList(["a", "b", "c", "d", "e"]));
+    }
+
+    [AvaloniaFact]
+    public async Task The_search_can_find_tables_by_column_name()
+    {
+        var p = Shop();
+        var w = new MainWindow();
+        w.Show();
+        bool before = UiSettings.SearchColumns;
+        try
+        {
+            UiSettings.SaveSearchColumns(false);
+            var s = w.AddSession(p);
+            await w.Connect(s);
+            var schema = s.Node.Items.OfType<TreeViewItem>().Single();
+            TreeViewItem Table(string name) => schema.Items.OfType<TreeViewItem>().Single(i => ((MainWindow.TableNode)i.Tag!).Table.Table == name);
+
+            w.treeSearch.Text = "email";
+            Assert.True(w.treeNoMatches.IsVisible); // table names only by default
+            Assert.Null(s.ColumnNames);
+
+            w.treeSearchColumns.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Assert.True(UiSettings.SearchColumns);
+            Assert.True(w.treeSearchColumns.Classes.Contains("active"));
+            for (int i = 0; i < 100 && s.ColumnNames == null; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
+            Assert.NotNull(s.ColumnNames);
+            Assert.False(s.Busy);
+            Assert.True(Table("users").IsVisible);
+            Assert.False(Table("orders").IsVisible);
+            Assert.Equal("email", ((MainWindow.HeaderState)((Control)Table("users").Header!).Tag!).Detail);
+            Assert.False(w.treeNoMatches.IsVisible);
+
+            w.treeSearch.Text = "user";
+            Assert.True(Table("users").IsVisible);
+            Assert.True(Table("orders").IsVisible); // user_id
+            Assert.Null(((MainWindow.HeaderState)((Control)Table("users").Header!).Tag!).Detail);
+            Assert.Equal("user_id", ((MainWindow.HeaderState)((Control)Table("orders").Header!).Tag!).Detail);
+
+            w.treeSearch.Text = "";
+            Assert.Null(((MainWindow.HeaderState)((Control)Table("orders").Header!).Tag!).Detail);
+        }
+        finally { UiSettings.SaveSearchColumns(before); w.Close(); Cleanup(p); }
+    }
 }

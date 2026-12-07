@@ -27,6 +27,9 @@ internal sealed partial class MainWindow : Window
         public TreeViewItem Node { get; } = new();
         public int Consoles { get; set; }
         public bool Busy => Operation != null;
+        /// Column names of every table, read once for the explorer search and dropped when the tree is refreshed.
+        public Dictionary<TableName, string[]>? ColumnNames { get; set; }
+        public bool ReadingColumns { get; set; }
         /// Background imports/exports on their own connections; they do not make the session busy.
         public List<CancellationTokenSource> Jobs { get; } = [];
     }
@@ -624,7 +627,17 @@ internal sealed partial class MainWindow : Window
         // A long name trims with an ellipsis; the tooltip has it whole (and the panel can be widened).
         var label = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         label.Inlines!.AddRange(HighlightRuns(text, highlight));
-        if (detail != null) label.Inlines.Add(new Run("  " + detail) { FontSize = 12 }.Res(TextElement.ForegroundProperty, "Text.Muted"));
+        if (detail != null)
+        {
+            // Column names a search found are listed after a table, with the match emphasized like the name.
+            label.Inlines.Add(new Run("  ") { FontSize = 12 });
+            foreach (var run in HighlightRuns(detail, highlight))
+            {
+                run.FontSize = 12;
+                if (run.FontWeight != FontWeight.Bold) run.Res(TextElement.ForegroundProperty, "Text.Muted");
+                label.Inlines.Add(run);
+            }
+        }
         ToolTip.SetTip(label, text);
         glyph.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(glyph, Dock.Left);
@@ -657,6 +670,7 @@ internal sealed partial class MainWindow : Window
 
     internal void FillTree(Session s, List<string> schemas, List<TableName> tables)
     {
+        s.ColumnNames = null;
         var expanded = s.Node.Items.OfType<TreeViewItem>().Where(i => i.IsExpanded && i.Tag is SchemaNode)
             .Select(i => ((SchemaNode)i.Tag!).Schema).ToHashSet(SchemaOps.SchemaComparer(s.Profile.Engine));
         s.Node.Items.Clear();

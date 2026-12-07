@@ -60,6 +60,19 @@ internal sealed partial class MainWindow
         treeSearch.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) ApplyTreeFilter(); };
         treeSearchClear.Click += (_, _) => { treeSearch.Text = ""; tree.Focus(); };
         ButtonIcons.Set(treeSearchScope, ButtonIcons.Schema);
+        ButtonIcons.Set(treeSearchColumns, ButtonIcons.Column);
+        void ShowColumnsToggle()
+        {
+            treeSearchColumns.Classes.Set("active", UiSettings.SearchColumns);
+            treeSearchColumns.Bind(ToolTip.TipProperty, Lang.Label(UiSettings.SearchColumns ? "Searching table and column names" : "Search column names too"));
+        }
+        ShowColumnsToggle();
+        treeSearchColumns.Click += (_, _) =>
+        {
+            UiSettings.SaveSearchColumns(!UiSettings.SearchColumns);
+            ShowColumnsToggle();
+            ApplyTreeFilter();
+        };
         treeSearchChipClose.Content = ButtonIcons.Themed(ButtonIcons.Close, "Text.OnAccent", 10);
         treeSearchScope.Click += (_, _) => SearchIn(SearchScope != null ? null : SelectedSchema());
         treeSearchChip.Click += (_, _) => SearchIn(null);
@@ -145,8 +158,10 @@ internal sealed partial class MainWindow
             expansionBeforeSearch = sessions.SelectMany(s => s.Node.Items.OfType<TreeViewItem>().Prepend(s.Node)).ToDictionary(i => i, i => i.IsExpanded);
 
         int found = 0;
+        bool columns = UiSettings.SearchColumns && q.Length > 0;
         foreach (var s in sessions)
         {
+            if (columns && s.Database != null && s.ColumnNames == null) _ = ReadColumnNames(s);
             bool sessionHit = q.Length > 0 && scope == null && NameMatches(s.Profile.Name, q);
             bool any = false;
             foreach (var schema in s.Node.Items.OfType<TreeViewItem>())
@@ -160,10 +175,12 @@ internal sealed partial class MainWindow
                 {
                     if (table.Tag is not TableNode t) continue;
                     total++;
-                    bool hit = q.Length > 0 && NameMatches(t.Table.Table, q);
+                    var columnHits = columns && s.ColumnNames?.GetValueOrDefault(t.Table) is { } names
+                        ? names.Where(c => NameMatches(c, q)).ToList() : [];
+                    bool hit = q.Length > 0 && (NameMatches(t.Table.Table, q) || columnHits.Count > 0);
                     if (hit) matched++;
                     table.IsVisible = !on || hit || schemaHit || sessionHit;
-                    SetHeader(table, ButtonIcons.Table, "Icon.Table", t.Table.Table, null, hit ? q : "", false); // the lock shows on the database
+                    SetHeader(table, ButtonIcons.Table, "Icon.Table", t.Table.Table, ColumnList(columnHits), hit ? q : "", false); // the lock shows on the database
                 }
                 schema.IsVisible = !on || matched > 0 || schemaHit || sessionHit;
                 SetHeader(schema, ButtonIcons.Schema, "Icon.Schema", n.Schema,
@@ -184,8 +201,33 @@ internal sealed partial class MainWindow
             expansionBeforeSearch = null;
         }
         treeNoMatches.IsVisible = on && found == 0 && sessions.Count > 0;
-        treeNoMatchesText.Text = scope != null ? Lang.T("No table in {0} matches “{1}”.", scope.Schema, q) : Lang.T("Nothing matches “{0}”.", q);
+        bool reading = columns && sessions.Any(s => s.ReadingColumns);
+        treeNoMatchesText.Text = reading ? Lang.T("Reading column names…") : scope != null ? Lang.T("No table in {0} matches “{1}”.", scope.Schema, q) : Lang.T("Nothing matches “{0}”.", q);
         treeNoMatchesHint.IsVisible = scope == null && sessions.Any(s => s.Database == null);
+    }
+
+    /// "email, email_verified +2": the first matching columns of a table.
+    internal static string? ColumnList(IReadOnlyList<string> names) => names.Count == 0 ? null
+        : string.Join(", ", names.Take(3)) + (names.Count > 3 ? $" +{names.Count - 3}" : "");
+
+    /// Reads the column names of a connection's tables once, then searches again with them.
+    private async Task ReadColumnNames(Session s)
+    {
+        if (s.Busy || s.ReadingColumns || s.Database is not { } db) return;
+        var tables = s.Node.Items.OfType<TreeViewItem>().SelectMany(i => i.Items.OfType<TreeViewItem>())
+            .Select(i => i.Tag).OfType<TableNode>().Select(t => t.Table).ToList();
+        using var source = new CancellationTokenSource();
+        s.Operation = source;
+        s.ReadingColumns = true;
+        try { s.ColumnNames = await TableStructure.ColumnNames(db, s.Profile, tables, source.Token); }
+        catch (Exception ex)
+        {
+            s.ColumnNames = []; // not again on every key press; a refresh of the tree retries
+            s.Status = () => $"{s.Profile.Name} · {ex.Message}";
+            s.StatusTone = "Text.Error";
+        }
+        finally { s.ReadingColumns = false; s.Operation = null; UpdateChrome(); }
+        ApplyTreeFilter();
     }
 
     /// Rebuilds a row's header only when its count or highlighted part changes.

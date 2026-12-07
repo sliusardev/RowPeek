@@ -278,5 +278,8 @@
   "foreign key": "зовнішній ключ",
   "auto increment": "автоінкремент",
   "unique": "унікальний",
-  "Copy names ({0})": "Копіювати назви ({0})"
+  "Copy names ({0})": "Копіювати назви ({0})",
+  "Searching table and column names": "Шукаю в назвах таблиць і колонок",
+  "Search column names too": "Шукати також у назвах колонок",
+  "Reading column names…": "Читаю назви колонок…"
 }

@@ -124,6 +124,11 @@ public class EngineTests
         Assert.Equal(["id"], t.Keys.Single(k => k.Kind == KeyKind.Primary).Columns);
         Assert.Equal(["status", "owner"], t.Indexes.Single(i => i.Name == "tickets_status").Columns);
 
+        var names = await TableStructure.ColumnNames(s.Db, s.Profile, [new TableName(Scratch, "people"), new TableName(Scratch, "tickets")], default);
+        Assert.Equal(["id", "owner", "status"], names[new TableName(Scratch, "tickets")]);
+        Assert.Equal(["id", "email"], names[new TableName(Scratch, "people")]);
+        Assert.Equal(2, names.Count);
+
         var people = await TableStructure.Load(s.Db, s.Profile, new TableName(Scratch, "people"), default);
         Assert.Equal(["email"], people.Keys.Single(k => k.Kind == KeyKind.Unique).Columns);
         Assert.Contains(people.Indexes, i => i.Kind == KeyKind.UniqueIndex && i.Columns.SequenceEqual(["email"]));

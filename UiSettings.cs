@@ -14,6 +14,9 @@ internal static class UiSettings
     public static double ExplorerWidth { get; private set; } = LoadWidth("explorer-width.txt", 280, 180, 720);
     public static double TabsWidth { get; private set; } = LoadWidth("tabs-width.txt", 240, 150, 640);
 
+    public static bool SearchColumns { get; private set; } = Read("search-columns.txt", ["false", "true"]) == "true";
+    public static void SaveSearchColumns(bool on) => SearchColumns = Write("search-columns.txt", on ? "true" : "false") == "true";
+
     public static void SaveExplorerWidth(double width) => ExplorerWidth = SaveWidth("explorer-width.txt", width, 180, 720);
     public static void SaveTabsWidth(double width) => TabsWidth = SaveWidth("tabs-width.txt", width, 150, 640);
 

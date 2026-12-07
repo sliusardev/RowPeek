@@ -109,6 +109,23 @@ public class ScreenshotTests
                 Capture(window).Save(Path.Combine(dir, $"{file}-{name}.png"));
             }
         }
+        bool columns = UiSettings.SearchColumns;
+        UiSettings.SaveSearchColumns(true);
+        shop.ColumnNames = new()
+        {
+            [new("shop", "customers")] = ["id", "email", "email_verified_at", "name"],
+            [new("shop", "users")] = ["id", "email", "password"],
+            [new("shop", "orders")] = ["id", "customer_id", "billing_email", "total"],
+            [new("shop", "settings")] = ["key", "value"]
+        };
+        window.treeSearch.Text = "email";
+        Dispatcher.UIThread.RunJobs();
+        foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+        {
+            Application.Current!.RequestedThemeVariant = variant;
+            Capture(window).Save(Path.Combine(dir, $"search-columns-{name}.png"));
+        }
+        UiSettings.SaveSearchColumns(columns);
         window.treeSearch.Text = "order";
         window.SearchIn(new MainWindow.SchemaNode(shop, "shop"));
         Dispatcher.UIThread.RunJobs();

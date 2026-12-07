@@ -31,6 +31,27 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
         return s with { Columns = s.Columns.Select(c => referencing.Contains(c.Name) ? c with { ForeignKey = true } : c).ToList() };
     }
 
+    /// Every column name of the given tables, read in one catalog query (per table for SQLite), for the explorer search.
+    public static async Task<Dictionary<TableName, string[]>> ColumnNames(DbConnection db, Profile p, IReadOnlyCollection<TableName> tables,
+        CancellationToken token)
+    {
+        var result = new Dictionary<TableName, string[]>();
+        if (p.Engine == Engine.SQLite)
+        {
+            foreach (var t in tables)
+                result[t] = (await DumpStructure.Rows(db, "SELECT name FROM pragma_table_info(@v0, @v1) ORDER BY cid", token, t.Table, t.Schema))
+                    .Select(r => Text(r[0])).ToArray();
+            return result;
+        }
+        string sql = p.Engine == Engine.MySQL
+            ? "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA NOT IN ('information_schema','performance_schema','mysql','sys') ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION"
+            : "SELECT table_schema, table_name, column_name FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg\\_%' ORDER BY table_schema, table_name, ordinal_position";
+        var wanted = tables.ToHashSet();
+        foreach (var g in (await DumpStructure.Rows(db, sql, token)).GroupBy(r => new TableName(Text(r[0]), Text(r[1]))))
+            if (wanted.Contains(g.Key)) result[g.Key] = g.Select(r => Text(r[2])).ToArray();
+        return result;
+    }
+
     private static string Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
     private static bool Flag(object? value) => value switch
     {
