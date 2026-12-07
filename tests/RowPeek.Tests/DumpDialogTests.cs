@@ -109,8 +109,15 @@ public class DumpDialogTests
     public void Export_needs_a_target_tables_and_a_valid_row_count()
     {
         var d = Export();
+        Assert.True(d.ok.IsEnabled); // a folder and a file name are offered from the start
+        d.folder.Text = "";
         Assert.False(d.ok.IsEnabled);
-        d.target.Text = "C:/dumps/shop.sql";
+        d.folder.Text = "C:/dumps";
+        d.fileName.Text = "";
+        Assert.False(d.ok.IsEnabled);
+        d.fileName.Text = "bad|name.sql";
+        Assert.False(d.ok.IsEnabled);
+        d.fileName.Text = "shop.sql";
         Assert.True(d.ok.IsEnabled);
         d.rows.Text = "0";
         Assert.False(d.ok.IsEnabled);
@@ -127,7 +134,7 @@ public class DumpDialogTests
     public void Export_request_carries_every_option()
     {
         var d = Export([A, C]);
-        d.target.Text = "C:/dumps";
+        d.folder.Text = "C:/dumps";
         d.content.SelectedIndex = 2;
         d.dropTables.IsChecked = false;
         d.insert.SelectedIndex = 1;
@@ -152,31 +159,57 @@ public class DumpDialogTests
         Assert.Empty(Checked(d));
         Assert.Equal("t", d.checks.Single().Value.Content);
         Assert.Contains("INSERT OR IGNORE", d.insert.Items.OfType<string>());
-        d.target.Text = "x.sql";
+        d.folder.Text = "C:/dumps";
+        d.fileName.Text = "x.sql";
         d.checks.Single().Value.IsChecked = true;
         Assert.Null(d.Request!.Options.ExtrasSchemas);
     }
 
     [AvaloniaFact]
-    public void Export_browse_names_a_folder_in_file_per_table_mode()
+    public void Export_targets_a_folder_and_a_file_name()
     {
         var d = Export();
-        Assert.Equal(Lang.T("Browse…"), d.browse.Content);
-        d.filePerTable.IsChecked = true;
         Assert.Equal(Lang.T("Choose folder…"), d.browse.Content);
-        d.filePerTable.IsChecked = false;
-        Assert.Equal(Lang.T("Browse…"), d.browse.Content);
+        Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), d.folder.Text);
+        Assert.Matches(@"^d_\d{4}-\d{2}-\d{2}\.sql$", d.fileName.Text);
+        d.folder.Text = "C:/dumps";
+        d.fileName.Text = "shop.sql";
+        Assert.Equal(Path.Combine("C:/dumps", "shop.sql"), d.Request!.Target);
+        Assert.Contains(Path.Combine("C:/dumps", "shop.sql"), d.pathHint.Text);
+        d.compress.IsChecked = true;
+        Assert.Equal("shop.sql.gz", d.fileName.Text);
+        d.compress.IsChecked = false;
+        Assert.Equal("shop.sql", d.fileName.Text);
+        d.fileName.Text = "shop.dump";
+        d.compress.IsChecked = true;
+        Assert.Equal("shop.dump", d.fileName.Text); // a name the user chose keeps its extension
+        d.filePerTable.IsChecked = true;
+        Assert.False(d.fileName.IsEffectivelyVisible || ((Control)d.fileName.Parent!).IsVisible);
+        Assert.Equal("C:/dumps", d.Request!.Target);
+    }
+
+    [AvaloniaFact]
+    public void Export_warns_when_the_file_exists()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            var d = Export();
+            d.folder.Text = Path.GetDirectoryName(file);
+            d.fileName.Text = Path.GetFileName(file);
+            Assert.Equal(Lang.T("Will be written to: {0} (the file exists and will be replaced)", file), d.pathHint.Text);
+        }
+        finally { File.Delete(file); }
     }
 
     [AvaloniaFact]
     public void Export_starts_from_remembered_choices_and_reports_its_own()
     {
-        var choices = new ExportChoices(2, false, 1, "250", true, true, false);
+        var choices = new ExportChoices(2, false, 1, "250", true, true, false, "C:/dumps");
         var d = new ExportDialog(Pg, [A, B, C], [B], ["public"], true, choices);
         Assert.Equal(choices, d.Choices);
         Assert.False(d.dropTables.IsEnabled);
-        Assert.Equal(Lang.T("Choose folder…"), d.browse.Content);
-        d.target.Text = "C:/dumps";
+        Assert.Equal("C:/dumps", d.Request!.Target);
         var o = d.Request!.Options;
         Assert.Equal((ExportContent.DataOnly, false, InsertStyle.IgnoreDuplicates, 250, true, true), (o.Content, o.DropTables, o.Insert, o.RowsPerInsert, o.FilePerTable, o.Compress));
         Assert.Null(o.ExtrasSchemas);

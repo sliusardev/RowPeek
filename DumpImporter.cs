@@ -24,7 +24,10 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
     private TextWriter? file;
     private CountingStream? raw;
     private readonly Stopwatch clock = new();
-    private TimeSpan reported;
+    // The statement being executed now (set and cleared by the import thread, read by the progress timer).
+    private volatile string? current;
+    private long currentLine;
+    private TimeSpan currentStart;
 
     public static string LogFileFor(string dump) => dump + ".log";
 
@@ -35,7 +38,7 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
         total = Math.Max(1, new FileInfo(path).Length);
         string target = o.TargetTable is { } tt ? SchemaOps.Name(profile, tt) : "";
         clock.Restart();
-        reported = TimeSpan.Zero;
+        current = null;
         bool? keys = null;
         // A chosen schema in a full import: the file's own search_path and schema names are reported once.
         bool chosen = o.Mode == ImportMode.Full && o.Schema != null && profile.Engine != Engine.SQLite;
@@ -43,6 +46,8 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
         using var stream = SqlScriptReader.OpenFile(path, out raw);
         using var reader = new SqlScriptReader(stream, profile.Engine);
         file = o.WriteLogFile ? new StreamWriter(LogFileFor(path), false, new UTF8Encoding(false)) : null;
+        // Progress comes from a timer, so a long statement (an index build at the end of a dump) still shows that it runs.
+        var ticker = new Timer(_ => Tick(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
         try
         {
             if (o.Mode == ImportMode.Full && o.Schema != null && profile.Engine != Engine.SQLite)
@@ -51,7 +56,6 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
             while (await reader.NextAsync(token) is { } s)
             {
                 token.ThrowIfCancellationRequested();
-                MaybeReport();
                 if (s.Kind == SqlStatementKind.Meta)
                 {
                     skipped++;
@@ -105,6 +109,8 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
         }
         finally
         {
+            await ticker.DisposeAsync(); // waits for a running tick, so it cannot overwrite the final summary
+            current = null;
             if (keys is { } restore) await KeysOn(restore);
             op.Report(1, Lang.T("{0:N0} executed · {1:N0} skipped · {2:N0} errors in {3}", executed, skipped, failed, Duration(clock.Elapsed)));
             if (file != null) await file.DisposeAsync();
@@ -113,22 +119,33 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
         return new ImportResult(executed, skipped, failed);
     }
 
-    /// Reports progress at most every 250 ms; called by the main loop, Exec and the COPY loop.
-    private void MaybeReport()
+    private void Tick()
     {
         if (raw == null) return;
         var elapsed = clock.Elapsed;
-        if (elapsed - reported <= TimeSpan.FromMilliseconds(250)) return;
-        reported = elapsed;
-        Progress(Math.Min(1, (double)raw.Count / total), elapsed);
+        double read = Math.Min(1, (double)raw.Count / total);
+        string? sql = current;
+        var running = sql == null ? TimeSpan.Zero : elapsed - currentStart;
+        // Bytes read run ahead of the statements executed; the operation is not done until the last one finishes.
+        op.Report(Math.Min(read, 0.99), Summary(read, executed, skipped, failed, elapsed, sql, currentLine, running));
     }
 
-    private void Progress(double fraction, TimeSpan elapsed)
+    /// The progress line: share of the file read, counters, rate and time left; once the whole file is read the
+    /// time left is unknown (the last statements, often index builds, can take long), and a statement running for
+    /// over two seconds is named with its line and time.
+    internal static string Summary(double read, long executed, long skipped, long failed, TimeSpan elapsed,
+        string? sql, long line, TimeSpan running)
     {
         double rate = executed / Math.Max(0.001, elapsed.TotalSeconds);
-        string left = fraction > 0.001 ? Duration(TimeSpan.FromSeconds(elapsed.TotalSeconds * (1 - fraction) / fraction)) : "…";
-        op.Report(fraction, Lang.T("{0:P0} · {1:N0} executed · {2:N0} skipped · {3:N0} errors · {4:N0}/s · {5} left",
-            fraction, executed, skipped, failed, rate, left));
+        string text = read >= 1
+            ? Lang.T("File read · finishing the last statements · {0:N0} executed · {1:N0} skipped · {2:N0} errors · {3} elapsed",
+                executed, skipped, failed, Duration(elapsed))
+            : Lang.T("{0:P0} · {1:N0} executed · {2:N0} skipped · {3:N0} errors · {4:N0}/s · {5} left",
+                read, executed, skipped, failed, rate,
+                read > 0.001 ? Duration(TimeSpan.FromSeconds(elapsed.TotalSeconds * (1 - read) / read)) : "…");
+        if (sql != null && running >= TimeSpan.FromSeconds(2))
+            text += " · " + Lang.T("line {0}: {1} — {2} s", line, LogOperation.OneLine(sql, 60), (int)running.TotalSeconds);
+        return text;
     }
 
     internal static string Duration(TimeSpan t) =>
@@ -140,10 +157,19 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
         cmd.CommandText = sql;
         cmd.CommandTimeout = 0;
         var timer = Stopwatch.StartNew();
-        int rows = await cmd.ExecuteNonQueryAsync(token);
+        Running(sql, line);
+        int rows;
+        try { rows = await cmd.ExecuteNonQueryAsync(token); }
+        finally { current = null; }
         op.Statement(sql, timer.Elapsed, rows >= 0 ? rows : null, line);
         file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff}\tline {line}\t{timer.ElapsedMilliseconds} ms\t{LogOperation.OneLine(sql, 1000)}");
-        MaybeReport();
+    }
+
+    private void Running(string sql, long? line)
+    {
+        currentLine = line ?? 0;
+        currentStart = clock.Elapsed;
+        current = sql;
     }
 
     private async Task Copy(string sql, SqlScriptReader reader, long line, CancellationToken token)
@@ -151,6 +177,7 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
         var timer = Stopwatch.StartNew();
         long rows = 0;
         var writer = (NpgsqlCopyTextWriter)await ((NpgsqlConnection)db).BeginTextImportAsync(sql, token);
+        Running(sql, line);
         try
         {
             while (await reader.NextCopyLineAsync(token) is { } data)
@@ -158,11 +185,7 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
                 await writer.WriteAsync(data);
                 await writer.WriteAsync('\n');
                 AfterCopyRow?.Invoke(++rows);
-                if ((rows & 255) == 0)
-                {
-                    token.ThrowIfCancellationRequested();
-                    MaybeReport();
-                }
+                if ((rows & 255) == 0) token.ThrowIfCancellationRequested();
             }
             token.ThrowIfCancellationRequested();
         }
@@ -173,6 +196,7 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
             try { await writer.DisposeAsync(); } catch { /* already cancelled */ }
             throw;
         }
+        finally { current = null; }
         await writer.DisposeAsync();
         op.Statement(sql, timer.Elapsed, rows, line);
         file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff}\tline {line}\t{timer.ElapsedMilliseconds} ms\t{LogOperation.OneLine(sql, 1000)} ({rows} rows)");

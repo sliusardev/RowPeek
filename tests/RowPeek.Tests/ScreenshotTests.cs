@@ -82,7 +82,8 @@ public class ScreenshotTests
             });
             await window.ExportTables(s, [new TableName("main", "orders"), new TableName("main", "users")], null, false, d =>
             {
-                d.target.Text = @"D:\dumps\localhost.sql";
+                d.folder.Text = @"D:\dumps";
+                d.fileName.Text = "localhost.sql";
                 d.insert.SelectedIndex = 1;
                 d.compress.IsChecked = true;
                 Shoot(d.Window, dir, "export");

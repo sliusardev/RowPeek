@@ -226,5 +226,11 @@
   "Export database…": "Експортувати базу даних…",
   "Export {0}": "Експорт {0}",
   "Saved {0}": "Збережено {0}",
-  "{0} is partitioned; its rows are in partitions that are not exported: {1}.": "{0} розбита на секції; її рядки лежать у секціях, які не експортуються: {1}."
+  "{0} is partitioned; its rows are in partitions that are not exported: {1}.": "{0} розбита на секції; її рядки лежать у секціях, які не експортуються: {1}.",
+  "File read · finishing the last statements · {0:N0} executed · {1:N0} skipped · {2:N0} errors · {3} elapsed": "Файл прочитано · виконуються останні команди · {0:N0} виконано · {1:N0} пропущено · {2:N0} помилок · минуло {3}",
+  "line {0}: {1} — {2} s": "рядок {0}: {1} — {2} с",
+  "File name": "Назва файлу",
+  "Will be written to: {0}": "Буде збережено: {0}",
+  "Will be written to: {0} (the file exists and will be replaced)": "Буде збережено: {0} (файл уже є і буде перезаписаний)",
+  "One file per table will be written into: {0}": "У теку буде записано по файлу на таблицю: {0}"
 }

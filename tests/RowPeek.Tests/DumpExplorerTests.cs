@@ -153,7 +153,8 @@ public class DumpExplorerTests
             await w.ExportTables(s, [], "main", false, d =>
             {
                 shown = d;
-                d.target.Text = dump;
+                d.folder.Text = Path.GetDirectoryName(dump);
+                d.fileName.Text = Path.GetFileName(dump);
                 return Task.FromResult(d.Request);
             });
             Assert.Equal(2, shown!.checks.Values.Count(c => c.IsChecked == true));
@@ -195,7 +196,8 @@ public class DumpExplorerTests
                 d.content.SelectedIndex = 1;
                 d.insert.SelectedIndex = 1;
                 d.rows.Text = "250";
-                d.target.Text = dump;
+                d.folder.Text = Path.GetDirectoryName(dump);
+                d.fileName.Text = Path.GetFileName(dump);
                 return Task.FromResult(d.Request);
             });
             Assert.Equal(OperationState.Succeeded, w.log.Operations[^1].State);
@@ -203,10 +205,10 @@ public class DumpExplorerTests
             await w.ExportTables(s, [], "main", false, d =>
             {
                 second = d.Choices;
-                Assert.Equal("", d.target.Text ?? "");
+                Assert.Equal(Path.GetDirectoryName(dump), d.folder.Text); // the folder is remembered, the file name is new
                 return Task.FromResult<ExportRequest?>(null);
             });
-            Assert.Equal(new ExportChoices(1, true, 1, "250", false, false, true), second);
+            Assert.Equal(new ExportChoices(1, true, 1, "250", false, false, true, Path.GetDirectoryName(dump)!), second);
         }
         finally
         {

@@ -180,7 +180,8 @@ internal sealed class ImportDialog
 internal sealed record ExportRequest(string Target, ExportOptions Options);
 
 /// The export options a main window remembers between runs of the dialog (not the tables or the target).
-internal sealed record ExportChoices(int Content, bool DropTables, int Insert, string Rows, bool FilePerTable, bool Compress, bool Extras);
+internal sealed record ExportChoices(int Content, bool DropTables, int Insert, string Rows, bool FilePerTable, bool Compress, bool Extras,
+    string Folder = "");
 
 /// "Export dump": which tables (checkboxes with a filter), what to write and where.
 internal sealed class ExportDialog
@@ -200,9 +201,11 @@ internal sealed class ExportDialog
     internal readonly CheckBox filePerTable = new() { Content = Lang.T("A file per table, into a folder") };
     internal readonly CheckBox compress = new() { Content = Lang.T("Compress with gzip (.gz)") };
     internal readonly CheckBox extras = new() { IsChecked = true };
-    internal readonly TextBox target = new();
-    internal readonly Button browse = new() { Content = Lang.T("Browse…") };
-    private readonly TextBlock targetLabel = new();
+    internal readonly TextBox folder = new();
+    internal readonly Button browse = new() { Content = Lang.T("Choose folder…") };
+    internal readonly TextBox fileName = new();
+    private readonly StackPanel fileNamePanel = new() { Spacing = 8 };
+    internal readonly TextBlock pathHint = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     internal readonly Button ok;
 
     public ExportDialog(Profile p, IReadOnlyList<TableName> tables, IReadOnlyCollection<TableName> selected,
@@ -271,13 +274,18 @@ internal sealed class ExportDialog
         body.Children.Add(extras);
         body.Children.Add(filePerTable);
         body.Children.Add(compress);
-        body.Children.Add(targetLabel);
+        body.Children.Add(new TextBlock { Text = Lang.T("Folder") });
         var row = new DockPanel();
         browse.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(browse, Dock.Right);
         row.Children.Add(browse);
-        row.Children.Add(target);
+        row.Children.Add(folder);
         body.Children.Add(row);
+        fileNamePanel.Children.Add(new TextBlock { Text = Lang.T("File name") });
+        fileNamePanel.Children.Add(fileName);
+        body.Children.Add(fileNamePanel);
+        pathHint.Res(TextBlock.ForegroundProperty, "Text.Muted");
+        body.Children.Add(pathHint);
 
         ok = Dialogs.Action("Export", true);
         var cancel = Dialogs.Action("Cancel", false);
@@ -295,11 +303,15 @@ internal sealed class ExportDialog
             compress.IsChecked = remembered.Compress;
             extras.IsChecked = remembered.Extras;
         }
+        folder.Text = remembered is { Folder.Length: > 0 } ? remembered.Folder : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        string stem = p.Engine == Engine.SQLite ? System.IO.Path.GetFileNameWithoutExtension(p.Database) : p.Database is { Length: > 0 } d ? d : p.Name;
+        fileName.Text = $"{stem}_{DateTime.Now:yyyy-MM-dd}" + Extension;
         browse.Click += async (_, _) => await Browse();
         filter.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Filter(); };
         selectAll.Click += (_, _) => SetVisible(true);
         selectNone.Click += (_, _) => SetVisible(false);
-        foreach (var box in new[] { target, rows })
+        compress.IsCheckedChanged += (_, _) => FixExtension();
+        foreach (var box in new[] { folder, fileName, rows })
             box.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Update(); };
         content.SelectionChanged += (_, _) => Update();
         insert.SelectionChanged += (_, _) => Update();
@@ -307,7 +319,29 @@ internal sealed class ExportDialog
         Update();
     }
 
-    private string Target => target.Text?.Trim() ?? "";
+    private string Extension => compress.IsChecked == true ? ".sql.gz" : ".sql";
+
+    /// The folder for a file per table, or the folder joined with the file name; empty while either is missing.
+    private string Target
+    {
+        get
+        {
+            string dir = folder.Text?.Trim() ?? "", name = fileName.Text?.Trim() ?? "";
+            if (dir.Length == 0) return "";
+            if (filePerTable.IsChecked == true) return dir;
+            if (name.Length == 0 || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) return "";
+            return System.IO.Path.Combine(dir, name);
+        }
+    }
+
+    /// Keeps the file name's extension in step with the gzip box (a name with another extension is left alone).
+    private void FixExtension()
+    {
+        string name = fileName.Text?.Trim() ?? "";
+        string? bare = name.EndsWith(".sql.gz", StringComparison.OrdinalIgnoreCase) ? name[..^7]
+            : name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) ? name[..^4] : null;
+        if (bare != null) fileName.Text = bare + Extension;
+    }
 
     private void Filter()
     {
@@ -323,21 +357,9 @@ internal sealed class ExportDialog
 
     private async Task Browse()
     {
-        if (filePerTable.IsChecked == true)
-        {
-            var folders = await Window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false });
-            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } folder) target.Text = folder;
-            return;
-        }
-        bool gz = compress.IsChecked == true;
-        var file = await Window.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            SuggestedFileName = (profile.Engine == Engine.SQLite ? System.IO.Path.GetFileNameWithoutExtension(profile.Database) : profile.Database is { Length: > 0 } d ? d : profile.Name)
-                                + (gz ? ".sql.gz" : ".sql"),
-            DefaultExtension = gz ? "gz" : "sql",
-            FileTypeChoices = [new FilePickerFileType(Lang.T("SQL dumps")) { Patterns = [gz ? "*.sql.gz" : "*.sql"] }]
-        });
-        if (file?.TryGetLocalPath() is { } path) target.Text = path;
+        var start = folder.Text?.Trim() is { Length: > 0 } dir && Directory.Exists(dir) ? await Window.StorageProvider.TryGetFolderFromPathAsync(dir) : null;
+        var folders = await Window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false, SuggestedStartLocation = start });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) folder.Text = path;
     }
 
     private int? RowsPerInsert => int.TryParse(rows.Text?.Trim(), out int n) && n is >= 1 and <= 100_000 ? n : null;
@@ -358,14 +380,18 @@ internal sealed class ExportDialog
 
     /// The current options, for the next run of the dialog.
     public ExportChoices Choices => new(content.SelectedIndex, dropTables.IsChecked == true, insert.SelectedIndex, rows.Text?.Trim() ?? "",
-        filePerTable.IsChecked == true, compress.IsChecked == true, extras.IsChecked == true);
+        filePerTable.IsChecked == true, compress.IsChecked == true, extras.IsChecked == true, folder.Text?.Trim() ?? "");
 
     private void Update()
     {
         dropTables.IsEnabled = content.SelectedIndex != 2;
-        bool folder = filePerTable.IsChecked == true;
-        targetLabel.Text = folder ? Lang.T("Folder") : Lang.T("File");
-        browse.Content = folder ? Lang.T("Choose folder…") : Lang.T("Browse…");
+        bool perTable = filePerTable.IsChecked == true;
+        fileNamePanel.IsVisible = !perTable;
+        string target = Target;
+        pathHint.Text = target.Length == 0 ? ""
+            : perTable ? Lang.T("One file per table will be written into: {0}", target)
+            : File.Exists(target) ? Lang.T("Will be written to: {0} (the file exists and will be replaced)", target)
+            : Lang.T("Will be written to: {0}", target);
         ok.IsEnabled = Request != null;
     }
 

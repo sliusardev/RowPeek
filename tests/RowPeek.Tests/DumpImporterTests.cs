@@ -45,6 +45,34 @@ public class DumpImporterTests : IDisposable
     private static LogOperation Op() => new OperationLog().Start("import", "t");
 
     [Fact]
+    public void Summary_shows_time_left_while_reading_and_no_false_finish_after()
+    {
+        string reading = DumpImporter.Summary(0.5, 10, 0, 0, TimeSpan.FromSeconds(20), null, 0, TimeSpan.Zero);
+        Assert.Equal(Lang.T("{0:P0} · {1:N0} executed · {2:N0} skipped · {3:N0} errors · {4:N0}/s · {5} left", 0.5, 10L, 0L, 0L, 0.5, "0:20"), reading);
+        string tail = DumpImporter.Summary(1, 10, 0, 0, TimeSpan.FromSeconds(80), null, 0, TimeSpan.Zero);
+        Assert.Equal(Lang.T("File read · finishing the last statements · {0:N0} executed · {1:N0} skipped · {2:N0} errors · {3} elapsed", 10L, 0L, 0L, "1:20"), tail);
+        string slow = DumpImporter.Summary(1, 10, 0, 0, TimeSpan.FromSeconds(80), "ALTER TABLE `orders`\n  ADD PRIMARY KEY (`id`)", 4021, TimeSpan.FromSeconds(12.7));
+        Assert.EndsWith(" · " + Lang.T("line {0}: {1} — {2} s", 4021L, "ALTER TABLE `orders` ADD PRIMARY KEY (`id`)", 12), slow);
+        Assert.DoesNotContain("ALTER", DumpImporter.Summary(1, 10, 0, 0, TimeSpan.FromSeconds(80), "ALTER TABLE t", 1, TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public async Task Progress_reports_a_slow_statement_while_it_runs_and_ends_with_the_totals()
+    {
+        var op = Op();
+        var seen = new List<string?>();
+        var importer = new DumpImporter(profile, db, op)
+        {
+            // The whole small file is read at once; a slow first statement must not look finished.
+            AfterStatement = n => { if (n == 1) { Thread.Sleep(700); seen.Add(op.Summary); } }
+        };
+        await importer.Run(Dump("CREATE TABLE a (id INTEGER);\nINSERT INTO a VALUES (1);\n"), new ImportOptions(), default);
+        Assert.Contains(seen, s => s != null && s.StartsWith(Lang.T("File read · finishing the last statements · {0:N0} executed · {1:N0} skipped · {2:N0} errors · {3} elapsed", 1L, 0L, 0L, "0:00")));
+        Assert.Equal(Lang.T("{0:N0} executed · {1:N0} skipped · {2:N0} errors in {3}", 2L, 0L, 0L, "0:00"), op.Summary);
+        Assert.True(op.Progress is null or 1);
+    }
+
+    [Fact]
     public async Task Full_import_runs_every_statement_and_logs_lines()
     {
         var op = Op();
