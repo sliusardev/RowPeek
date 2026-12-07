@@ -7,6 +7,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace RowPeek;
@@ -24,12 +25,16 @@ internal sealed partial class MainWindow : Window
         public TreeViewItem Node { get; } = new();
         public int Consoles { get; set; }
         public bool Busy => Operation != null;
+        /// Background imports/exports on their own connections; they do not make the session busy.
+        public List<CancellationTokenSource> Jobs { get; } = [];
     }
 
     internal sealed record SchemaNode(Session Session, string Schema);
     internal sealed record TableNode(Session Session, TableName Table);
     internal sealed record Document(Session Session, TableName? Table);
 
+    internal Func<Task<bool>>? confirmQuit;
+    private bool quitting;
     internal readonly List<Session> sessions = [];
     internal readonly OperationLog log = new();
     internal readonly LogPanel logPanel;
@@ -108,10 +113,26 @@ internal sealed partial class MainWindow : Window
             else if (e.Key == Key.W && e.KeyModifiers.HasFlag(KeyModifiers.Control) && tabs.SelectedItem is TabItem tab)
             { e.Handled = true; CloseTab(tab); }
         };
-        Closing += (_, e) => { if (sessions.Any(s => Pending(s))) e.Cancel = true; };
+        Closing += async (_, e) =>
+        {
+            if (sessions.Any(s => Pending(s))) { e.Cancel = true; return; }
+            if (quitting || !sessions.Any(s => s.Jobs.Count > 0)) return;
+            e.Cancel = true;
+            var ask = confirmQuit ?? (() => Dialogs.Confirm(this, Lang.T("Quit"),
+                Lang.T("An import or export is still running. Stop it and quit?"), "Stop and quit", true));
+            if (!await ask()) return;
+            quitting = true;
+            foreach (var job in sessions.SelectMany(s => s.Jobs).ToList()) job.Cancel();
+            Dispatcher.UIThread.Post(Close); // not re-entrantly from inside Closing
+        };
         Closed += (_, _) =>
         {
-            foreach (var s in sessions) { s.Operation?.Cancel(); s.Database?.Dispose(); }
+            foreach (var s in sessions)
+            {
+                s.Operation?.Cancel();
+                foreach (var job in s.Jobs.ToList()) job.Cancel();
+                s.Database?.Dispose();
+            }
         };
 
         try { foreach (var p in ProfileStore.Load()) AddSession(p); }
@@ -237,6 +258,7 @@ internal sealed partial class MainWindow : Window
         if (item.Tag is SchemaNode n)
         {
             Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
+            Add("Run SQL file…", () => ImportFile(s, n.Schema), open && idle);
             Add("Drop schema…", () => DropSchema(s, n.Schema), open && idle && !SchemaOps.IsProtected(s.Profile.Engine, n.Schema));
             menu.Items.Add(new Separator());
             Add("Refresh", () => RefreshTree(s), open && idle);
@@ -246,6 +268,7 @@ internal sealed partial class MainWindow : Window
         Add("Refresh", () => RefreshTree(s), open && idle);
         Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
         Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
+        Add("Run SQL file…", () => ImportFile(s, null), open && idle);
         menu.Items.Add(new Separator());
         Add("Edit profile", () => Edit(s), idle);
         Add("Delete profile", () => Delete(s), idle);
@@ -585,6 +608,7 @@ internal sealed partial class MainWindow : Window
     private async Task Edit(Session? s)
     {
         if (s != null && (s.Busy || Pending(s))) return;
+        if (s != null && s.Jobs.Count > 0) { Warn(s, Lang.T("Wait for the import or export to finish.")); return; }
         var p = await new ProfileDialog(s?.Profile).ShowDialog<Profile?>(this);
         if (p == null) return;
         try
@@ -606,6 +630,7 @@ internal sealed partial class MainWindow : Window
     private async Task Delete(Session s)
     {
         if (s.Busy || Pending(s)) return;
+        if (s.Jobs.Count > 0) { Warn(s, Lang.T("Wait for the import or export to finish.")); return; }
         if (!await Dialogs.Confirm(this, Lang.T("Delete profile"),
                 Lang.T("Delete the connection profile \"{0}\"? The database itself is not changed.", s.Profile.Name), "Delete", true))
             return;
@@ -620,6 +645,101 @@ internal sealed partial class MainWindow : Window
             UpdateChrome();
         }
         catch (Exception ex) { status.Text = ex.Message; }
+    }
+
+    /// A long operation (import, export) on its own connection: logged with Stop, run off the UI thread, session stays usable.
+    internal async Task RunJob(Session s, string title, Func<LogOperation, DbConnection, CancellationToken, Task> action)
+    {
+        var op = log.Start(title, s.Profile.Name);
+        using var cts = new CancellationTokenSource();
+        s.Jobs.Add(cts);
+        op.Stop = cts.Cancel;
+        UpdateChrome();
+        try
+        {
+            using var db = await OpenJobConnection(s, cts.Token);
+            await Task.Run(() => action(op, db, cts.Token), cts.Token);
+            op.Finish(OperationState.Succeeded, op.Summary ?? Lang.T("Done"));
+        }
+        catch (Exception ex)
+        {
+            bool cancelled = cts.IsCancellationRequested || ex is OperationCanceledException;
+            if (cancelled) op.Add(LogKind.Warning, Lang.T("Cancelled"));
+            else if (op.Errors == 0) op.Error(ex.Message);
+            op.Finish(cancelled ? OperationState.Cancelled : OperationState.Failed,
+                cancelled ? Lang.T("Cancelled") : LogOperation.OneLine(ex.Message, 500));
+            string message = ex.Message;
+            s.Status = () => $"{s.Profile.Name} · {title} · {(cancelled ? Lang.T("Cancelled") : message)}";
+            s.StatusTone = cancelled ? "Text.Warning" : "Text.Error";
+        }
+        finally
+        {
+            s.Jobs.Remove(cts);
+            UpdateChrome();
+        }
+    }
+
+    /// A fresh bulk connection with the session's settings; SQLite also gets the session's attached files.
+    internal async Task<DbConnection> OpenJobConnection(Session s, CancellationToken token)
+    {
+        var attached = new List<(string Name, string File)>();
+        if (s.Profile.Engine == Engine.SQLite && s.Database is { } main)
+        {
+            using var list = main.CreateCommand();
+            list.CommandText = "SELECT name, file FROM pragma_database_list WHERE name NOT IN ('main', 'temp') AND file <> ''";
+            using var reader = await list.ExecuteReaderAsync(token);
+            while (await reader.ReadAsync(token)) attached.Add((reader.GetString(0), reader.GetString(1)));
+        }
+        var db = s.Profile.CreateConnection(bulk: true);
+        try
+        {
+            await db.OpenAsync(token);
+            foreach (var (name, file) in attached)
+            {
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = SchemaOps.Attach(s.Profile, file, name);
+                await cmd.ExecuteNonQueryAsync(token);
+            }
+            return db;
+        }
+        catch
+        {
+            db.Dispose();
+            throw;
+        }
+    }
+
+    internal async Task ImportFile(Session s, string? schema, Func<ImportDialog, Task<ImportRequest?>>? ask = null)
+    {
+        if (s.Database == null || s.Busy) return;
+        List<string>? schemas = null;
+        List<TableName>? tables = null;
+        await Work(s, async token => (schemas, tables) = await Catalog(s, token));
+        if (schemas == null || tables == null) return;
+        var dialog = new ImportDialog(s.Profile, schemas, schema ?? DefaultSchema(s, schemas), tables);
+        var request = await (ask ?? (d => d.Show(this)))(dialog);
+        if (request == null) return;
+        await RunJob(s, Lang.T("Import {0}", Path.GetFileName(request.Path)), async (op, db, token) =>
+        {
+            await new DumpImporter(s.Profile, db, op).Run(request.Path, request.Options, token);
+            op.Add(LogKind.Success, Lang.T("Done"));
+        });
+        if (s.Database != null && !s.Busy) await RefreshTree(s);
+    }
+
+    private static string? DefaultSchema(Session s, List<string> schemas) => s.Profile.Engine switch
+    {
+        Engine.SQLite => "main",
+        Engine.MySQL when s.Profile.Database.Length > 0 => s.Profile.Database,
+        Engine.PostgreSQL when schemas.Contains("public") => "public",
+        _ => schemas.FirstOrDefault()
+    };
+
+    private void Warn(Session s, string message)
+    {
+        s.Status = () => $"{s.Profile.Name} · {message}";
+        s.StatusTone = "Text.Warning";
+        UpdateChrome();
     }
 
     // ---------- documents ----------

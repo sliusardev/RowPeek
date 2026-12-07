@@ -183,5 +183,11 @@
   "Existing table to fill": "Наявна таблиця, яку заповнити",
   "{0} — {1:N0} rows": "{0} — {1:N0} рядків",
   "{0} — {1:N0} statements": "{0} — {1:N0} команд",
-  "Run": "Виконати"
+  "Run": "Виконати",
+  "Run SQL file…": "Виконати SQL-файл…",
+  "Import {0}": "Імпорт {0}",
+  "Quit": "Вихід",
+  "An import or export is still running. Stop it and quit?": "Імпорт або експорт ще триває. Зупинити й вийти?",
+  "Stop and quit": "Зупинити й вийти",
+  "Wait for the import or export to finish.": "Дочекайтеся завершення імпорту або експорту."
 }
