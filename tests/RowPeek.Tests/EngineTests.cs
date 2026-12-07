@@ -459,4 +459,51 @@ public class EngineTests
         Assert.StartsWith("CREATE PROCEDURE", proc.Sql);
         Assert.StartsWith("CREATE TRIGGER", Assert.Single(extras.Triggers).Sql);
     }
+
+    [EngineTheory]
+    [InlineData("postgresql")]
+    public async Task PostgreSql_structure_rebuilds_the_schema(string engine)
+    {
+        using var server = new Server(engine);
+        string T(string n) => server.Table(n);
+        server.Exec("CREATE TYPE rowpeek_check.mood AS ENUM ('sad', 'ok', 'it''s fine')");
+        server.Exec($"CREATE TABLE {T("parent")} (id serial PRIMARY KEY, code text UNIQUE)");
+        server.Exec($"CREATE TABLE {T("child")} (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, pid int REFERENCES {T("parent")} (id), qty int NOT NULL DEFAULT 1 CHECK (qty > 0), twice int GENERATED ALWAYS AS (qty * 2) STORED, mood rowpeek_check.mood, price numeric(10,2))");
+        server.Exec($"CREATE INDEX child_qty ON {T("child")} (qty)");
+        server.Exec($"CREATE VIEW {T("v_child")} AS SELECT id, qty FROM {T("child")}");
+        server.Exec($"CREATE MATERIALIZED VIEW {T("m_child")} AS SELECT count(*) AS n FROM {T("child")}");
+
+        using var db = server.Profile.CreateConnection(bulk: true);
+        await db.OpenAsync();
+        await DumpStructure.Prepare(db, server.Profile, Scratch, default);
+        var extras = await DumpStructure.Extras(db, server.Profile, Scratch, false, default);
+        var parent = await DumpStructure.Table(db, server.Profile, new TableName(Scratch, "parent"), false, default);
+        var child = await DumpStructure.Table(db, server.Profile, new TableName(Scratch, "child"), false, default);
+
+        Assert.DoesNotContain("rowpeek_check.", string.Join("\n", child.Create.Concat(child.AfterData).Concat(child.ForeignKeys)));
+        Assert.StartsWith("CREATE SEQUENCE IF NOT EXISTS", parent.Create[0]);
+        Assert.Equal([false, false, false, true, false, false], child.Columns.Select(c => c.Generated));
+        Assert.True(child.Columns[0].IdentityAlways);
+        Assert.True(child.Columns.Single(c => c.Name == "price").Numeric);
+        Assert.Single(child.ForeignKeys);
+        Assert.Single(extras.Types);
+        Assert.Equal(["VIEW", "MATERIALIZED VIEW"], extras.Views.Select(v => v.Kind));
+
+        server.Exec("DROP SCHEMA rowpeek_check CASCADE");
+        server.Exec("CREATE SCHEMA rowpeek_check");
+        var script = extras.Types.Select(x => x.Sql).Concat(parent.Create).Concat(child.Create).Concat(parent.AfterData).Concat(child.AfterData)
+            .Concat(parent.SyncSequences).Concat(child.SyncSequences).Concat(child.ForeignKeys).Concat(extras.Views.Select(v => v.Sql));
+        foreach (var sql in script)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync();
+        }
+        server.Exec("INSERT INTO rowpeek_check.parent (code) VALUES ('a')");
+        server.Exec("INSERT INTO rowpeek_check.child (pid, mood) VALUES (1, 'it''s fine')");
+        Assert.Equal(2L, Convert.ToInt64(server.Scalar("SELECT twice FROM rowpeek_check.child")));
+        Assert.Equal(1L, Convert.ToInt64(server.Scalar("SELECT count(*) FROM pg_indexes WHERE schemaname = 'rowpeek_check' AND indexname = 'child_qty'")));
+        Assert.Equal(1L, Convert.ToInt64(server.Scalar("SELECT count(*) FROM pg_matviews WHERE schemaname = 'rowpeek_check' AND matviewname = 'm_child'")));
+        Assert.ThrowsAny<Exception>(() => server.Exec("INSERT INTO rowpeek_check.child (pid) VALUES (99)"));
+    }
 }
