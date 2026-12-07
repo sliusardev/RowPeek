@@ -125,6 +125,15 @@
   <Style Selector="TextBlock.cellText.deleted"><Setter Property="Foreground" Value="{DynamicResource Text.Muted}"/><Setter Property="TextDecorations" Value="Strikethrough"/></Style>
   <Style Selector="TextBlock.rowNumber"><Setter Property="Foreground" Value="{DynamicResource Text.Muted}"/><Setter Property="FontSize" Value="12"/></Style>
 
+  <!-- Explorer search -->
+  <Style Selector="Border.treeSearch"><Setter Property="Background" Value="{DynamicResource Bg.Input}"/><Setter Property="BorderBrush" Value="{DynamicResource Border.Control}"/><Setter Property="BorderThickness" Value="1"/></Style>
+  <Style Selector="Border.treeSearch:focus-within"><Setter Property="BorderBrush" Value="{DynamicResource Border.Focus}"/></Style>
+
+  <!-- The database the search is limited to: a small accent pill; clicking it searches everything again. -->
+  <Style Selector="Button.scopeChip"><Setter Property="Padding" Value="7,1,5,1"/><Setter Property="MinHeight" Value="20"/><Setter Property="CornerRadius" Value="10"/><Setter Property="BorderThickness" Value="0"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/></Style>
+  <Style Selector="Button.scopeChip /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/></Style>
+  <Style Selector="Button.scopeChip:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent.Hover}"/><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/></Style>
+
   <!-- Explorer tree -->
   <Style Selector="TreeView"><Setter Property="Background" Value="Transparent"/></Style>
   <Style Selector="TreeViewItem"><Setter Property="MinHeight" Value="24"/><Setter Property="FontSize" Value="13"/><Setter Property="CornerRadius" Value="4"/></Style>
@@ -208,8 +217,27 @@
        <TextBlock Classes="paneTitle" Text="{local:Tr 'Database Explorer'}" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
      </Border>
+     <!-- Search: type here, or just start typing in the tree. Matches tables, databases and connections. -->
+     <Border DockPanel.Dock="Top" Name="treeSearchBox" Classes="treeSearch" Margin="8,6,8,2" Height="28" CornerRadius="5" Padding="8,0,2,0">
+      <DockPanel>
+       <ContentControl DockPanel.Dock="Left" Name="treeSearchIcon" VerticalAlignment="Center" Margin="0,0,6,0" IsHitTestVisible="False"/>
+       <Button DockPanel.Dock="Right" Name="treeSearchScope" Classes="headerTool" Content="" Focusable="False" Margin="1,0,2,0"/>
+       <Button DockPanel.Dock="Right" Name="treeSearchClear" Classes="headerTool" Content="" Focusable="False" IsVisible="False" ToolTip.Tip="{local:Tr 'Clear search'}"/>
+       <Button DockPanel.Dock="Left" Name="treeSearchChip" Classes="scopeChip" Focusable="False" IsVisible="False" Margin="0,0,4,0" ToolTip.Tip="{local:Tr 'Search all databases'}">
+        <StackPanel Orientation="Horizontal" Spacing="4">
+         <TextBlock Name="treeSearchChipText" VerticalAlignment="Center" FontSize="12" MaxWidth="120" TextTrimming="CharacterEllipsis"/>
+         <ContentControl Name="treeSearchChipClose" VerticalAlignment="Center"/>
+        </StackPanel>
+       </Button>
+       <TextBox Name="treeSearch" Classes="inline" FontSize="13" VerticalContentAlignment="Center" Watermark="{local:Tr 'Search tables'}"/>
+      </DockPanel>
+     </Border>
      <Grid>
       <TreeView Name="tree" SelectionMode="Multiple" Margin="4,4,4,4" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+      <StackPanel Name="treeNoMatches" Margin="18,14" Spacing="4" VerticalAlignment="Top" IsVisible="False" IsHitTestVisible="False">
+       <TextBlock Name="treeNoMatchesText" Classes="caption" TextWrapping="Wrap"/>
+       <TextBlock Name="treeNoMatchesHint" Classes="muted" FontSize="12" TextWrapping="Wrap" Text="{local:Tr 'Only connected databases are searched.'}"/>
+      </StackPanel>
       <StackPanel Name="treeHint" Margin="18,18" Spacing="10" VerticalAlignment="Top">
        <TextBlock Name="treeHintText" Classes="caption" TextWrapping="Wrap" Text="{local:Tr 'No connections yet.'}"/>
        <Button Name="treeHintAdd" Classes="primary" HorizontalAlignment="Left" Content="{local:Tr 'New connection'}"/>

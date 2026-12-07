@@ -245,5 +245,15 @@
   "Show the log": "Показати журнал",
   "Hide the log": "Сховати журнал",
   "Switch connection": "Перемкнути підключення",
-  "New connection…": "Нове підключення…"
+  "New connection…": "Нове підключення…",
+  "Search tables": "Пошук таблиць",
+  "Clear search": "Очистити пошук",
+  "Only connected databases are searched.": "Шукаю лише в під'єднаних базах.",
+  "Nothing matches “{0}”.": "Нічого не знайдено за «{0}».",
+  "Search in this database": "Шукати в цій базі",
+  "Search tables in this database": "Пошук таблиць у цій базі",
+  "Search all databases": "Шукати в усіх базах",
+  "Select a database to search only in it": "Виберіть базу, щоб шукати лише в ній",
+  "Search only in {0}": "Шукати лише в {0}",
+  "No table in {0} matches “{1}”.": "У {0} немає таблиць за «{1}»."
 }

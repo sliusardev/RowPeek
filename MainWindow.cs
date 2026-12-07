@@ -80,6 +80,7 @@ internal sealed partial class MainWindow : Window
             splitter.DragCompleted += (_, _) => UiSettings.SaveTabsWidth(layout.ColumnDefinitions[2].ActualWidth);
         };
         ConfigureSettings();
+        ConfigureTreeSearch();
 
         addProfile.Click += async (_, _) => await Edit(null);
         treeHintAdd.Click += async (_, _) => await Edit(null);
@@ -88,7 +89,7 @@ internal sealed partial class MainWindow : Window
         console.Click += (_, _) => { if (current != null) NewConsole(current, ActiveTable(current)); };
         cancel.Click += (_, _) => current?.Operation?.Cancel();
 
-        tree.SelectionChanged += (_, _) => { if (SessionOf(tree.SelectedItem) is { } s) Select(s); };
+        tree.SelectionChanged += (_, _) => { if (SessionOf(tree.SelectedItem) is { } s) Select(s); UpdateScopeButton(); };
         tree.DoubleTapped += async (_, e) =>
         {
             if (e.Source is Visual v && v.FindAncestorOfType<TreeViewItem>(true) is { } item) await Activate(item, true);
@@ -212,6 +213,8 @@ internal sealed partial class MainWindow : Window
         UpdateNode(s);
         sessions.Add(s);
         tree.Items.Add(s.Node);
+        treeSearchBox.IsVisible = true;
+        if (TreeQuery.Length > 0 || SearchScope != null) ApplyTreeFilter();
         return s;
     }
 
@@ -345,6 +348,7 @@ internal sealed partial class MainWindow : Window
         if (item.Tag is SchemaNode n)
         {
             Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
+            Add("Search in this database", () => { SearchIn(n); return Task.CompletedTask; }, true);
             Add("Generate DDL to console", () => GenerateDdl(s, [], n.Schema), open && idle);
             Add("Copy name", () => CopyText(n.Schema), true);
             menu.Items.Add(new Separator());
@@ -557,17 +561,17 @@ internal sealed partial class MainWindow : Window
         ToolTip.SetTip(s.Node, $"{p.Engine} · {p.User}@{p.Endpoint}");
     }
 
-    private static Control NodeHeader(string path, string colorKey, string text, string? detail = null)
+    private static Control NodeHeader(string path, string colorKey, string text, string? detail = null, string highlight = "")
     {
         var glyph = ButtonIcons.Themed(path, colorKey);
         // A long name trims with an ellipsis; the tooltip has it whole (and the panel can be widened).
         var label = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        label.Inlines!.Add(new Run(text));
+        label.Inlines!.AddRange(HighlightRuns(text, highlight));
         if (detail != null) label.Inlines.Add(new Run("  " + detail) { FontSize = 12 }.Res(TextElement.ForegroundProperty, "Text.Muted"));
         ToolTip.SetTip(label, text);
         glyph.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(glyph, Dock.Left);
-        return new DockPanel { Children = { glyph, label } };
+        return new DockPanel { Children = { glyph, label }, Tag = new HeaderState(highlight, detail) };
     }
 
     internal async Task<(List<string> Schemas, List<TableName> Tables)> Catalog(Session s, CancellationToken token)
@@ -603,6 +607,7 @@ internal sealed partial class MainWindow : Window
         if (schemas.Count == 0)
             s.Node.Items.Add(new TreeViewItem { IsEnabled = false, Header = new TextBlock { Text = Lang.T("This database has no tables."), Classes = { "muted" } } });
         s.Node.IsExpanded = true;
+        if (TreeQuery.Length > 0 || SearchScope != null) ApplyTreeFilter();
     }
 
     // ---------- operations ----------
@@ -1010,7 +1015,7 @@ internal sealed partial class MainWindow : Window
 
     // ---------- chrome ----------
 
-    private void UpdateChrome()
+    internal void UpdateChrome()
     {
         var s = current;
         bool open = s?.Database != null, idle = s is { Busy: false };
@@ -1019,6 +1024,7 @@ internal sealed partial class MainWindow : Window
         connectToggle.Bind(ToolTip.TipProperty, Lang.Label(open ? "Disconnect" : "Connect"));
         refreshTree.IsEnabled = console.IsEnabled = open && idle;
         treeHint.IsVisible = sessions.Count == 0;
+        treeSearchBox.IsVisible = sessions.Count > 0;
         hintPanel.IsVisible = tabs.ItemCount == 0;
         hint.Bind(TextBlock.TextProperty, Lang.Label(open ? "Open a table or an SQL console." : "Create or open a connection."));
         workspaceTitle.Text = s?.Profile.Name ?? "RowPeek";

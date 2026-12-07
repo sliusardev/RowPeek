@@ -48,6 +48,43 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
+    public void Render_explorer_search()
+    {
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+        Directory.CreateDirectory(dir);
+        var window = new MainWindow { Width = 1100, Height = 640 };
+        window.Show();
+        var shop = window.AddSession(new Profile(Guid.NewGuid(), "shop-production", Engine.MySQL, "127.0.0.1", 3306, "root", "", false));
+        window.AddSession(new Profile(Guid.NewGuid(), "analytics", Engine.PostgreSQL, "10.0.4.12", 5432, "postgres", "crm", true));
+        string[] names = ["customers", "customer_addresses", "orders", "order_items", "order_status_history_with_a_very_long_name",
+            "payments", "products", "product_reviews", "refunds", "shipments", "settings", "users"];
+        window.FillTree(shop, ["shop", "shop_archive", "blog"],
+            [.. names.Select(n => new TableName("shop", n)), new("shop_archive", "orders_2023"), new("shop_archive", "orders_2024"),
+             new("blog", "posts"), new("blog", "comments")]);
+        window.UpdateChrome();
+        foreach (var (query, file) in new[] { ("order", "search"), ("nothing-here", "search-empty") })
+        {
+            window.treeSearch.Text = query;
+            Dispatcher.UIThread.RunJobs();
+            foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+            {
+                Application.Current!.RequestedThemeVariant = variant;
+                Capture(window).Save(Path.Combine(dir, $"{file}-{name}.png"));
+            }
+        }
+        window.treeSearch.Text = "order";
+        window.SearchIn(new MainWindow.SchemaNode(shop, "shop"));
+        Dispatcher.UIThread.RunJobs();
+        foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+        {
+            Application.Current!.RequestedThemeVariant = variant;
+            Capture(window).Save(Path.Combine(dir, $"search-scoped-{name}.png"));
+        }
+        Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Render_dump_dialogs_and_import_log()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
