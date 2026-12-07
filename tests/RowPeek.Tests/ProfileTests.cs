@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using MySqlConnector;
 using Npgsql;
 using RowPeek;
@@ -96,5 +97,24 @@ public class StorageTests
         using var f = new Sqlite();
         f.Exec("ATTACH DATABASE ':memory:' AS empty");
         Assert.Equal(["main", "aux", "empty"], await f.Profile.Schemas(f.Db, default));
+    }
+
+    [Fact]
+    public void Bulk_connections_allow_user_variables_and_no_timeouts()
+    {
+        var my = new Profile(Guid.NewGuid(), "m", Engine.MySQL, "h", 3306, "u", "d", false);
+        var normal = new MySqlConnectionStringBuilder(my.CreateConnection().ConnectionString);
+        var bulk = new MySqlConnectionStringBuilder(my.CreateConnection(bulk: true).ConnectionString);
+        Assert.False(normal.AllowUserVariables);
+        Assert.True(bulk.AllowUserVariables);
+        Assert.Equal(0u, bulk.DefaultCommandTimeout);
+
+        var pg = new Profile(Guid.NewGuid(), "p", Engine.PostgreSQL, "h", 5432, "u", "d", false);
+        Assert.Equal(0, new NpgsqlConnectionStringBuilder(pg.CreateConnection(bulk: true).ConnectionString).CommandTimeout);
+
+        var lite = new Profile(Guid.NewGuid(), "s", Engine.SQLite, "", 0, "", "x.db", false);
+        var sqlite = new SqliteConnectionStringBuilder(lite.CreateConnection(bulk: true).ConnectionString);
+        Assert.False(sqlite.Pooling);
+        Assert.Equal(0, sqlite.DefaultTimeout);
     }
 }

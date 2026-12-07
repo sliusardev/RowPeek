@@ -15,12 +15,14 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
     [JsonIgnore] public string Endpoint => Engine == Engine.SQLite ? Database : $"{Host}:{Port}/{Database}";
     public override string ToString() => Name;
 
-    public DbConnection CreateConnection()
+    /// <paramref name="bulk"/>: a connection for dump import/export — no command timeout, MySQL user variables allowed.
+    public DbConnection CreateConnection(bool bulk = false)
     {
         if (Engine == Engine.SQLite)
             return new SqliteConnection(new SqliteConnectionStringBuilder
             {
-                DataSource = Database, Mode = SqliteOpenMode.ReadWrite
+                DataSource = Database, Mode = SqliteOpenMode.ReadWrite,
+                Pooling = !bulk, DefaultTimeout = bulk ? 0 : 30
             }.ToString());
 
         if (Engine == Engine.MySQL)
@@ -34,6 +36,11 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
                 // Legacy MySQL/MariaDB data may hold 0000-00-00; read it as MySqlDateTime instead of failing the page.
                 AllowZeroDateTime = true
             };
+            if (bulk)
+            {
+                options.AllowUserVariables = true; // dumps use SET @OLD_…=@@…
+                options.DefaultCommandTimeout = 0;
+            }
             if (Remote) options.SslMode = VerifyServer ? MySqlSslMode.VerifyFull : MySqlSslMode.Required;
             return new MySqlConnection(options.ConnectionString);
         }
@@ -42,6 +49,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         {
             Host = Host, Port = Port, Username = User, Database = Database, Timeout = 5
         };
+        if (bulk) pg.CommandTimeout = 0;
         if (Remote) pg.SslMode = VerifyServer ? SslMode.VerifyFull : SslMode.Require;
         if (Password.Length > 0)
             pg.Password = Password;
