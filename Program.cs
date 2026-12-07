@@ -24,6 +24,8 @@ internal class App : Application
         // Control themes live in application styles so the palette in application resources takes precedence.
         foreach (var source in new[] { "avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml", "avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" })
             Styles.Add(new StyleInclude(new Uri("avares://RowPeek/")) { Source = new Uri(source) });
+        // Typography and primary/danger buttons for the main window and every dialog window.
+        Styles.Add(new StyleInclude(new Uri("avares://RowPeek/")) { Source = new Uri("avares://RowPeek/AppStyles.axaml") });
         AppTheme.Install(this);
     }
     public override void OnFrameworkInitializationCompleted()

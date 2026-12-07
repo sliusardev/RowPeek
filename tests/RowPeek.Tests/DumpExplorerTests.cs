@@ -181,4 +181,37 @@ public class DumpExplorerTests
             try { File.Delete(copy.Database); } catch (IOException) { }
         }
     }
+
+    [AvaloniaFact]
+    public async Task Export_dialog_remembers_the_last_options_in_the_window()
+    {
+        var (w, s) = await Connected();
+        string dump = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.sql");
+        try
+        {
+            await w.ExportTables(s, [], "main", false, d =>
+            {
+                Assert.Equal("1000", d.rows.Text);
+                d.content.SelectedIndex = 1;
+                d.insert.SelectedIndex = 1;
+                d.rows.Text = "250";
+                d.target.Text = dump;
+                return Task.FromResult(d.Request);
+            });
+            Assert.Equal(OperationState.Succeeded, w.log.Operations[^1].State);
+            ExportChoices? second = null;
+            await w.ExportTables(s, [], "main", false, d =>
+            {
+                second = d.Choices;
+                Assert.Equal("", d.target.Text ?? "");
+                return Task.FromResult<ExportRequest?>(null);
+            });
+            Assert.Equal(new ExportChoices(1, true, 1, "250", false, false, true), second);
+        }
+        finally
+        {
+            w.Close();
+            File.Delete(dump);
+        }
+    }
 }

@@ -179,6 +179,9 @@ internal sealed class ImportDialog
 
 internal sealed record ExportRequest(string Target, ExportOptions Options);
 
+/// The export options a main window remembers between runs of the dialog (not the tables or the target).
+internal sealed record ExportChoices(int Content, bool DropTables, int Insert, string Rows, bool FilePerTable, bool Compress, bool Extras);
+
 /// "Export dump": which tables (checkboxes with a filter), what to write and where.
 internal sealed class ExportDialog
 {
@@ -203,7 +206,7 @@ internal sealed class ExportDialog
     internal readonly Button ok;
 
     public ExportDialog(Profile p, IReadOnlyList<TableName> tables, IReadOnlyCollection<TableName> selected,
-        IReadOnlyList<string> extrasSchemas, bool qualifyLabels)
+        IReadOnlyList<string> extrasSchemas, bool qualifyLabels, ExportChoices? remembered = null)
     {
         profile = p;
         this.tables = tables;
@@ -261,7 +264,7 @@ internal sealed class ExportDialog
         extras.Content = p.Engine switch
         {
             Engine.MySQL => Lang.T("Views, triggers, procedures and functions"),
-            Engine.PostgreSQL => Lang.T("Views and enum types"),
+            Engine.PostgreSQL => Lang.T("Views, types and sequences"),
             _ => Lang.T("Views")
         };
         extras.IsVisible = extrasSchemas.Count > 0;
@@ -282,6 +285,16 @@ internal sealed class ExportDialog
         Window.Width = 520;
         ok.Click += (_, _) => Window.Close(Request);
         cancel.Click += (_, _) => Window.Close(null);
+        if (remembered != null)
+        {
+            content.SelectedIndex = Math.Clamp(remembered.Content, 0, 2);
+            dropTables.IsChecked = remembered.DropTables;
+            insert.SelectedIndex = Math.Clamp(remembered.Insert, 0, 1);
+            rows.Text = remembered.Rows;
+            filePerTable.IsChecked = remembered.FilePerTable;
+            compress.IsChecked = remembered.Compress;
+            extras.IsChecked = remembered.Extras;
+        }
         browse.Click += async (_, _) => await Browse();
         filter.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Filter(); };
         selectAll.Click += (_, _) => SetVisible(true);
@@ -343,10 +356,16 @@ internal sealed class ExportDialog
         }
     }
 
+    /// The current options, for the next run of the dialog.
+    public ExportChoices Choices => new(content.SelectedIndex, dropTables.IsChecked == true, insert.SelectedIndex, rows.Text?.Trim() ?? "",
+        filePerTable.IsChecked == true, compress.IsChecked == true, extras.IsChecked == true);
+
     private void Update()
     {
         dropTables.IsEnabled = content.SelectedIndex != 2;
-        targetLabel.Text = filePerTable.IsChecked == true ? Lang.T("Folder") : Lang.T("File");
+        bool folder = filePerTable.IsChecked == true;
+        targetLabel.Text = folder ? Lang.T("Folder") : Lang.T("File");
+        browse.Content = folder ? Lang.T("Choose folder…") : Lang.T("Browse…");
         ok.IsEnabled = Request != null;
     }
 

@@ -733,6 +733,9 @@ internal sealed partial class MainWindow : Window
     }
 
     /// Export of the chosen tables (all tables listed), one schema (its tables, all checked) or the whole database.
+    /// Options of the last export in this window, offered again the next time.
+    private ExportChoices? exportChoices;
+
     internal async Task ExportTables(Session s, IReadOnlyList<TableName> selected, string? schema, bool whole,
         Func<ExportDialog, Task<ExportRequest?>>? ask = null)
     {
@@ -749,9 +752,10 @@ internal sealed partial class MainWindow : Window
             : whole ? schemas.Where(n => engine == Engine.SQLite ? !n.Equals("temp", StringComparison.OrdinalIgnoreCase) : !SchemaOps.IsProtected(engine, n)).ToList()
             : [];
         bool qualifyLabels = list.Select(t => t.Schema).Distinct(SchemaOps.SchemaComparer(engine)).Count() > 1;
-        var dialog = new ExportDialog(s.Profile, list, check, extras, qualifyLabels);
+        var dialog = new ExportDialog(s.Profile, list, check, extras, qualifyLabels, exportChoices);
         var request = await (ask ?? (d => d.Show(this)))(dialog);
         if (request == null) return;
+        exportChoices = dialog.Choices;
         string name = Path.GetFileName(request.Target.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         await RunJob(s, Lang.T("Export {0}", name), async (op, db, token) =>
         {

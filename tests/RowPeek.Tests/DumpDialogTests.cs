@@ -156,4 +156,45 @@ public class DumpDialogTests
         d.checks.Single().Value.IsChecked = true;
         Assert.Null(d.Request!.Options.ExtrasSchemas);
     }
+
+    [AvaloniaFact]
+    public void Export_browse_names_a_folder_in_file_per_table_mode()
+    {
+        var d = Export();
+        Assert.Equal(Lang.T("Browse…"), d.browse.Content);
+        d.filePerTable.IsChecked = true;
+        Assert.Equal(Lang.T("Choose folder…"), d.browse.Content);
+        d.filePerTable.IsChecked = false;
+        Assert.Equal(Lang.T("Browse…"), d.browse.Content);
+    }
+
+    [AvaloniaFact]
+    public void Export_starts_from_remembered_choices_and_reports_its_own()
+    {
+        var choices = new ExportChoices(2, false, 1, "250", true, true, false);
+        var d = new ExportDialog(Pg, [A, B, C], [B], ["public"], true, choices);
+        Assert.Equal(choices, d.Choices);
+        Assert.False(d.dropTables.IsEnabled);
+        Assert.Equal(Lang.T("Choose folder…"), d.browse.Content);
+        d.target.Text = "C:/dumps";
+        var o = d.Request!.Options;
+        Assert.Equal((ExportContent.DataOnly, false, InsertStyle.IgnoreDuplicates, 250, true, true), (o.Content, o.DropTables, o.Insert, o.RowsPerInsert, o.FilePerTable, o.Compress));
+        Assert.Null(o.ExtrasSchemas);
+        Assert.Equal([B], o.Tables);
+    }
+
+    [AvaloniaFact]
+    public void Dialog_windows_get_the_primary_button_style()
+    {
+        var d = Export();
+        d.Window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains("primary", d.ok.Classes);
+            Assert.True(d.ok.TryFindResource("Accent", d.ok.ActualThemeVariant, out var accent));
+            Assert.Equal(((Avalonia.Media.ISolidColorBrush)accent!).Color, ((Avalonia.Media.ISolidColorBrush)d.ok.Background!).Color);
+        }
+        finally { d.Window.Close(); }
+    }
 }
