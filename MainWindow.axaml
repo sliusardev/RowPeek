@@ -130,7 +130,7 @@
   <Style Selector="Border.treeSearch:focus-within"><Setter Property="BorderBrush" Value="{DynamicResource Border.Focus}"/></Style>
 
   <!-- The database the search is limited to: a small accent pill; clicking it searches everything again. -->
-  <Style Selector="Button.scopeChip"><Setter Property="Padding" Value="7,1,5,1"/><Setter Property="MinHeight" Value="20"/><Setter Property="CornerRadius" Value="10"/><Setter Property="BorderThickness" Value="0"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/></Style>
+  <Style Selector="Button.scopeChip"><Setter Property="Padding" Value="6,1,4,1"/><Setter Property="MinHeight" Value="20"/><Setter Property="CornerRadius" Value="3"/><Setter Property="BorderThickness" Value="0"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/></Style>
   <Style Selector="Button.scopeChip /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/></Style>
   <Style Selector="Button.scopeChip:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent.Hover}"/><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/></Style>
 

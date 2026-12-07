@@ -28,6 +28,7 @@ internal static class ButtonIcons
     public const string Save = "M4,3 H17 L21,7 V21 H3 V3 Z M7,3 V9 H16 V3 M7,21 V14 H17 V21";
     public const string Submit = "M12,16 V4 M6,10 L12,4 18,10 M4,20 H20";
     public const string Export = "M12,4 V15 M7,10 L12,15 17,10 M4,20 H20";
+    public const string Lock = "M6,11 H18 V20 H6 Z M8.5,11 V8 A3.5,3.5 0 0 1 15.5,8 V11";
     public const string Search = "M4,11 A7,7 0 1 0 18,11 A7,7 0 1 0 4,11 Z M16,16 L21,21";
     public const string Close = "M6,6 L18,18 M18,6 L6,18";
     public const string Filter = "M3,5 H21 L14,13 V18 L10,20 V13 Z";

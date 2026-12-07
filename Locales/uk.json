@@ -255,5 +255,18 @@
   "Search all databases": "Шукати в усіх базах",
   "Select a database to search only in it": "Виберіть базу, щоб шукати лише в ній",
   "Search only in {0}": "Шукати лише в {0}",
-  "No table in {0} matches “{1}”.": "У {0} немає таблиць за «{1}»."
+  "No table in {0} matches “{1}”.": "У {0} немає таблиць за «{1}».",
+  "Read-only connection": "Лише читання (read-only)",
+  "No edits, imports or drops; the server session is read-only too, so console SQL cannot change data.": "Без редагування, імпорту й видалення. Сесія на сервері теж лише для читання, тож SQL у консолі не змінить даних.",
+  "Read-only": "Лише читання",
+  "The whole connection is read-only. Change it in the connection settings.": "Усе підключення лише для читання. Це змінюється в налаштуваннях підключення.",
+  "Its tables cannot be edited, emptied, dropped or imported into from RowPeek. SQL typed in the console is not checked: for full protection make the whole connection read-only.": "Її таблиці не можна редагувати, очищати, видаляти чи імпортувати в них дані з RowPeek. SQL у консолі не перевіряється: для повного захисту зробіть read-only усе підключення.",
+  "Database settings": "Налаштування бази",
+  "Database settings…": "Налаштування бази…",
+  "{0} tables": "Таблиць: {0}",
+  "The connection is read-only.": "Підключення лише для читання.",
+  "{0} is read-only.": "{0} лише для читання.",
+  "{0} can be changed again.": "{0} знову можна змінювати.",
+  "Submit or undo the changes in {0} first.": "Спершу збережіть або скасуйте зміни в {0}.",
+  "Save": "Зберегти"
 }

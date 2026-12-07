@@ -56,7 +56,21 @@ internal sealed class DataPage : DockPanel
     public bool HasChanges => rows.Any(row => row.Changed);
     public TableName Table => table;
     private string Target => $"{profile.Quote(table.Schema)}.{profile.Quote(table.Table)}";
-    private bool Writable => keyIndices.Length > 0;
+    private bool Writable => keyIndices.Length > 0 && !locked;
+    private bool locked;
+
+    /// The connection or database is read-only in RowPeek: rows can be read, filtered and copied, not changed.
+    internal bool Locked
+    {
+        get => locked;
+        set
+        {
+            if (locked == value) return;
+            locked = value;
+            grid.IsReadOnly = !Writable;
+            UpdateState();
+        }
+    }
 
     private static TextBox FilterBox() => new()
     {
@@ -227,7 +241,7 @@ internal sealed class DataPage : DockPanel
         var shown = notice;
         state.Bind(TextBlock.TextProperty, Lang.Live(() => pending > 0 ? Lang.T("Pending changes: {0}", pending) :
             shown is { } n ? n.Text :
-            !Writable ? Lang.T("Read-only · no primary key") : transactional ? "" : Lang.T("No transactions · changes cannot be rolled back")));
+            locked ? Lang.T("Read-only") : !Writable ? Lang.T("Read-only · no primary key") : transactional ? "" : Lang.T("No transactions · changes cannot be rolled back")));
         state.Res(TextBlock.ForegroundProperty, pending > 0 ? "Text.Warning" : shown is { } m ? m.Tone
             : Writable && !transactional ? "Text.Warning" : "Text.Muted");
         ToolTip.SetTip(state, Writable && !transactional

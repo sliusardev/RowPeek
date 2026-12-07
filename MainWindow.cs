@@ -323,6 +323,7 @@ internal sealed partial class MainWindow : Window
         {
             var selected = SelectedTables(s);
             if (!selected.Contains(t.Table)) selected = [t.Table];
+            bool writable = !selected.Any(x => s.Profile.IsReadOnly(x.Schema));
             if (selected.Count == 1)
             {
                 Add("Open table", () => OpenTable(s, t.Table), idle);
@@ -331,8 +332,8 @@ internal sealed partial class MainWindow : Window
                 Add("Generate DDL to console", () => GenerateDdl(s, selected, null), idle);
                 Add("Copy name", () => CopyText(t.Table.Table), true);
                 menu.Items.Add(new Separator());
-                Add("Empty table…", () => DropTables(s, selected, true), idle);
-                Add("Drop table…", () => DropTables(s, selected, false), idle);
+                Add("Empty table…", () => DropTables(s, selected, true), idle && writable);
+                Add("Drop table…", () => DropTables(s, selected, false), idle && writable);
             }
             else
             {
@@ -340,34 +341,36 @@ internal sealed partial class MainWindow : Window
                 Add("Generate DDL to console", () => GenerateDdl(s, selected, null), idle);
                 Add("Copy names", () => CopyText(string.Join(", ", selected.Select(x => x.Table))), true);
                 menu.Items.Add(new Separator());
-                AddText(Lang.T("Empty tables ({0})…", selected.Count), () => DropTables(s, selected, true), idle);
-                AddText(Lang.T("Drop tables ({0})…", selected.Count), () => DropTables(s, selected, false), idle);
+                AddText(Lang.T("Empty tables ({0})…", selected.Count), () => DropTables(s, selected, true), idle && writable);
+                AddText(Lang.T("Drop tables ({0})…", selected.Count), () => DropTables(s, selected, false), idle && writable);
             }
             return menu;
         }
         if (item.Tag is SchemaNode n)
         {
             Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
+            bool writable = !s.Profile.IsReadOnly(n.Schema);
             Add("Search in this database", () => { SearchIn(n); return Task.CompletedTask; }, true);
             Add("Generate DDL to console", () => GenerateDdl(s, [], n.Schema), open && idle);
             Add("Copy name", () => CopyText(n.Schema), true);
             menu.Items.Add(new Separator());
-            Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
-            Add("Run SQL file…", () => ImportFile(s, n.Schema), open && idle);
+            Add(NewSchemaKey(s), () => CreateSchema(s), open && idle && !s.Profile.ReadOnly);
+            Add("Run SQL file…", () => ImportFile(s, n.Schema), open && idle && writable);
             Add("Export schema…", () => ExportTables(s, [], n.Schema, false), open && idle);
             menu.Items.Add(new Separator());
-            Add("Empty all tables…", () => ClearSchema(s, n.Schema, true), open && idle);
-            Add("Drop all tables…", () => ClearSchema(s, n.Schema, false), open && idle);
-            Add("Drop schema…", () => DropSchema(s, n.Schema), open && idle && !SchemaOps.IsProtected(s.Profile.Engine, n.Schema));
+            Add("Empty all tables…", () => ClearSchema(s, n.Schema, true), open && idle && writable);
+            Add("Drop all tables…", () => ClearSchema(s, n.Schema, false), open && idle && writable);
+            Add("Drop schema…", () => DropSchema(s, n.Schema), open && idle && writable && !SchemaOps.IsProtected(s.Profile.Engine, n.Schema));
             menu.Items.Add(new Separator());
+            Add("Database settings…", () => SchemaSettings(s, n.Schema), idle);
             Add("Refresh", () => RefreshTree(s), open && idle);
             return menu;
         }
         Add(open ? "Disconnect" : "Connect", () => Toggle(s), idle);
         Add("Refresh", () => RefreshTree(s), open && idle);
         Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
-        Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
-        Add("Run SQL file…", () => ImportFile(s, null), open && idle);
+        Add(NewSchemaKey(s), () => CreateSchema(s), open && idle && !s.Profile.ReadOnly);
+        Add("Run SQL file…", () => ImportFile(s, null), open && idle && !s.Profile.ReadOnly);
         Add("Export database…", () => ExportTables(s, [], null, true), open && idle);
         menu.Items.Add(new Separator());
         Add("Edit profile", () => Edit(s), idle);
@@ -416,7 +419,7 @@ internal sealed partial class MainWindow : Window
 
     internal async Task CreateSchema(Session s, Func<SchemaDialog, Task<string?>>? ask = null)
     {
-        if (s.Database is not { } db || s.Busy) return;
+        if (s.Database is not { } db || s.Busy || Blocked(s, null)) return;
         var dialog = SchemaDialog.Create(s.Profile);
         string? sql = await (ask ?? (d => d.Show(this)))(dialog);
         if (sql == null) return;
@@ -465,7 +468,7 @@ internal sealed partial class MainWindow : Window
     internal async Task DropTables(Session s, IReadOnlyList<TableName> tables, bool truncate,
         Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
     {
-        if (s.Database is not { } db || s.Busy || tables.Count == 0) return;
+        if (s.Database is not { } db || s.Busy || tables.Count == 0 || tables.Any(t => Blocked(s, t.Schema))) return;
         var targets = new List<DropTarget>();
         bool qualify = s.Node.Items.OfType<TreeViewItem>().Count(i => i.Tag is SchemaNode) > 1
             || tables.Select(t => t.Schema).Distinct(SchemaOps.SchemaComparer(s.Profile.Engine)).Count() > 1;
@@ -499,9 +502,39 @@ internal sealed partial class MainWindow : Window
         UpdateChrome();
     }
 
+    /// The database's settings dialog; marking it read-only locks its open tables and shows a lock in the tree.
+    internal async Task SchemaSettings(Session s, string schema, Func<SchemaSettingsDialog, Task<bool?>>? ask = null)
+    {
+        if (s.Busy) return;
+        int count = s.Node.Items.OfType<TreeViewItem>().FirstOrDefault(i => i.Tag is SchemaNode n && SameSchema(s.Profile.Engine, n.Schema, schema))
+            ?.Items.Count ?? 0;
+        var dialog = new SchemaSettingsDialog(s.Profile, schema, count);
+        if (await (ask ?? (d => d.Show(this)))(dialog) is not { } readOnly || readOnly == s.Profile.IsReadOnly(schema)) return;
+        var pages = tabs.Items.OfType<TabItem>()
+            .Where(i => i.Tag is Document { Table: { } t } d && d.Session == s && SameSchema(s.Profile.Engine, t.Schema, schema))
+            .Select(i => i.Content).OfType<DataPage>().ToList();
+        if (readOnly && pages.Any(page => page.HasChanges))
+        {
+            Warn(s, Lang.T("Submit or undo the changes in {0} first.", schema));
+            return;
+        }
+        try
+        {
+            var profile = s.Profile.WithSchemaReadOnly(schema, readOnly);
+            ProfileStore.Save(profile);
+            s.Profile = profile;
+        }
+        catch (Exception ex) { Warn(s, ex.Message); return; }
+        foreach (var page in pages) page.Locked = readOnly;
+        UpdateLocks(s);
+        s.Status = () => $"{s.Profile.Name} · {Lang.T(readOnly ? "{0} is read-only." : "{0} can be changed again.", schema)}";
+        s.StatusTone = "Text.Success";
+        UpdateChrome();
+    }
+
     internal async Task DropSchema(Session s, string schema, Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
     {
-        if (s.Database is not { } db || s.Busy || SchemaOps.IsProtected(s.Profile.Engine, schema)) return;
+        if (s.Database is not { } db || s.Busy || SchemaOps.IsProtected(s.Profile.Engine, schema) || Blocked(s, schema)) return;
         int count = -1;
         await Work(s, async token => count = (await s.Profile.Tables(db, token)).Count(t => SameSchema(s.Profile.Engine, t.Schema, schema)));
         if (count < 0) return; // counting failed; Work already reported it
@@ -549,7 +582,10 @@ internal sealed partial class MainWindow : Window
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Background = Brushes.Transparent };
         icon.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left);
-        row.Children.Add(new DockPanel { Children = { icon, text } }); // the text trims before the button
+        var line = new DockPanel { Children = { icon } };
+        if (p.ReadOnly) line.Children.Add(LockGlyph());
+        line.Children.Add(text);
+        row.Children.Add(line); // the text trims before the button
         Grid.SetColumn(action, 1);
         row.Children.Add(action);
         void Show() => action.Opacity = row.IsPointerOver || current == s ? 1 : 0;
@@ -561,7 +597,7 @@ internal sealed partial class MainWindow : Window
         ToolTip.SetTip(s.Node, $"{p.Engine} · {p.User}@{p.Endpoint}");
     }
 
-    private static Control NodeHeader(string path, string colorKey, string text, string? detail = null, string highlight = "")
+    private static Control NodeHeader(string path, string colorKey, string text, string? detail = null, string highlight = "", bool locked = false)
     {
         var glyph = ButtonIcons.Themed(path, colorKey);
         // A long name trims with an ellipsis; the tooltip has it whole (and the panel can be widened).
@@ -571,7 +607,20 @@ internal sealed partial class MainWindow : Window
         ToolTip.SetTip(label, text);
         glyph.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(glyph, Dock.Left);
-        return new DockPanel { Children = { glyph, label }, Tag = new HeaderState(highlight, detail) };
+        var row = new DockPanel { Children = { glyph }, Tag = new HeaderState(highlight, detail, locked) };
+        if (locked) row.Children.Add(LockGlyph());
+        row.Children.Add(label);
+        return row;
+    }
+
+    /// A small lock after a read-only connection or database (before the name trims, so it stays visible).
+    private static Control LockGlyph()
+    {
+        var glyph = ButtonIcons.Themed(ButtonIcons.Lock, "Text.Muted", 12);
+        glyph.Margin = new Thickness(6, 0, 4, 0);
+        DockPanel.SetDock(glyph, Dock.Right);
+        glyph.Bind(ToolTip.TipProperty, Lang.Label("Read-only"));
+        return glyph;
     }
 
     internal async Task<(List<string> Schemas, List<TableName> Tables)> Catalog(Session s, CancellationToken token)
@@ -596,7 +645,7 @@ internal sealed partial class MainWindow : Window
             var schema = new TreeViewItem
             {
                 Tag = new SchemaNode(s, name),
-                Header = NodeHeader(ButtonIcons.Schema, "Icon.Schema", name, group.Count.ToString()),
+                Header = NodeHeader(ButtonIcons.Schema, "Icon.Schema", name, group.Count.ToString(), locked: SchemaLocked(s.Profile, name)),
                 IsExpanded = expanded.Contains(name)
             };
             foreach (var table in group)
@@ -678,7 +727,7 @@ internal sealed partial class MainWindow : Window
             var db = p.CreateConnection();
             try
             {
-                await db.OpenAsync(token);
+                await p.Open(db, token);
                 s.Database = db;
                 try { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); }
                 catch { s.Database = null; throw; }
@@ -818,7 +867,7 @@ internal sealed partial class MainWindow : Window
         var db = s.Profile.CreateConnection(bulk: true);
         try
         {
-            await db.OpenAsync(token);
+            await s.Profile.Open(db, token);
             foreach (var (name, file) in attached)
             {
                 using var cmd = db.CreateCommand();
@@ -836,7 +885,7 @@ internal sealed partial class MainWindow : Window
 
     internal async Task ImportFile(Session s, string? schema, Func<ImportDialog, Task<ImportRequest?>>? ask = null)
     {
-        if (s.Database == null || s.Busy) return;
+        if (s.Database == null || s.Busy || Blocked(s, schema)) return;
         List<string>? schemas = null;
         List<TableName>? tables = null;
         await Work(s, async token => (schemas, tables) = await Catalog(s, token));
@@ -892,6 +941,14 @@ internal sealed partial class MainWindow : Window
         _ => schemas.FirstOrDefault()
     };
 
+    /// Refuses a change to a read-only connection or database with a warning in the status bar.
+    private bool Blocked(Session s, string? schema)
+    {
+        if (!s.Profile.IsReadOnly(schema)) return false;
+        Warn(s, s.Profile.ReadOnly ? Lang.T("The connection is read-only.") : Lang.T("{0} is read-only.", schema!));
+        return true;
+    }
+
     private void Warn(Session s, string message)
     {
         s.Status = () => $"{s.Profile.Name} · {message}";
@@ -912,7 +969,7 @@ internal sealed partial class MainWindow : Window
             if (item.Tag is Document d && d.Session == s && Equals(d.Table, name)) { tabs.SelectedItem = item; return; }
         await Work(s, async token =>
         {
-            var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name));
+            var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name)) { Locked = s.Profile.IsReadOnly(name.Schema) };
             var tab = AddTab(s, name, page);
             page.IsEnabled = false;
             try { await page.Load(0, token); }
@@ -959,7 +1016,7 @@ internal sealed partial class MainWindow : Window
     /// The schema's tables emptied or dropped through the usual confirmation.
     internal async Task ClearSchema(Session s, string schema, bool truncate, Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
     {
-        if (s.Database == null || s.Busy) return;
+        if (s.Database == null || s.Busy || Blocked(s, schema)) return;
         List<TableName>? all = null;
         await Work(s, async token => all = (await Catalog(s, token)).Tables);
         if (all == null) return;

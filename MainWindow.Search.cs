@@ -116,7 +116,7 @@ internal sealed partial class MainWindow
     private static bool Highlighted(TreeViewItem item) => (item.Header as Control)?.Tag is HeaderState { Highlight.Length: > 0 };
 
     /// What a row header shows besides its name; kept on the header so unchanged rows are not rebuilt.
-    internal sealed record HeaderState(string Highlight, string? Detail);
+    internal sealed record HeaderState(string Highlight, string? Detail, bool Locked = false);
 
     private void FocusFirstMatch()
     {
@@ -163,11 +163,12 @@ internal sealed partial class MainWindow
                     bool hit = q.Length > 0 && NameMatches(t.Table.Table, q);
                     if (hit) matched++;
                     table.IsVisible = !on || hit || schemaHit || sessionHit;
-                    SetHeader(table, ButtonIcons.Table, "Icon.Table", t.Table.Table, null, hit ? q : "");
+                    SetHeader(table, ButtonIcons.Table, "Icon.Table", t.Table.Table, null, hit ? q : "", false); // the lock shows on the database
                 }
                 schema.IsVisible = !on || matched > 0 || schemaHit || sessionHit;
                 SetHeader(schema, ButtonIcons.Schema, "Icon.Schema", n.Schema,
-                    q.Length > 0 && (matched > 0 || scope != null) ? $"{matched} / {total}" : total.ToString(), schemaHit && scope == null ? q : "");
+                    q.Length > 0 && (matched > 0 || scope != null) ? $"{matched} / {total}" : total.ToString(), schemaHit && scope == null ? q : "",
+                    SchemaLocked(s.Profile, n.Schema));
                 if (on && (matched > 0 || scope != null)) schema.IsExpanded = true;
                 found += matched + (schemaHit ? 1 : 0);
                 any |= schema.IsVisible && (matched > 0 || schemaHit);
@@ -188,10 +189,25 @@ internal sealed partial class MainWindow
     }
 
     /// Rebuilds a row's header only when its count or highlighted part changes.
-    private static void SetHeader(TreeViewItem item, string icon, string colorKey, string text, string? detail, string highlight)
+    private static void SetHeader(TreeViewItem item, string icon, string colorKey, string text, string? detail, string highlight, bool locked)
     {
-        if (item.Header is Control { Tag: HeaderState state } && state == new HeaderState(highlight, detail)) return;
-        item.Header = NodeHeader(icon, colorKey, text, detail, highlight);
+        if (item.Header is Control { Tag: HeaderState state } && state == new HeaderState(highlight, detail, locked)) return;
+        item.Header = NodeHeader(icon, colorKey, text, detail, highlight, locked);
+    }
+
+    /// A database row shows a lock when it alone is read-only; a read-only connection has one lock on its own row.
+    private static bool SchemaLocked(Profile p, string schema) => !p.ReadOnly && p.IsReadOnly(schema);
+
+    /// Shows or hides the lock on a session's databases after their read-only setting changed.
+    private void UpdateLocks(Session s)
+    {
+        foreach (var schema in s.Node.Items.OfType<TreeViewItem>())
+        {
+            if (schema.Tag is not SchemaNode n) continue;
+            bool locked = SchemaLocked(s.Profile, n.Schema);
+            var state = (schema.Header as Control)?.Tag as HeaderState ?? new HeaderState("", null);
+            SetHeader(schema, ButtonIcons.Schema, "Icon.Schema", n.Schema, state.Detail, state.Highlight, locked);
+        }
     }
 
     /// The name's runs with every occurrence of the search text emphasized.

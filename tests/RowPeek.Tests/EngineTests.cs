@@ -99,6 +99,22 @@ public class EngineTests
     private static TableRow Site(DataPage page, int site) => page.Rows().Single(r => Convert.ToInt32(r[0].Original) == site);
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task A_read_only_connection_cannot_change_data_even_from_SQL(string engine)
+    {
+        using var s = Stock(engine);
+        var p = s.Profile with { ReadOnly = true };
+        using var db = p.CreateConnection();
+        await p.Open(db, default);
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = $"SELECT COUNT(*) FROM {s.Table("stock")}";
+        Assert.Equal(3L, Convert.ToInt64(await cmd.ExecuteScalarAsync()));
+        cmd.CommandText = $"UPDATE {s.Table("stock")} SET title = 'x'";
+        await Assert.ThrowsAnyAsync<DbException>(() => cmd.ExecuteNonQueryAsync());
+        cmd.CommandText = $"DROP TABLE {s.Table("stock")}";
+        await Assert.ThrowsAnyAsync<DbException>(() => cmd.ExecuteNonQueryAsync());
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Explorer_keys_and_types(string engine)
     {
         using var s = Stock(engine); using var ui = new Ui();

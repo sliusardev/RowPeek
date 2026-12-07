@@ -210,3 +210,40 @@ internal sealed class DropDialog
 
     public Task<IReadOnlyList<string>?> Show(Window owner) => Window.ShowDialog<IReadOnlyList<string>?>(owner);
 }
+
+/// Settings of one database (MySQL, SQLite) or schema (PostgreSQL), kept in the connection profile.
+internal sealed class SchemaSettingsDialog
+{
+    internal readonly Window Window;
+    internal readonly CheckBox readOnly;
+    internal readonly TextBlock note;
+    internal readonly Button ok;
+
+    public SchemaSettingsDialog(Profile p, string schema, int tables)
+    {
+        var body = new StackPanel { Spacing = 10 };
+        var title = new TextBlock { FontSize = 15, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Text = schema };
+        var where = new TextBlock { FontSize = 12, Classes = { "muted" }, TextTrimming = TextTrimming.CharacterEllipsis,
+            Text = $"{p.Name} · {(p.Engine == Engine.SQLite ? Path.GetFileName(p.Database) : $"{p.Host}:{p.Port}")} · {Lang.T("{0} tables", tables)}" };
+        body.Children.Add(new StackPanel { Spacing = 2, Children = { title, where } });
+        body.Children.Add(new Border { Height = 1, Margin = new Thickness(0, 2) }.Res(Border.BackgroundProperty, "Border.Divider"));
+        readOnly = new CheckBox { Content = Lang.T("Read-only"), IsChecked = p.IsReadOnly(schema), IsEnabled = !p.ReadOnly };
+        note = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(26, -6, 0, 0), Classes = { "muted" },
+            Text = p.ReadOnly
+                ? Lang.T("The whole connection is read-only. Change it in the connection settings.")
+                : Lang.T("Its tables cannot be edited, emptied, dropped or imported into from RowPeek. SQL typed in the console is not checked: for full protection make the whole connection read-only.")
+        };
+        body.Children.Add(readOnly);
+        body.Children.Add(note);
+        ok = Dialogs.Action("Save", true);
+        var cancel = Dialogs.Action("Cancel", false);
+        Window = Dialogs.Shell(Lang.T("Database settings"), body, cancel, ok);
+        ok.IsEnabled = !p.ReadOnly;
+        ok.Click += (_, _) => Window.Close(readOnly.IsChecked == true);
+        cancel.Click += (_, _) => Window.Close(null);
+    }
+
+    public Task<bool?> Show(Window owner) => Window.ShowDialog<bool?>(owner);
+}

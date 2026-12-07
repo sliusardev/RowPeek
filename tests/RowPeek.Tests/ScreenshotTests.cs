@@ -58,6 +58,7 @@ public class ScreenshotTests
         window.AddSession(new Profile(Guid.NewGuid(), "analytics", Engine.PostgreSQL, "10.0.4.12", 5432, "postgres", "crm", true));
         string[] names = ["customers", "customer_addresses", "orders", "order_items", "order_status_history_with_a_very_long_name",
             "payments", "products", "product_reviews", "refunds", "shipments", "settings", "users"];
+        shop.Profile = shop.Profile.WithSchemaReadOnly("shop_archive", true);
         window.FillTree(shop, ["shop", "shop_archive", "blog"],
             [.. names.Select(n => new TableName("shop", n)), new("shop_archive", "orders_2023"), new("shop_archive", "orders_2024"),
              new("blog", "posts"), new("blog", "comments")]);
@@ -80,6 +81,14 @@ public class ScreenshotTests
             Application.Current!.RequestedThemeVariant = variant;
             Capture(window).Save(Path.Combine(dir, $"search-scoped-{name}.png"));
         }
+        var settings = new SchemaSettingsDialog(shop.Profile, "shop_archive", 2);
+        settings.Window.Show();
+        foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+        {
+            Application.Current!.RequestedThemeVariant = variant;
+            Capture(settings.Window).Save(Path.Combine(dir, $"schema-settings-{name}.png"));
+        }
+        settings.Window.Close();
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         window.Close();
     }

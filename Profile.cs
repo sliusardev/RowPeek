@@ -9,8 +9,32 @@ namespace RowPeek;
 internal enum Engine { MySQL, PostgreSQL, SQLite }
 
 internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host, int Port, string User, string Database, bool Remote,
-    bool VerifyServer = true)
+    bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null)
 {
+    /// Whether RowPeek refuses changes here: the whole connection, or one database/schema marked read-only.
+    public bool IsReadOnly(string? schema) => ReadOnly
+        || schema != null && (ReadOnlySchemas ?? []).Contains(schema, SchemaOps.SchemaComparer(Engine));
+
+    /// The same profile with one database/schema marked (or no longer marked) read-only.
+    public Profile WithSchemaReadOnly(string schema, bool readOnly)
+    {
+        var comparer = SchemaOps.SchemaComparer(Engine);
+        var list = (ReadOnlySchemas ?? []).Where(x => !comparer.Equals(x, schema)).ToList();
+        if (readOnly) list.Add(schema);
+        return this with { ReadOnlySchemas = list.Count == 0 ? null : list };
+    }
+
+    /// Opens a connection made by <see cref="CreateConnection"/>; a read-only profile also makes the session
+    /// read-only on the server, so even SQL typed in the console cannot change data.
+    public async Task Open(DbConnection db, CancellationToken token)
+    {
+        await db.OpenAsync(token);
+        if (!ReadOnly || Engine != Engine.MySQL) return; // SQLite and PostgreSQL get it from the connection string
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SET SESSION TRANSACTION READ ONLY";
+        await cmd.ExecuteNonQueryAsync(token);
+    }
+
     [JsonIgnore] public string Password { get; set; } = "";
     [JsonIgnore] public string Endpoint => Engine == Engine.SQLite ? Database : $"{Host}:{Port}/{Database}";
     public override string ToString() => Name;
@@ -21,7 +45,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         if (Engine == Engine.SQLite)
             return new SqliteConnection(new SqliteConnectionStringBuilder
             {
-                DataSource = Database, Mode = SqliteOpenMode.ReadWrite,
+                DataSource = Database, Mode = ReadOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite,
                 Pooling = !bulk, DefaultTimeout = bulk ? 0 : 30
             }.ToString());
 
@@ -53,6 +77,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
             Host = Host, Port = Port, Username = User, Database = Database, Timeout = 5
         };
         if (bulk) pg.CommandTimeout = 0;
+        if (ReadOnly) pg.Options = "-c default_transaction_read_only=on";
         if (Remote) pg.SslMode = VerifyServer ? SslMode.VerifyFull : SslMode.Require;
         if (Password.Length > 0)
             pg.Password = Password;

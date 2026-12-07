@@ -7,11 +7,13 @@ namespace RowPeek;
 
 internal sealed class ProfileDialog : Window
 {
+    internal readonly CheckBox readOnly;
+
     public ProfileDialog(Profile? original)
     {
         Title = original == null ? Lang.T("New connection") : Lang.T("Connection settings");
         Width = 430;
-        Height = 660;
+        Height = 720;
         MinHeight = 420;
         this.Res(BackgroundProperty, "Bg.Panel");
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -70,6 +72,13 @@ internal sealed class ProfileDialog : Window
             database.Text = mysql ? "" : "postgres";
             password.Text = "";
         };
+        readOnly = new CheckBox { Content = Lang.T("Read-only connection"), IsChecked = original?.ReadOnly ?? false, Margin = new Thickness(0, 6, 0, 0) };
+        body.Children.Add(readOnly);
+        body.Children.Add(new TextBlock
+        {
+            Text = Lang.T("No edits, imports or drops; the server session is read-only too, so console SQL cannot change data."),
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(24, -4, 0, 4), Classes = { "muted" }
+        });
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         void Feedback(string text, string tone) { error.Text = text; error.Res(TextBlock.ForegroundProperty, tone); }
         body.Children.Add(error);
@@ -86,7 +95,8 @@ internal sealed class ProfileDialog : Window
             { Feedback(Lang.T("Check the host, user, and port (1–65535)."), "Text.Error"); return null; }
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
-                kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false) { Password = password.Text ?? "" };
+                kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false, readOnly.IsChecked == true,
+                original?.ReadOnlySchemas) { Password = password.Text ?? "" };
         }
         var test = new Button { Content = Lang.T("Test connection") };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { test, save } };
@@ -114,7 +124,7 @@ internal sealed class ProfileDialog : Window
             try
             {
                 using var db = profile.CreateConnection();
-                await db.OpenAsync(timeout.Token);
+                await profile.Open(db, timeout.Token);
                 using var command = db.CreateCommand();
                 command.CommandText = profile.Engine == Engine.SQLite ? "SELECT 1 FROM pragma_schema_version" : "SELECT 1";
                 if (Convert.ToInt32(await command.ExecuteScalarAsync(timeout.Token)) != 1)
