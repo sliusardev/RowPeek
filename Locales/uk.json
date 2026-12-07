@@ -113,7 +113,6 @@
   "Changes applied: {0}": "Застосовано змін: {0}",
   "Exported: {0}": "Експортовано: {0}",
   "Log": "Журнал",
-  "Show or hide the log": "Показати або сховати журнал",
   "Clear finished operations": "Очистити завершені операції",
   "Stop the operation": "Зупинити операцію",
   "Done": "Готово",
@@ -242,5 +241,7 @@
   "Generate DDL: {0}": "Генерація DDL: {0}",
   "All of them are empty.": "Усі вони порожні.",
   "{0} of them hold data · ≈ {1:N0} rows in total": "З даними: {0} · разом ≈ {1:N0} рядків",
-  "SQL · {0} statement(s)": "SQL · команд: {0}"
+  "SQL · {0} statement(s)": "SQL · команд: {0}",
+  "Show the log": "Показати журнал",
+  "Hide the log": "Сховати журнал"
 }

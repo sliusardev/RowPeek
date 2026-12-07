@@ -16,7 +16,7 @@ internal sealed class LogPanel : DockPanel
     private readonly OperationLog log;
     internal readonly ListBox operations = new() { Width = 260 };
     internal readonly ListBox entries = new();
-    internal readonly Button toggle = ButtonIcons.Tool("Show or hide the log", ButtonIcons.SortAscending);
+    internal readonly Button toggle = ButtonIcons.Tool("Show the log", ButtonIcons.ChevronUp);
     internal readonly Button clear = ButtonIcons.Tool("Clear finished operations", ButtonIcons.Delete);
     internal readonly Button stop = ButtonIcons.Tool("Stop the operation", ButtonIcons.Stop);
     private readonly TextBlock headline = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(10, 0),
@@ -56,6 +56,7 @@ internal sealed class LogPanel : DockPanel
         Children.Add(body);
         entries.ItemsSource = rows;
         body.IsVisible = UiSettings.LogOpen;
+        UpdateToggle();
 
         toggle.Click += (_, _) => SetOpen(!IsOpen);
         clear.Click += (_, _) => { log.ClearFinished(); Refresh(); };
@@ -80,7 +81,15 @@ internal sealed class LogPanel : DockPanel
     {
         if (open == IsOpen) return;
         body.IsVisible = open;
+        UpdateToggle();
         OpenChanged?.Invoke(open);
+    }
+
+    /// The toggle shows what a click does: a chevron down hides the open log, a chevron up shows it.
+    private void UpdateToggle()
+    {
+        ButtonIcons.Set(toggle, IsOpen ? ButtonIcons.ChevronDown : ButtonIcons.ChevronUp);
+        toggle.Bind(ToolTip.TipProperty, Lang.Label(IsOpen ? "Hide the log" : "Show the log"));
     }
 
     /// Rebuilds lists only when the model's version changed.

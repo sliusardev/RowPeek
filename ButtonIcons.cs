@@ -16,8 +16,13 @@ internal static class ButtonIcons
     public const string New = "M12,5 V19 M5,12 H19";
     public const string Minus = "M5,12 H19";
     public const string Settings = "M3,7 H10 M15,7 H21 M3,17 H6 M11,17 H21 M10,4 H15 V10 H10 Z M6,14 H11 V20 H6 Z";
-    public const string Connect = "M3,9 H9 V5 H15 V9 H21 V14 H15 V18 H9 V14 H3 Z";
-    public const string Disconnect = "M3,9 H9 V5 H15 V9 H21 V14 H15 V18 H9 V14 H3 Z M16,4 L21,9 M21,4 L16,9";
+    /// A plug (connect) and a plug pulled apart from its socket (disconnect); shapes after Lucide "plug"/"unplug" (ISC).
+    public const string Connect = "M12,22 V17 M9,8 V2 M15,8 V2 M18,8 V13 A4,4 0 0 1 14,17 H10 A4,4 0 0 1 6,13 V8 Z";
+    public const string Disconnect = "M19,5 L22,2 M2,22 L5,19 M6.3,20.3 A2.4,2.4 0 0 0 9.7,20.3 L12,18 L6,12 L3.7,14.3 A2.4,2.4 0 0 0 3.7,17.7 Z "
+        + "M7.5,13.5 L10,11 M10.5,16.5 L13,14 M12,6 L18,12 L20.3,9.7 A2.4,2.4 0 0 0 20.3,6.3 L17.7,3.7 A2.4,2.4 0 0 0 14.3,3.7 Z";
+    /// Panel toggles: up opens a bottom panel, down closes it.
+    public const string ChevronUp = "M6,15 L12,9 18,15";
+    public const string ChevronDown = "M6,9 L12,15 18,9";
     public const string Edit = "M4,20 L5,15 16,4 20,8 9,19 Z M14,6 L18,10";
     public const string Delete = "M4,7 H20 M9,7 V4 H15 V7 M6,7 L7,20 H17 L18,7 M10,11 V16 M14,11 V16";
     public const string Save = "M4,3 H17 L21,7 V21 H3 V3 Z M7,3 V9 H16 V3 M7,21 V14 H17 V21";

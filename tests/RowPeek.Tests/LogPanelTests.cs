@@ -28,6 +28,17 @@ public class LogPanelTests
     }
 
     [AvaloniaFact]
+    public void The_toggle_says_what_a_click_does()
+    {
+        var panel = new LogPanel(new OperationLog());
+        if (panel.IsOpen) panel.toggle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(Lang.T("Show the log"), ToolTip.GetTip(panel.toggle));
+        panel.toggle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.True(panel.IsOpen);
+        Assert.Equal(Lang.T("Hide the log"), ToolTip.GetTip(panel.toggle));
+    }
+
+    [AvaloniaFact]
     public void Trimmed_entries_show_a_marker_row()
     {
         var log = new OperationLog();
