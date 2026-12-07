@@ -192,5 +192,11 @@
   "Quit": "Вихід",
   "An import or export is still running. Stop it and quit?": "Імпорт або експорт ще триває. Зупинити й вийти?",
   "Stop and quit": "Зупинити й вийти",
-  "Wait for the import or export to finish.": "Дочекайтеся завершення імпорту або експорту."
+  "Wait for the import or export to finish.": "Дочекайтеся завершення імпорту або експорту.",
+  "Tables from different SQLite schemas share a name; export them separately.": "Таблиці з різних схем SQLite мають однакову назву; експортуйте їх окремо.",
+  "{0}: {1:N0} rows": "{0}: {1:N0} рядків",
+  "{0} · {1:N0} rows · {2} · {3:N0} rows/s": "{0} · {1:N0} рядків · {2} · {3:N0} рядків/с",
+  "{0:N0} tables · {1:N0} rows · {2}": "{0:N0} таблиць · {1:N0} рядків · {2}",
+  "{0:0.0} MB": "{0:0.0} МБ",
+  "{0} in {1} skipped: the server does not show its definition to this user.": "{0} у {1} пропущено: сервер не показує його визначення цьому користувачеві."
 }

@@ -1,0 +1,343 @@
+using System.Data;
+using System.Data.Common;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO.Compression;
+using System.Text;
+using MySqlConnector;
+
+namespace RowPeek;
+
+internal enum ExportContent { StructureAndData, StructureOnly, DataOnly }
+
+internal sealed record ExportOptions(IReadOnlyList<TableName> Tables, ExportContent Content = ExportContent.StructureAndData,
+    bool DropTables = true, InsertStyle Insert = InsertStyle.Plain, int RowsPerInsert = 1000, bool FilePerTable = false,
+    bool Compress = false, IReadOnlyList<string>? ExtrasSchemas = null);
+
+/// Writes tables (structure and/or rows) and schema objects as an SQL dump that DumpImporter reads back.
+/// Streams: one row in memory at a time. No Avalonia here: it runs in Task.Run on its own connection.
+internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperation op)
+{
+    internal Action<long>? AfterRow { get; init; }
+
+    private readonly Engine engine = profile.Engine;
+    private readonly Stopwatch clock = new();
+    private TimeSpan reported;
+    private long rows, closedBytes;
+    private int tablesDone, tablesTotal;
+    private FileStream? currentFile;
+    private bool qualify;
+    private List<string> schemas = [];
+    private ExportOptions options = new([]);
+
+    private sealed class Output(string path, FileStream file, StreamWriter writer) : IDisposable
+    {
+        public string Path { get; } = path;
+        public FileStream File { get; } = file;
+        public StreamWriter Writer { get; } = writer;
+        public void Dispose() => Writer.Dispose();
+    }
+
+    public async Task<IReadOnlyList<string>> Run(string target, ExportOptions o, CancellationToken token)
+    {
+        options = o;
+        var written = new List<string>();
+        Output? open = null;
+        clock.Restart();
+        reported = TimeSpan.Zero;
+        rows = closedBytes = 0;
+        tablesDone = 0;
+        tablesTotal = o.Tables.Count;
+        try
+        {
+            await Export(target, written, out_ => open = out_, token);
+        }
+        catch
+        {
+            try { open?.Dispose(); } catch { /* the original error is the one to report */ }
+            foreach (string file in written)
+                try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
+        }
+        op.Report(1, Lang.T("{0:N0} tables · {1:N0} rows · {2}", tablesDone, rows, Size(closedBytes)));
+        return written;
+    }
+
+    private async Task Export(string target, List<string> written, Action<Output?> opened, CancellationToken token)
+    {
+        var o = options;
+        var comparer = SchemaOps.SchemaComparer(engine);
+        schemas = o.Tables.Select(t => t.Schema).Concat(o.ExtrasSchemas ?? []).Distinct(comparer).ToList();
+        if (engine == Engine.SQLite && o.Tables.GroupBy(t => t.Table, StringComparer.OrdinalIgnoreCase)
+                .Any(g => g.Select(t => t.Schema).Distinct(comparer).Count() > 1))
+            throw new InvalidOperationException(Lang.T("Tables from different SQLite schemas share a name; export them separately."));
+        qualify = schemas.Count > 1 && engine != Engine.SQLite;
+        await DumpStructure.Prepare(db, profile, qualify ? null : schemas.FirstOrDefault(), token);
+        if (engine == Engine.PostgreSQL)
+            // Text forms that read back the same in any session: hex bytea, ISO dates, exact floats.
+            await Exec("SET bytea_output = 'hex'; SET DateStyle = 'ISO, YMD'; SET IntervalStyle = 'postgres'; SET extra_float_digits = 3", token);
+
+        bool structure = o.Content != ExportContent.DataOnly;
+        var extras = new List<(string Schema, DumpExtras Extras)>();
+        if (structure)
+            foreach (string schema in o.ExtrasSchemas ?? [])
+            {
+                var e = await DumpStructure.Extras(db, profile, schema, qualify, token);
+                foreach (string skipped in e.Skipped)
+                    op.Add(LogKind.Warning, Lang.T("{0} in {1} skipped: the server does not show its definition to this user.", skipped, schema));
+                extras.Add((schema, e));
+            }
+        var types = extras.SelectMany(e => e.Extras.Types).ToList();
+        var foreignKeys = new List<string>();
+
+        Output Open(string path)
+        {
+            written.Add(path);
+            var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16);
+            Stream stream = o.Compress ? new GZipStream(file, CompressionLevel.Fastest) : file;
+            var output = new Output(path, file, new StreamWriter(stream, new UTF8Encoding(false), 1 << 20) { NewLine = "\n" });
+            currentFile = file;
+            opened(output);
+            Prologue(output.Writer);
+            return output;
+        }
+        void Close(Output output)
+        {
+            Epilogue(output.Writer);
+            output.Writer.Flush();
+            output.Dispose();
+            closedBytes += new FileInfo(output.Path).Length;
+            currentFile = null;
+            opened(null);
+        }
+
+        string ext = o.Compress ? ".sql.gz" : ".sql";
+        if (!o.FilePerTable)
+        {
+            string path = o.Compress && !target.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? target + ".gz" : target;
+            var output = Open(path);
+            WriteAll(output.Writer, types.Select(t => t.Sql));
+            foreach (var t in o.Tables) foreignKeys.AddRange(await Table(output.Writer, t, token));
+            Objects(output.Writer, extras);
+            WriteAll(output.Writer, foreignKeys);
+            Close(output);
+            return;
+        }
+
+        Directory.CreateDirectory(target);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in o.Tables)
+        {
+            var output = Open(Path.Combine(target, UniqueName(names, SafeFileName($"{t.Schema}.{t.Table}"), ext)));
+            WriteAll(output.Writer, types.Select(x => x.Sql)); // idempotent, so every table file stands alone
+            foreignKeys.AddRange(await Table(output.Writer, t, token));
+            Close(output);
+        }
+        if (foreignKeys.Count > 0 || extras.Any(e => e.Extras.Views.Count + e.Extras.Routines.Count + e.Extras.Triggers.Count > 0))
+        {
+            var output = Open(Path.Combine(target, UniqueName(names, "_objects", ext)));
+            Objects(output.Writer, extras);
+            WriteAll(output.Writer, foreignKeys);
+            Close(output);
+        }
+    }
+
+    private void Prologue(StreamWriter w)
+    {
+        string version = typeof(DumpExporter).Assembly.GetName().Version?.ToString(3) ?? "";
+        string database = engine == Engine.SQLite ? Path.GetFileName(profile.Database)
+            : profile.Database.Length > 0 ? profile.Database : string.Join(", ", schemas);
+        w.Write($"-- RowPeek {version} SQL dump\n");
+        w.Write($"-- Engine: {engine} · Database: {database} · {DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}\n\n");
+        bool structure = options.Content != ExportContent.DataOnly;
+        switch (engine)
+        {
+            case Engine.MySQL:
+                // As mysqldump: utf8mb4, UTC, no key/unique checks (foreign keys live inside CREATE TABLE), and a SQL mode
+                // that keeps explicit zero ids and reads backslash escapes (no NO_BACKSLASH_ESCAPES). Restored at the end.
+                w.Write("/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;\n");
+                w.Write("/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;\n");
+                w.Write("/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;\n");
+                w.Write("/*!40101 SET NAMES utf8mb4 */;\n");
+                w.Write("/*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE */;\n");
+                w.Write("/*!40103 SET TIME_ZONE='+00:00' */;\n");
+                w.Write("/*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;\n");
+                w.Write("/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;\n");
+                w.Write("/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;\n");
+                if (qualify && structure)
+                    foreach (string s in schemas) w.Write($"CREATE DATABASE IF NOT EXISTS {profile.Quote(s)};\n");
+                break;
+            case Engine.PostgreSQL:
+                w.Write("SET client_encoding = 'UTF8';\n");
+                w.Write("SET standard_conforming_strings = on;\n");
+                if (qualify && structure)
+                    foreach (string s in schemas) w.Write($"CREATE SCHEMA IF NOT EXISTS {profile.Quote(s)};\n");
+                break;
+            default:
+                w.Write("PRAGMA foreign_keys=OFF;\n");
+                w.Write("BEGIN TRANSACTION;\n");
+                break;
+        }
+        w.Write('\n');
+    }
+
+    private void Epilogue(StreamWriter w)
+    {
+        w.Write('\n');
+        switch (engine)
+        {
+            case Engine.MySQL:
+                w.Write("/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;\n");
+                w.Write("/*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;\n");
+                w.Write("/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;\n");
+                w.Write("/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;\n");
+                w.Write("/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;\n");
+                w.Write("/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;\n");
+                w.Write("/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;\n");
+                break;
+            case Engine.SQLite:
+                w.Write("COMMIT;\n");
+                break;
+        }
+    }
+
+    /// Writes one table; returns its foreign keys, which go at the end once every table exists.
+    private async Task<IReadOnlyList<string>> Table(StreamWriter w, TableName t, CancellationToken token)
+    {
+        var o = options;
+        var table = await DumpStructure.Table(db, profile, t, qualify, token);
+        string name = DumpStructure.NameFor(profile, t, qualify);
+        bool structure = o.Content != ExportContent.DataOnly, data = o.Content != ExportContent.StructureOnly;
+        w.Write($"\n-- Table {t.Schema}.{t.Table}\n");
+        if (structure)
+        {
+            if (o.DropTables) Write(w, DumpStructure.Drop(profile, name));
+            WriteAll(w, table.Create);
+        }
+        long count = data ? await Data(w, table, name, token) : 0;
+        if (structure) WriteAll(w, table.AfterData);
+        if (data) WriteAll(w, table.SyncSequences);
+        tablesDone++;
+        op.Add(LogKind.Info, Lang.T("{0}: {1:N0} rows", Display(t), count));
+        MaybeReport(t);
+        return structure ? table.ForeignKeys : [];
+    }
+
+    private string Display(TableName t) => qualify ? $"{t.Schema}.{t.Table}" : t.Table;
+
+    private async Task<long> Data(StreamWriter w, DumpTable table, string name, CancellationToken token)
+    {
+        var columns = table.Columns.Where(c => !c.Generated).ToList();
+        if (columns.Count == 0) return 0;
+        bool pg = engine == Engine.PostgreSQL;
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = $"SELECT {string.Join(", ", columns.Select(c => pg ? profile.Quote(c.Name) + "::text" : profile.Quote(c.Name)))} "
+                          + $"FROM {SchemaOps.Name(profile, table.Name)}";
+        cmd.CommandTimeout = 0;
+        using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess, token);
+        var decimals = columns.Select((_, i) => engine == Engine.MySQL && reader.GetDataTypeName(i).Contains("DECIMAL", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var batch = new InsertBatch(
+            InsertBatch.Head(profile, name, columns.Select(c => c.Name), options.Insert, pg && columns.Any(c => c.IdentityAlways)),
+            InsertBatch.Tail(profile, options.Insert), options.RowsPerInsert);
+        var values = new string[columns.Count];
+        long count = 0;
+        while (await reader.ReadAsync(token))
+        {
+            for (int i = 0; i < values.Length; i++)
+                values[i] = reader.IsDBNull(i) ? "NULL"
+                    : pg ? SqlLiteral.Postgres(reader.GetString(i), columns[i].Numeric)
+                    : decimals[i] ? ((MySqlDataReader)reader).GetMySqlDecimal(i).ToString()
+                    : SqlLiteral.Format(engine, reader.GetValue(i));
+            if (batch.Add(values) is { } sql) w.Write(sql);
+            count++;
+            rows++;
+            AfterRow?.Invoke(rows);
+            token.ThrowIfCancellationRequested();
+            if ((count & 255) == 0) MaybeReport(table.Name);
+        }
+        if (batch.Flush() is { } rest) w.Write(rest);
+        return count;
+    }
+
+    /// Views, then (MySQL) routines and triggers, then SQLite triggers on views; each schema after USE when qualified.
+    private void Objects(StreamWriter w, List<(string Schema, DumpExtras Extras)> extras)
+    {
+        foreach (var (schema, e) in extras)
+        {
+            if (e.Views.Count + e.Routines.Count + e.Triggers.Count == 0) continue;
+            w.Write($"\n-- Objects of {schema}\n");
+            if (qualify && engine == Engine.MySQL) Write(w, $"USE {profile.Quote(schema)}");
+            foreach (var v in e.Views)
+            {
+                if (options.DropTables) Write(w, $"DROP {v.Kind} IF EXISTS {v.Name}" + (engine == Engine.PostgreSQL ? " CASCADE" : ""));
+                Write(w, v.Sql);
+            }
+            if (engine == Engine.MySQL)
+            {
+                if (e.Routines.Count + e.Triggers.Count == 0) continue;
+                w.Write("DELIMITER ;;\n");
+                foreach (var r in e.Routines.Concat(e.Triggers))
+                {
+                    if (options.DropTables) w.Write($"DROP {r.Kind} IF EXISTS {r.Name};;\n");
+                    w.Write(r.Sql.TrimEnd());
+                    w.Write(";;\n");
+                }
+                w.Write("DELIMITER ;\n");
+            }
+            else
+                foreach (var r in e.Routines.Concat(e.Triggers))
+                {
+                    if (options.DropTables) Write(w, $"DROP {r.Kind} IF EXISTS {r.Name}");
+                    Write(w, r.Sql);
+                }
+        }
+    }
+
+    private static void Write(StreamWriter w, string sql)
+    {
+        w.Write(sql.TrimEnd().TrimEnd(';'));
+        w.Write(";\n");
+    }
+
+    private static void WriteAll(StreamWriter w, IEnumerable<string> statements)
+    {
+        foreach (string sql in statements) Write(w, sql);
+    }
+
+    private void MaybeReport(TableName t)
+    {
+        var elapsed = clock.Elapsed;
+        if (elapsed - reported <= TimeSpan.FromMilliseconds(250)) return;
+        reported = elapsed;
+        long bytes = closedBytes + (currentFile is { } f ? f.Position : 0);
+        op.Report((double)tablesDone / Math.Max(1, tablesTotal),
+            Lang.T("{0} · {1:N0} rows · {2} · {3:N0} rows/s", Display(t), rows, Size(bytes), rows / Math.Max(0.001, elapsed.TotalSeconds)));
+    }
+
+    private static string Size(long bytes) => Lang.T("{0:0.0} MB", bytes / 1048576.0);
+
+    /// A file name that is valid on every desktop system: reserved characters become '_'.
+    internal static string SafeFileName(string name)
+    {
+        var bad = Path.GetInvalidFileNameChars().Concat("\\/:*?\"<>|").ToHashSet();
+        var sb = new StringBuilder(name.Length);
+        foreach (char c in name) sb.Append(bad.Contains(c) || char.IsControl(c) ? '_' : c);
+        string safe = sb.ToString().TrimEnd('.', ' ');
+        return safe.Length == 0 ? "_" : safe;
+    }
+
+    private static string UniqueName(HashSet<string> used, string stem, string ext)
+    {
+        string name = stem + ext;
+        for (int i = 2; !used.Add(name); i++) name = $"{stem}_{i}{ext}";
+        return name;
+    }
+
+    private async Task Exec(string sql, CancellationToken token)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.CommandTimeout = 0;
+        await cmd.ExecuteNonQueryAsync(token);
+    }
+}

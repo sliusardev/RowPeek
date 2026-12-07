@@ -12,6 +12,8 @@ internal sealed record DumpExtras(IReadOnlyList<DumpObject> Types, IReadOnlyList
     IReadOnlyList<DumpObject> Routines, IReadOnlyList<DumpObject> Triggers)
 {
     public static readonly DumpExtras None = new([], [], [], []);
+    /// Objects left out because the server hides their definition (MySQL: missing privileges), as "KIND name".
+    public IReadOnlyList<string> Skipped { get; init; } = [];
 }
 
 /// DDL for export, read from each engine's catalog. Statements carry no trailing ';'.
@@ -188,11 +190,13 @@ internal static partial class DumpStructure
             views.Add(new DumpObject("VIEW", p.Quote(name), NoDefiner(Str((await Rows(db, $"SHOW CREATE VIEW {Of(name)}", token))[0][1]))));
         }
         var routines = new List<DumpObject>();
+        var skipped = new List<string>();
         foreach (var r in await Rows(db, "SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = @v0 ORDER BY ROUTINE_TYPE, ROUTINE_NAME", token, schema))
         {
             string name = Str(r[0]), kind = Str(r[1]).ToUpperInvariant();
             if ((await Rows(db, $"SHOW CREATE {kind} {Of(name)}", token))[0][2] is { } sql)
                 routines.Add(new DumpObject(kind, p.Quote(name), NoDefiner(Str(sql))));
+            else skipped.Add($"{kind} {p.Quote(name)}");
         }
         var triggers = new List<DumpObject>();
         foreach (var r in await Rows(db, "SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = @v0 ORDER BY EVENT_OBJECT_TABLE, ACTION_ORDER", token, schema))
@@ -200,8 +204,9 @@ internal static partial class DumpStructure
             string name = Str(r[0]);
             if ((await Rows(db, $"SHOW CREATE TRIGGER {Of(name)}", token))[0][2] is { } sql)
                 triggers.Add(new DumpObject("TRIGGER", p.Quote(name), NoDefiner(Str(sql))));
+            else skipped.Add($"TRIGGER {p.Quote(name)}");
         }
-        return new DumpExtras([], DependencyOrder(views), routines, triggers);
+        return new DumpExtras([], DependencyOrder(views), routines, triggers) { Skipped = skipped };
     }
 
     private static async Task<DumpTable> SqliteTable(DbConnection db, Profile p, TableName t, CancellationToken token)

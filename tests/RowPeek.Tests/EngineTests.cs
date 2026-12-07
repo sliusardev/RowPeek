@@ -506,4 +506,125 @@ public class EngineTests
         Assert.Equal(1L, Convert.ToInt64(server.Scalar("SELECT count(*) FROM pg_matviews WHERE schemaname = 'rowpeek_check' AND matviewname = 'm_child'")));
         Assert.ThrowsAny<Exception>(() => server.Exec("INSERT INTO rowpeek_check.child (pid) VALUES (99)"));
     }
+
+    /// Every row of a table as literals, ordered by the first column: PostgreSQL col::text, MySQL SqlLiteral of each value.
+    private static async Task<List<string>> Snapshot(DbConnection db, Profile p, string table)
+    {
+        var rows = new List<string>();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = $"SELECT * FROM {p.Quote(Scratch)}.{p.Quote(table)} WHERE 1 = 0";
+        List<string> columns;
+        using (var probe = await cmd.ExecuteReaderAsync()) columns = Enumerable.Range(0, probe.FieldCount).Select(probe.GetName).ToList();
+        bool pg = p.Engine == Engine.PostgreSQL;
+        cmd.CommandText = $"SELECT {string.Join(", ", columns.Select(c => pg ? p.Quote(c) + "::text" : p.Quote(c)))} FROM {p.Quote(Scratch)}.{p.Quote(table)} ORDER BY 1";
+        using var r = await cmd.ExecuteReaderAsync();
+        while (await r.ReadAsync())
+            rows.Add(string.Join(" | ", Enumerable.Range(0, r.FieldCount).Select(i =>
+                r.IsDBNull(i) ? "NULL"
+                : pg ? r.GetString(i)
+                : r.GetDataTypeName(i).Contains("DECIMAL") ? ((MySqlConnector.MySqlDataReader)r).GetMySqlDecimal(i).ToString()
+                : SqlLiteral.Format(Engine.MySQL, r.GetValue(i)))));
+        return rows;
+    }
+
+    [EngineTheory]
+    [InlineData("mysql")]
+    [InlineData("postgresql")]
+    public async Task Export_import_round_trip(string engine)
+    {
+        using var server = new Server(engine);
+        string T(string n) => server.Table(n);
+        string[] names;
+        if (server.MySql)
+        {
+            server.Exec("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'");
+            server.Exec($"""
+                CREATE TABLE {T("odd t")} (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100), note TEXT NULL, amount DECIMAL(30,10),
+                  ratio DOUBLE, at DATETIME(6), day DATE, span TIME, data BLOB, flag TINYINT(1), doc JSON, bits BIT(3),
+                  twice INT AS (CHAR_LENGTH(name)) STORED, `first name` VARCHAR(20))
+                """);
+            server.Exec($$"""
+                INSERT INTO {{T("odd t")}} (id, name, note, amount, ratio, at, day, span, data, flag, doc, bits, `first name`) VALUES
+                (0, 'zero id', NULL, 0, 0, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL),
+                (1, 'Привіт 👋 it''s a \\ back\nslash', 'multi\r\nline', 12345678901234567890.0123456789, 1.2345678901234567e300,
+                 '2024-02-29 13:14:15.123456', '0000-00-00', '-12:34:56.5', 0x00011A1AFF, 1, '{"a": [1, "x\\"y"]}', b'101', 'Zed'),
+                (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+                """);
+            server.Exec($"CREATE TABLE {T("child")} (id INT PRIMARY KEY, pid INT, FOREIGN KEY (pid) REFERENCES {T("odd t")} (id))");
+            server.Exec($"INSERT INTO {T("child")} VALUES (1, 1), (2, 0)");
+            server.Exec($"CREATE VIEW {T("v_child")} AS SELECT id FROM {T("child")}");
+            server.Exec($"CREATE PROCEDURE {T("p_count")}() BEGIN SELECT COUNT(*) FROM child; SELECT 1; END");
+            server.Exec($"CREATE TRIGGER {T("t_child")} BEFORE INSERT ON {T("child")} FOR EACH ROW SET NEW.pid = IFNULL(NEW.pid, 0)");
+            names = ["child", "odd t"]; // child first: needs FOREIGN_KEY_CHECKS=0 from the file itself
+        }
+        else
+        {
+            server.Exec($"CREATE TYPE {Scratch}.mood AS ENUM ('sad', 'it''s ok')");
+            server.Exec($"""
+                CREATE TABLE {T("Mixed Case")} (id serial PRIMARY KEY, ident int GENERATED ALWAYS AS IDENTITY, txt text, b bytea, n numeric,
+                  d double precision, flag boolean, ts timestamptz, iv interval, arr int[], j jsonb, u uuid, m {Scratch}.mood,
+                  twice int GENERATED ALWAYS AS (id * 2) STORED)
+                """);
+            server.Exec($$"""
+                INSERT INTO {{T("Mixed Case")}} (txt, b, n, d, flag, ts, iv, arr, j, u, m) VALUES
+                (E'back\\slash it''s 👋\nline', '\x001aff', 12345678901234567890.0123456789, 'NaN', true, '2024-02-29 13:14:15.123456+02',
+                 '1 year 2 days -03:00:00', '{1,NULL,3}', '{"a": "x\"y"}', '7f1b7a3c-1111-4222-8333-944445555666', 'it''s ok'),
+                (NULL, NULL, NULL, '-Infinity', false, NULL, NULL, NULL, NULL, NULL, NULL),
+                (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+                """);
+            server.Exec($"CREATE TABLE {T("child")} (id int PRIMARY KEY, pid int REFERENCES {T("Mixed Case")} (id))");
+            server.Exec($"INSERT INTO {T("child")} VALUES (1, 1), (2, 2)");
+            server.Exec($"CREATE INDEX child_pid ON {T("child")} (pid)");
+            server.Exec($"CREATE VIEW {T("v_child")} AS SELECT id FROM {T("child")}");
+            names = ["child", "Mixed Case"];
+        }
+
+        var before = new List<string>();
+        foreach (string n in names) before.AddRange(await Snapshot(server.Admin, server.Profile, n));
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.sql");
+        try
+        {
+            var op = new OperationLog().Start("export", "t");
+            using (var bulk = server.Profile.CreateConnection(bulk: true))
+            {
+                await bulk.OpenAsync();
+                await new DumpExporter(server.Profile, bulk, op).Run(file,
+                    new ExportOptions(names.Select(n => new TableName(Scratch, n)).ToList(), RowsPerInsert: 2, ExtrasSchemas: [Scratch]), default);
+            }
+            Assert.DoesNotContain(op.Entries(), e => e.Kind is LogKind.Warning or LogKind.Error);
+
+            server.Exec(server.MySql ? $"DROP DATABASE {Scratch}" : $"DROP SCHEMA {Scratch} CASCADE");
+            server.Exec(server.MySql ? $"CREATE DATABASE {Scratch}" : $"CREATE SCHEMA {Scratch}");
+            var (result, importOp) = await ImportFile(server, file, new ImportOptions(Schema: Scratch, DisableForeignKeys: false));
+            Assert.True(result.Failed == 0, string.Join("\n", importOp.Entries().Where(e => e.Kind == LogKind.Error).Select(e => e.Text)));
+
+            var after = new List<string>();
+            foreach (string n in names) after.AddRange(await Snapshot(server.Admin, server.Profile, n));
+            Assert.Equal(before, after);
+            if (server.MySql)
+            {
+                Assert.Equal("1", server.Scalar($"SELECT count(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '{Scratch}'"));
+                Assert.Equal("1", server.Scalar($"SELECT count(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = '{Scratch}'"));
+                Assert.Equal("2", server.Scalar($"SELECT count(*) FROM {T("v_child")}"));
+                server.Exec($"INSERT INTO {T("odd t")} (name) VALUES ('next')");
+            }
+            else
+            {
+                Assert.Equal("2", server.Scalar($"SELECT count(*) FROM {T("v_child")}"));
+                Assert.Equal("1", server.Scalar($"SELECT count(*) FROM pg_indexes WHERE schemaname = '{Scratch}' AND indexname = 'child_pid'"));
+                server.Exec($"INSERT INTO {T("Mixed Case")} (txt) VALUES ('next')"); // sequences were moved past the copied ids
+                Assert.Equal("4", server.Scalar($"SELECT max(ident) FROM {T("Mixed Case")}"));
+                Assert.ThrowsAny<Exception>(() => server.Exec($"INSERT INTO {T("child")} VALUES (9, 99)"));
+            }
+        }
+        finally { File.Delete(file); }
+    }
+
+    private static async Task<(ImportResult Result, LogOperation Op)> ImportFile(Server server, string file, ImportOptions options)
+    {
+        var op = new OperationLog().Start("import", "t");
+        using var bulk = server.Profile.CreateConnection(bulk: true);
+        await bulk.OpenAsync();
+        return (await new DumpImporter(server.Profile, bulk, op).Run(file, options, default), op);
+    }
 }
