@@ -40,12 +40,22 @@ public class ScreenshotTests
         foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
         {
             Application.Current!.RequestedThemeVariant = variant;
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            window.CaptureRenderedFrame()!.Save(Path.Combine(dir, $"main-{name}.png"));
+            Capture(window).Save(Path.Combine(dir, $"main-{name}.png"));
         }
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         ((DataPage)window.tabs.SelectedContent!).undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         window.Close();
+    }
+
+    /// The headless renderer may not have produced a frame yet (null); tick again a few times before giving up.
+    internal static Avalonia.Media.Imaging.WriteableBitmap Capture(Window window)
+    {
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            if (window.CaptureRenderedFrame() is { } frame) return frame;
+        }
+        throw new InvalidOperationException("The headless renderer produced no frame.");
     }
 }
