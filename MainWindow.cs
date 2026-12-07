@@ -17,6 +17,8 @@ internal sealed partial class MainWindow : Window
     /// One saved connection: its explorer node, open connection and the operation currently running on it.
     internal sealed class Session(Profile profile)
     {
+        /// Updates the connect button on the session's tree row (shown on hover and for the current session).
+        public Action? ShowNodeAction { get; set; }
         public Profile Profile { get; set; } = profile;
         public DbConnection? Database { get; set; }
         public CancellationTokenSource? Operation { get; set; }
@@ -48,6 +50,8 @@ internal sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ConfigureTitleBar();
+        sessionSwitch.Click += (_, _) => ShowSessionMenu();
         ButtonIcons.Set(settingsButton, ButtonIcons.Settings);
         ButtonIcons.Set(backToWorkspace, ButtonIcons.Back);
         ButtonIcons.Set(cancel, ButtonIcons.Stop);
@@ -210,7 +214,74 @@ internal sealed partial class MainWindow : Window
     private void Select(Session s)
     {
         current = s;
+        foreach (var other in sessions) other.ShowNodeAction?.Invoke();
         UpdateChrome();
+    }
+
+    /// On Windows and macOS the title bar is drawn by the app (the system keeps its window buttons), so the
+    /// connection switcher sits in the caption instead of a second bar under it.
+    private void ConfigureTitleBar()
+    {
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+        {
+            ExtendClientAreaToDecorationsHint = true;
+            ExtendClientAreaChromeHints = Avalonia.Platform.ExtendClientAreaChromeHints.PreferSystemChrome;
+            ExtendClientAreaTitleBarHeightHint = 40;
+            // Room for the system buttons: right on Windows, left on macOS.
+            titleBar.Padding = OperatingSystem.IsMacOS() ? new Thickness(78, 0, 8, 0) : new Thickness(10, 0, 146, 0);
+        }
+        titleBar.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(titleBar).Properties.IsLeftButtonPressed || (e.Source as Visual)?.FindAncestorOfType<Button>(true) != null) return;
+            if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            else BeginMoveDrag(e);
+        };
+        // A maximized window reaches past the screen edges by this much; keep the content on screen.
+        PropertyChanged += (_, e) => { if (e.Property == OffScreenMarginProperty) Padding = OffScreenMargin; };
+    }
+
+    /// The title bar's connection name opens the list of connections; picking one makes it current.
+    internal ContextMenu SessionMenu()
+    {
+        var menu = new ContextMenu { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        foreach (var s in sessions)
+        {
+            var text = new TextBlock();
+            text.Inlines!.Add(new Run(s.Profile.Name) { FontWeight = s == current ? FontWeight.SemiBold : FontWeight.Normal });
+            text.Inlines.Add(new Run("  " + s.Profile.Endpoint) { FontSize = 11 }.Res(TextElement.ForegroundProperty, "Text.Muted"));
+            var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7 }
+                .Res(Avalonia.Controls.Shapes.Shape.FillProperty, s.Database != null ? "Status.Connected" : "Status.Idle");
+            var item = new MenuItem { Header = text, Icon = dot };
+            item.Click += (_, _) =>
+            {
+                tree.SelectedItems.Clear();
+                tree.SelectedItem = s.Node;
+                s.Node.BringIntoView();
+                Select(s);
+            };
+            menu.Items.Add(item);
+        }
+        if (sessions.Count > 0) menu.Items.Add(new Separator());
+        var add = new MenuItem { Header = Lang.T("New connection…") };
+        add.Click += async (_, _) => await Edit(null);
+        menu.Items.Add(add);
+        return menu;
+    }
+
+    private void ShowSessionMenu()
+    {
+        var menu = SessionMenu();
+        menu.Open(sessionSwitch);
+    }
+
+    /// "MySQL 8.0.36", "MariaDB 11.4.2", "PostgreSQL 16.2", "SQLite 3.46.1": the engine with the server's version.
+    internal static string ServerLabel(Engine engine, string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version)) return engine.ToString();
+        int maria = version.IndexOf("-MariaDB", StringComparison.OrdinalIgnoreCase);
+        if (maria > 0) return "MariaDB " + version[..maria].Replace("5.5.5-", "");
+        int extra = version.IndexOfAny([' ', '(']);
+        return $"{engine} {(extra > 0 ? version[..extra] : version)}";
     }
 
     private async Task Activate(TreeViewItem item, bool fromDoubleClick)
@@ -453,7 +524,27 @@ internal sealed partial class MainWindow : Window
         var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         text.Inlines!.Add(new Run(p.Name));
         text.Inlines.Add(new Run("  " + detail) { FontSize = 12 }.Res(TextElement.ForegroundProperty, "Text.Muted"));
-        s.Node.Header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { icon, text } };
+        // Connect / disconnect right on the row: shown while the pointer is over it (or the session is the current one).
+        var action = new Button { Classes = { "headerTool" }, Content = "", Focusable = false };
+        ButtonIcons.Set(action, s.Database != null ? ButtonIcons.Disconnect : ButtonIcons.Connect);
+        action.Bind(ToolTip.TipProperty, Lang.Label(s.Database != null ? "Disconnect" : "Connect"));
+        action.Click += async (_, e) =>
+        {
+            e.Handled = true;
+            if (!s.Busy) await Toggle(s);
+        };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Background = Brushes.Transparent };
+        icon.Margin = new Thickness(0, 0, 7, 0);
+        DockPanel.SetDock(icon, Dock.Left);
+        row.Children.Add(new DockPanel { Children = { icon, text } }); // the text trims before the button
+        Grid.SetColumn(action, 1);
+        row.Children.Add(action);
+        void Show() => action.Opacity = row.IsPointerOver || current == s ? 1 : 0;
+        row.PointerEntered += (_, _) => Show();
+        row.PointerExited += (_, _) => Show();
+        s.ShowNodeAction = Show;
+        Show();
+        s.Node.Header = row;
         ToolTip.SetTip(s.Node, $"{p.Engine} · {p.User}@{p.Endpoint}");
     }
 
@@ -917,7 +1008,13 @@ internal sealed partial class MainWindow : Window
         treeHint.IsVisible = sessions.Count == 0;
         hintPanel.IsVisible = tabs.ItemCount == 0;
         hint.Bind(TextBlock.TextProperty, Lang.Label(open ? "Open a table or an SQL console." : "Create or open a connection."));
-        workspaceTitle.Bind(TextBlock.TextProperty, Lang.Live(() => s?.Profile.Name ?? Lang.T("Workspace")));
+        workspaceTitle.Text = s?.Profile.Name ?? "RowPeek";
+        sessionChevron.IsVisible = sessionSwitch.IsEnabled = sessions.Count > 0 || s != null;
+        string? version = null;
+        try { version = s?.Database?.ServerVersion; } catch (Exception) { /* a closing connection has none */ }
+        string where = s == null ? "" : s.Profile.Engine == Engine.SQLite ? Path.GetFileName(s.Profile.Database) : s.Profile.Endpoint;
+        workspaceDetail.Text = s == null ? "" : s.Database != null ? $"{ServerLabel(s.Profile.Engine, version)} · {where}" : where;
+        ToolTip.SetTip(workspaceDetail, s?.Profile.Endpoint);
         signal.Res(Avalonia.Controls.Shapes.Shape.FillProperty, open ? "Status.Connected" : "Status.Idle");
         cancel.IsVisible = s?.Busy == true;
         status.Res(TextBlock.ForegroundProperty, s?.Status != null ? s.StatusTone : open ? "Text.Success" : "Text.Secondary");

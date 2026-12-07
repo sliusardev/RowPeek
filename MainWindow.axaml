@@ -41,6 +41,14 @@
    <Setter Property="VerticalAlignment" Value="Center"/>
    <Setter Property="HorizontalContentAlignment" Value="Center"/>
   </Style>
+  <!-- The connection switcher in the title bar: flat text, a hover tint like the tree rows. -->
+  <Style Selector="Button.switcher">
+   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="7,4"/>
+   <Setter Property="CornerRadius" Value="4"/><Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/><Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Button.switcher /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/></Style>
+  <Style Selector="Button.switcher:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Bg.Hover}"/></Style>
+  <Style Selector="Button.switcher:pressed /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Bg.Selected}"/></Style>
   <Style Selector="Button.headerTool.active"><Setter Property="Foreground" Value="{DynamicResource Accent}"/></Style>
   <Style Selector="Button.headerTool /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent"/></Style>
   <Style Selector="Button.headerTool:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Bg.Hover}"/></Style>
@@ -160,20 +168,24 @@
  </Window.Styles>
 
  <Grid RowDefinitions="40,*,26">
-  <!-- Title bar -->
-  <Border Background="{DynamicResource Bg.Panel}" BorderBrush="{DynamicResource Border.Divider}" BorderThickness="0,0,0,1" Padding="12,0,8,0">
+  <!-- Title bar: the window's own caption (system buttons drawn over its right end on Windows). -->
+  <Border Name="titleBar" Background="{DynamicResource Bg.Panel}" BorderBrush="{DynamicResource Border.Divider}" BorderThickness="0,0,0,1" Padding="10,0,8,0">
    <DockPanel>
-    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+    <StackPanel Name="titleTools" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
      <Button Name="backToWorkspace" Classes="tool text" IsVisible="{Binding IsVisible, ElementName=settingsPage}" Content="{local:Tr 'Back to workspace'}" ToolTip.Tip="Esc"/>
      <Button Name="settingsButton" Classes="tool" Content="" ToolTip.Tip="{local:Tr 'Application settings'}"/>
     </StackPanel>
-    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-     <Border CornerRadius="5" Background="{DynamicResource Accent}" Width="22" Height="22">
-      <PathIcon Width="14" Height="14" Foreground="{DynamicResource Text.OnAccent}" Data="M1,14 L7,5 L10,9 L13,7 L19,14 Z M1,15.6 H19 V17.4 H1 Z"/>
+    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+     <Border CornerRadius="4" Background="{DynamicResource Accent}" Width="18" Height="18" ToolTip.Tip="RowPeek">
+      <PathIcon Width="11" Height="11" Foreground="{DynamicResource Text.OnAccent}" Data="M1,14 L7,5 L10,9 L13,7 L19,14 Z M1,15.6 H19 V17.4 H1 Z"/>
      </Border>
-     <TextBlock Text="RowPeek" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
-     <TextBlock Text="/" Classes="muted" VerticalAlignment="Center"/>
-     <TextBlock Name="workspaceTitle" Text="{local:Tr 'Workspace'}" Classes="caption" VerticalAlignment="Center"/>
+     <Button Name="sessionSwitch" Classes="switcher" ToolTip.Tip="{local:Tr 'Switch connection'}">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+       <TextBlock Name="workspaceTitle" Text="RowPeek" FontWeight="SemiBold" VerticalAlignment="Center"/>
+       <PathIcon Name="sessionChevron" Width="9" Height="9" Foreground="{DynamicResource Text.Secondary}" Data="M6,9 L12,15 18,9" VerticalAlignment="Center"/>
+      </StackPanel>
+     </Button>
+     <TextBlock Name="workspaceDetail" Classes="muted" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
    </DockPanel>
   </Border>

@@ -243,5 +243,7 @@
   "{0} of them hold data · ≈ {1:N0} rows in total": "З даними: {0} · разом ≈ {1:N0} рядків",
   "SQL · {0} statement(s)": "SQL · команд: {0}",
   "Show the log": "Показати журнал",
-  "Hide the log": "Сховати журнал"
+  "Hide the log": "Сховати журнал",
+  "Switch connection": "Перемкнути підключення",
+  "New connection…": "Нове підключення…"
 }

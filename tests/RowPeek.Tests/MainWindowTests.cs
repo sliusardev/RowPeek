@@ -40,6 +40,50 @@ public class MainWindowTests
 
     private static string Text(TabItem tab) => string.Concat(((TextBlock)((Grid)tab.Header!).Children[1]).Inlines!.OfType<Avalonia.Controls.Documents.Run>().Select(r => r.Text));
 
+    [Theory]
+    [InlineData("MySQL", "8.0.36", "MySQL 8.0.36")]
+    [InlineData("MySQL", "11.4.2-MariaDB", "MariaDB 11.4.2")]
+    [InlineData("MySQL", "5.5.5-10.11.6-MariaDB-log", "MariaDB 10.11.6")]
+    [InlineData("PostgreSQL", "16.2 (Debian 16.2-1)", "PostgreSQL 16.2")]
+    [InlineData("SQLite", "3.46.1", "SQLite 3.46.1")]
+    [InlineData("SQLite", "", "SQLite")]
+    public void Server_label_names_the_engine_and_version(string engine, string version, string expected) =>
+        Assert.Equal(expected, MainWindow.ServerLabel(Enum.Parse<Engine>(engine), version));
+
+    [AvaloniaFact]
+    public async Task Title_bar_shows_the_connection_and_switches_between_them()
+    {
+        var (window, s) = await Connected();
+        var other = window.AddSession(FileDatabase("second"));
+        window.current = s;
+        window.tree.SelectedItem = s.Node;
+        Assert.Equal("local", window.FindControl<TextBlock>("workspaceTitle")!.Text);
+        Assert.StartsWith("SQLite 3.", window.FindControl<TextBlock>("workspaceDetail")!.Text);
+        var menu = window.SessionMenu();
+        var items = menu.Items.OfType<MenuItem>().ToList();
+        Assert.Equal(3, items.Count); // two connections and "New connection…"
+        items[1].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Same(other, window.current);
+        Assert.Equal("second", window.FindControl<TextBlock>("workspaceTitle")!.Text);
+        Assert.EndsWith(".db", window.FindControl<TextBlock>("workspaceDetail")!.Text); // not connected: just the file
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task The_connection_row_has_its_own_connect_button()
+    {
+        var (window, s) = await Connected();
+        var button = ((Grid)s.Node.Header!).Children.OfType<Button>().Single();
+        Assert.Equal(Lang.T("Disconnect"), ToolTip.GetTip(button));
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(50);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(s.Database);
+        var again = ((Grid)s.Node.Header!).Children.OfType<Button>().Single();
+        Assert.Equal(Lang.T("Connect"), ToolTip.GetTip(again));
+        window.Close();
+    }
+
     [AvaloniaFact]
     public void Explorer_toolbar_has_no_profile_edit_or_delete()
     {
