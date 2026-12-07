@@ -244,12 +244,15 @@ internal sealed partial class MainWindow : Window
             {
                 Add("Open table", () => OpenTable(s, t.Table), idle);
                 Add("Open SQL console", () => { NewConsole(s, t.Table); return Task.CompletedTask; }, idle);
+                Add("Export table…", () => ExportTables(s, selected, null, false), idle);
                 menu.Items.Add(new Separator());
                 Add("Empty table…", () => DropTables(s, selected, true), idle);
                 Add("Drop table…", () => DropTables(s, selected, false), idle);
             }
             else
             {
+                AddText(Lang.T("Export tables ({0})…", selected.Count), () => ExportTables(s, selected, null, false), idle);
+                menu.Items.Add(new Separator());
                 AddText(Lang.T("Empty tables ({0})…", selected.Count), () => DropTables(s, selected, true), idle);
                 AddText(Lang.T("Drop tables ({0})…", selected.Count), () => DropTables(s, selected, false), idle);
             }
@@ -259,6 +262,7 @@ internal sealed partial class MainWindow : Window
         {
             Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
             Add("Run SQL file…", () => ImportFile(s, n.Schema), open && idle);
+            Add("Export schema…", () => ExportTables(s, [], n.Schema, false), open && idle);
             Add("Drop schema…", () => DropSchema(s, n.Schema), open && idle && !SchemaOps.IsProtected(s.Profile.Engine, n.Schema));
             menu.Items.Add(new Separator());
             Add("Refresh", () => RefreshTree(s), open && idle);
@@ -269,6 +273,7 @@ internal sealed partial class MainWindow : Window
         Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
         Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
         Add("Run SQL file…", () => ImportFile(s, null), open && idle);
+        Add("Export database…", () => ExportTables(s, [], null, true), open && idle);
         menu.Items.Add(new Separator());
         Add("Edit profile", () => Edit(s), idle);
         Add("Delete profile", () => Delete(s), idle);
@@ -725,6 +730,34 @@ internal sealed partial class MainWindow : Window
             op.Add(LogKind.Success, Lang.T("Done"));
         });
         if (s.Database != null && !s.Busy) await RefreshTree(s);
+    }
+
+    /// Export of the chosen tables (all tables listed), one schema (its tables, all checked) or the whole database.
+    internal async Task ExportTables(Session s, IReadOnlyList<TableName> selected, string? schema, bool whole,
+        Func<ExportDialog, Task<ExportRequest?>>? ask = null)
+    {
+        if (s.Database == null || s.Busy) return;
+        List<string>? schemas = null;
+        List<TableName>? all = null;
+        await Work(s, async token => (schemas, all) = await Catalog(s, token));
+        if (schemas == null || all == null) return;
+        var engine = s.Profile.Engine;
+        var list = schema != null ? all.Where(t => SameSchema(engine, t.Schema, schema)).ToList() : all;
+        IReadOnlyCollection<TableName> check = schema != null || whole ? list : selected;
+        IReadOnlyList<string> extras = schema != null ? [schema]
+            // SQLite "main" is protected only from dropping; its views belong in the export.
+            : whole ? schemas.Where(n => engine == Engine.SQLite ? !n.Equals("temp", StringComparison.OrdinalIgnoreCase) : !SchemaOps.IsProtected(engine, n)).ToList()
+            : [];
+        bool qualifyLabels = list.Select(t => t.Schema).Distinct(SchemaOps.SchemaComparer(engine)).Count() > 1;
+        var dialog = new ExportDialog(s.Profile, list, check, extras, qualifyLabels);
+        var request = await (ask ?? (d => d.Show(this)))(dialog);
+        if (request == null) return;
+        string name = Path.GetFileName(request.Target.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        await RunJob(s, Lang.T("Export {0}", name), async (op, db, token) =>
+        {
+            var written = await new DumpExporter(s.Profile, db, op).Run(request.Target, request.Options, token);
+            op.Add(LogKind.Success, Lang.T("Saved {0}", written.Count == 1 ? written[0] : request.Target));
+        });
     }
 
     private static string? DefaultSchema(Session s, List<string> schemas) => s.Profile.Engine switch

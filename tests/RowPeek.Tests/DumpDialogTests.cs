@@ -70,4 +70,90 @@ public class DumpDialogTests
         }
         finally { File.Delete(file); }
     }
+
+    private static readonly TableName A = new("public", "alpha"), B = new("public", "beta"), C = new("sales", "Alpaca");
+
+    private static ExportDialog Export(IReadOnlyCollection<TableName>? selected = null, IReadOnlyList<string>? extras = null) =>
+        new(Pg, [A, B, C], selected ?? [B], extras ?? ["public"], true);
+
+    private static List<TableName> Checked(ExportDialog d) => d.checks.Where(c => c.Value.IsChecked == true).Select(c => c.Key).ToList();
+
+    [AvaloniaFact]
+    public void Export_checks_the_preselected_tables()
+    {
+        var d = Export([C, B]);
+        Assert.Equal([B, C], Checked(d));
+        Assert.Equal("1000", d.rows.Text);
+        Assert.True(d.extras.IsVisible);
+        Assert.True(d.extras.IsChecked);
+        Assert.Equal("sales.Alpaca", d.checks[C].Content);
+    }
+
+    [AvaloniaFact]
+    public void Export_filter_and_none_touch_only_visible_rows()
+    {
+        var d = Export([A, B, C]);
+        d.filter.Text = "ALP";
+        Assert.True(d.checks[A].IsVisible);
+        Assert.False(d.checks[B].IsVisible);
+        Assert.True(d.checks[C].IsVisible);
+        d.selectNone.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal([B], Checked(d));
+        d.selectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal([A, B, C], Checked(d));
+        d.filter.Text = "";
+        Assert.True(d.checks[B].IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void Export_needs_a_target_tables_and_a_valid_row_count()
+    {
+        var d = Export();
+        Assert.False(d.ok.IsEnabled);
+        d.target.Text = "C:/dumps/shop.sql";
+        Assert.True(d.ok.IsEnabled);
+        d.rows.Text = "0";
+        Assert.False(d.ok.IsEnabled);
+        d.rows.Text = "100001";
+        Assert.False(d.ok.IsEnabled);
+        d.rows.Text = "500";
+        Assert.True(d.ok.IsEnabled);
+        d.checks[B].IsChecked = false;
+        Assert.False(d.ok.IsEnabled);
+        Assert.Null(d.Request);
+    }
+
+    [AvaloniaFact]
+    public void Export_request_carries_every_option()
+    {
+        var d = Export([A, C]);
+        d.target.Text = "C:/dumps";
+        d.content.SelectedIndex = 2;
+        d.dropTables.IsChecked = false;
+        d.insert.SelectedIndex = 1;
+        d.rows.Text = "250";
+        d.filePerTable.IsChecked = true;
+        d.compress.IsChecked = true;
+        var r = d.Request!;
+        Assert.Equal("C:/dumps", r.Target);
+        var o = r.Options;
+        Assert.Equal([A, C], o.Tables);
+        Assert.Equal((ExportContent.DataOnly, false, InsertStyle.IgnoreDuplicates, 250, true, true), (o.Content, o.DropTables, o.Insert, o.RowsPerInsert, o.FilePerTable, o.Compress));
+        Assert.Equal(["public"], o.ExtrasSchemas!);
+        d.extras.IsChecked = false;
+        Assert.Null(d.Request!.Options.ExtrasSchemas);
+    }
+
+    [AvaloniaFact]
+    public void Export_hides_extras_without_schemas_and_names_engine_inserts()
+    {
+        var d = new ExportDialog(Lite, [new TableName("main", "t")], [], [], false);
+        Assert.False(d.extras.IsVisible);
+        Assert.Empty(Checked(d));
+        Assert.Equal("t", d.checks.Single().Value.Content);
+        Assert.Contains("INSERT OR IGNORE", d.insert.Items.OfType<string>());
+        d.target.Text = "x.sql";
+        d.checks.Single().Value.IsChecked = true;
+        Assert.Null(d.Request!.Options.ExtrasSchemas);
+    }
 }

@@ -125,4 +125,60 @@ public class DumpExplorerTests
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(OperationState.Cancelled, w.log.Operations[^1].State);
     }
+
+    [AvaloniaFact]
+    public async Task Table_schema_and_connection_menus_offer_export()
+    {
+        var (w, s) = await Connected();
+        Assert.Contains(Lang.T("Export database…"), Menu(w.ContextMenuFor(s.Node)));
+        var schemaNode = s.Node.Items.OfType<TreeViewItem>().First(i => i.Tag is MainWindow.SchemaNode);
+        Assert.Contains(Lang.T("Export schema…"), Menu(w.ContextMenuFor(schemaNode)));
+        var tables = schemaNode.Items.OfType<TreeViewItem>().ToList();
+        Assert.Contains(Lang.T("Export table…"), Menu(w.ContextMenuFor(tables[0])));
+        var tree = w.FindControl<TreeView>("tree")!;
+        foreach (var t in tables) tree.SelectedItems.Add(t);
+        Assert.Contains(Lang.T("Export tables ({0})…", tables.Count), Menu(w.ContextMenuFor(tables[0])));
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Export_writes_a_dump_that_imports_into_a_new_file()
+    {
+        var (w, s) = await Connected();
+        string dump = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.sql");
+        var copy = MainWindowTests.FileDatabase("copy");
+        try
+        {
+            ExportDialog? shown = null;
+            await w.ExportTables(s, [], "main", false, d =>
+            {
+                shown = d;
+                d.target.Text = dump;
+                return Task.FromResult(d.Request);
+            });
+            Assert.Equal(2, shown!.checks.Values.Count(c => c.IsChecked == true));
+            var op = w.log.Operations[^1];
+            Assert.Equal(OperationState.Succeeded, op.State);
+            Assert.Contains(Path.GetFileName(dump), op.Title);
+            Assert.Contains(op.Entries(), e => e.Kind == LogKind.Success && e.Text.Contains(dump));
+
+            using var db = (SqliteConnection)copy.CreateConnection(bulk: true);
+            db.Open();
+            using (var drop = db.CreateCommand()) { drop.CommandText = "DROP TABLE users; DROP TABLE posts"; drop.ExecuteNonQuery(); }
+            var result = await new DumpImporter(copy, db, new OperationLog().Start("import", "t")).Run(dump, new ImportOptions(), default);
+            Assert.Equal(0, result.Failed);
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT group_concat(name, ',') FROM (SELECT name FROM users ORDER BY id)";
+            Assert.Equal("Ada,Linus", cmd.ExecuteScalar());
+            cmd.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'posts'";
+            Assert.Equal(1L, cmd.ExecuteScalar());
+        }
+        finally
+        {
+            w.Close();
+            SqliteConnection.ClearAllPools();
+            File.Delete(dump);
+            try { File.Delete(copy.Database); } catch (IOException) { }
+        }
+    }
 }

@@ -176,3 +176,179 @@ internal sealed class ImportDialog
 
     public Task<ImportRequest?> Show(Window owner) => Window.ShowDialog<ImportRequest?>(owner);
 }
+
+internal sealed record ExportRequest(string Target, ExportOptions Options);
+
+/// "Export dump": which tables (checkboxes with a filter), what to write and where.
+internal sealed class ExportDialog
+{
+    private readonly Profile profile;
+    private readonly IReadOnlyList<TableName> tables;
+    private readonly IReadOnlyList<string> extrasSchemas;
+    internal readonly Window Window;
+    internal readonly TextBox filter = new() { Watermark = Lang.T("Filter tables") };
+    internal readonly IReadOnlyDictionary<TableName, CheckBox> checks;
+    internal readonly Button selectAll = new() { Content = Lang.T("Select all") };
+    internal readonly Button selectNone = new() { Content = Lang.T("Select none") };
+    internal readonly ComboBox content = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    internal readonly CheckBox dropTables = new() { IsChecked = true, Content = Lang.T("Drop tables before creating them") };
+    internal readonly ComboBox insert = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    internal readonly TextBox rows = new() { Text = "1000", Width = 110 };
+    internal readonly CheckBox filePerTable = new() { Content = Lang.T("A file per table, into a folder") };
+    internal readonly CheckBox compress = new() { Content = Lang.T("Compress with gzip (.gz)") };
+    internal readonly CheckBox extras = new() { IsChecked = true };
+    internal readonly TextBox target = new();
+    internal readonly Button browse = new() { Content = Lang.T("Browse…") };
+    private readonly TextBlock targetLabel = new();
+    internal readonly Button ok;
+
+    public ExportDialog(Profile p, IReadOnlyList<TableName> tables, IReadOnlyCollection<TableName> selected,
+        IReadOnlyList<string> extrasSchemas, bool qualifyLabels)
+    {
+        profile = p;
+        this.tables = tables;
+        this.extrasSchemas = extrasSchemas;
+        var body = new StackPanel { Spacing = 8 };
+
+        body.Children.Add(new TextBlock { Text = Lang.T("Tables") });
+        var tools = new DockPanel();
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(6, 0, 0, 0), Children = { selectAll, selectNone } };
+        DockPanel.SetDock(buttons, Dock.Right);
+        tools.Children.Add(buttons);
+        tools.Children.Add(filter);
+        body.Children.Add(tools);
+        var list = new StackPanel { Spacing = 2 };
+        var map = new Dictionary<TableName, CheckBox>();
+        foreach (var t in tables)
+        {
+            var box = new CheckBox { Content = qualifyLabels ? $"{t.Schema}.{t.Table}" : t.Table, IsChecked = selected.Contains(t) };
+            box.IsCheckedChanged += (_, _) => Update();
+            map[t] = box;
+            list.Children.Add(box);
+        }
+        checks = map;
+        body.Children.Add(new Border
+        {
+            BorderThickness = new Thickness(1), Padding = new Thickness(8, 4), Height = 200,
+            Child = new ScrollViewer { Content = list }
+        }.Res(Border.BorderBrushProperty, "Border.Divider"));
+
+        content.ItemsSource = new[] { Lang.T("Structure and data"), Lang.T("Structure only"), Lang.T("Data only") };
+        content.SelectedIndex = 0;
+        insert.ItemsSource = new[]
+        {
+            "INSERT",
+            p.Engine switch { Engine.MySQL => "INSERT IGNORE", Engine.SQLite => "INSERT OR IGNORE", _ => "INSERT … ON CONFLICT DO NOTHING" }
+        };
+        insert.SelectedIndex = 0;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto"), RowSpacing = 8, ColumnSpacing = 12 };
+        void Cell(Control c, int row, int column)
+        {
+            Grid.SetRow(c, row);
+            Grid.SetColumn(c, column);
+            if (c is TextBlock) c.VerticalAlignment = VerticalAlignment.Center;
+            grid.Children.Add(c);
+        }
+        Cell(new TextBlock { Text = Lang.T("Content") }, 0, 0);
+        Cell(content, 0, 1);
+        Cell(new TextBlock { Text = Lang.T("Statements") }, 1, 0);
+        Cell(insert, 1, 1);
+        Cell(new TextBlock { Text = Lang.T("Rows per INSERT") }, 2, 0);
+        Cell(rows, 2, 1);
+        rows.HorizontalAlignment = HorizontalAlignment.Left;
+        body.Children.Add(grid);
+        body.Children.Add(dropTables);
+        extras.Content = p.Engine switch
+        {
+            Engine.MySQL => Lang.T("Views, triggers, procedures and functions"),
+            Engine.PostgreSQL => Lang.T("Views and enum types"),
+            _ => Lang.T("Views")
+        };
+        extras.IsVisible = extrasSchemas.Count > 0;
+        body.Children.Add(extras);
+        body.Children.Add(filePerTable);
+        body.Children.Add(compress);
+        body.Children.Add(targetLabel);
+        var row = new DockPanel();
+        browse.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(browse, Dock.Right);
+        row.Children.Add(browse);
+        row.Children.Add(target);
+        body.Children.Add(row);
+
+        ok = Dialogs.Action("Export", true);
+        var cancel = Dialogs.Action("Cancel", false);
+        Window = Dialogs.Shell(Lang.T("Export dump"), body, cancel, ok);
+        Window.Width = 520;
+        ok.Click += (_, _) => Window.Close(Request);
+        cancel.Click += (_, _) => Window.Close(null);
+        browse.Click += async (_, _) => await Browse();
+        filter.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Filter(); };
+        selectAll.Click += (_, _) => SetVisible(true);
+        selectNone.Click += (_, _) => SetVisible(false);
+        foreach (var box in new[] { target, rows })
+            box.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Update(); };
+        content.SelectionChanged += (_, _) => Update();
+        insert.SelectionChanged += (_, _) => Update();
+        foreach (var box in new[] { dropTables, filePerTable, compress, extras }) box.IsCheckedChanged += (_, _) => Update();
+        Update();
+    }
+
+    private string Target => target.Text?.Trim() ?? "";
+
+    private void Filter()
+    {
+        string text = filter.Text?.Trim() ?? "";
+        foreach (var (t, box) in checks)
+            box.IsVisible = text.Length == 0 || ((string)box.Content!).Contains(text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void SetVisible(bool value)
+    {
+        foreach (var box in checks.Values.Where(b => b.IsVisible)) box.IsChecked = value;
+    }
+
+    private async Task Browse()
+    {
+        if (filePerTable.IsChecked == true)
+        {
+            var folders = await Window.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false });
+            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } folder) target.Text = folder;
+            return;
+        }
+        bool gz = compress.IsChecked == true;
+        var file = await Window.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            SuggestedFileName = (profile.Engine == Engine.SQLite ? System.IO.Path.GetFileNameWithoutExtension(profile.Database) : profile.Database is { Length: > 0 } d ? d : profile.Name)
+                                + (gz ? ".sql.gz" : ".sql"),
+            DefaultExtension = gz ? "gz" : "sql",
+            FileTypeChoices = [new FilePickerFileType(Lang.T("SQL dumps")) { Patterns = [gz ? "*.sql.gz" : "*.sql"] }]
+        });
+        if (file?.TryGetLocalPath() is { } path) target.Text = path;
+    }
+
+    private int? RowsPerInsert => int.TryParse(rows.Text?.Trim(), out int n) && n is >= 1 and <= 100_000 ? n : null;
+
+    public ExportRequest? Request
+    {
+        get
+        {
+            var picked = tables.Where(t => checks[t].IsChecked == true).ToList();
+            if (picked.Count == 0 || Target.Length == 0 || RowsPerInsert is not { } perInsert) return null;
+            var kind = content.SelectedIndex switch { 1 => ExportContent.StructureOnly, 2 => ExportContent.DataOnly, _ => ExportContent.StructureAndData };
+            return new ExportRequest(Target, new ExportOptions(picked, kind, dropTables.IsChecked == true,
+                insert.SelectedIndex == 1 ? InsertStyle.IgnoreDuplicates : InsertStyle.Plain, perInsert,
+                filePerTable.IsChecked == true, compress.IsChecked == true,
+                extras.IsVisible && extras.IsChecked == true ? extrasSchemas : null));
+        }
+    }
+
+    private void Update()
+    {
+        dropTables.IsEnabled = content.SelectedIndex != 2;
+        targetLabel.Text = filePerTable.IsChecked == true ? Lang.T("Folder") : Lang.T("File");
+        ok.IsEnabled = Request != null;
+    }
+
+    public Task<ExportRequest?> Show(Window owner) => Window.ShowDialog<ExportRequest?>(owner);
+}
