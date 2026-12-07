@@ -428,4 +428,35 @@ public class EngineTests
             ? $"SELECT count(*) FROM information_schema.tables WHERE table_schema = '{Scratch}'"
             : $"SELECT count(*) FROM pg_tables WHERE schemaname = '{Scratch}'"));
     }
+
+    [EngineTheory]
+    [InlineData("mysql")]
+    public async Task MySql_structure_for_export(string engine)
+    {
+        using var server = new Server(engine);
+        server.Exec($"CREATE TABLE {server.Table("parent")} (id int PRIMARY KEY)");
+        server.Exec($"CREATE TABLE {server.Table("child")} (id int AUTO_INCREMENT PRIMARY KEY, pid int, qty int, twice int AS (qty * 2) STORED, created datetime DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (pid) REFERENCES {server.Table("parent")} (id))");
+        server.Exec($"CREATE VIEW {server.Table("v_child")} AS SELECT id FROM {server.Table("child")}");
+        server.Exec($"CREATE VIEW {server.Table("a_on_view")} AS SELECT id FROM {server.Table("v_child")}");
+        server.Exec($"CREATE PROCEDURE {server.Table("p_count")}() BEGIN SELECT COUNT(*) FROM child; END");
+        server.Exec($"CREATE TRIGGER {server.Table("t_child")} BEFORE INSERT ON {server.Table("child")} FOR EACH ROW SET NEW.qty = IFNULL(NEW.qty, 0)");
+        using var db = server.Profile.CreateConnection(bulk: true);
+        await db.OpenAsync();
+        await DumpStructure.Prepare(db, server.Profile, Scratch, default);
+
+        var t = await DumpStructure.Table(db, server.Profile, new TableName(Scratch, "child"), false, default);
+        Assert.StartsWith("CREATE TABLE `child`", Assert.Single(t.Create));
+        Assert.Equal([false, false, false, true, false], t.Columns.Select(c => c.Generated));
+        var q = await DumpStructure.Table(db, server.Profile, new TableName(Scratch, "child"), true, default);
+        Assert.StartsWith("CREATE TABLE `rowpeek_check`.`child`", Assert.Single(q.Create));
+
+        var extras = await DumpStructure.Extras(db, server.Profile, Scratch, false, default);
+        Assert.Equal(["`v_child`", "`a_on_view`"], extras.Views.Select(v => v.Name));
+        Assert.All(extras.Views, v => Assert.DoesNotContain("DEFINER=", v.Sql));
+        Assert.DoesNotContain("rowpeek_check", extras.Views[0].Sql);
+        var proc = Assert.Single(extras.Routines);
+        Assert.Equal("PROCEDURE", proc.Kind);
+        Assert.StartsWith("CREATE PROCEDURE", proc.Sql);
+        Assert.StartsWith("CREATE TRIGGER", Assert.Single(extras.Triggers).Sql);
+    }
 }
