@@ -321,4 +321,111 @@ public class EngineTests
         }
         finally { File.Delete(file); }
     }
+
+    /// Runs a dump on a fresh bulk connection; <paramref name="prepare"/> sets that connection up first.
+    private static async Task<(ImportResult Result, LogOperation Op)> Import(Server server, IEnumerable<string> lines, ImportOptions options,
+        Action<DbConnection>? prepare = null, Func<CancellationTokenSource, Action<long>>? afterCopyRow = null)
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.sql");
+        File.WriteAllText(file, string.Join("\n", lines) + "\n");
+        try
+        {
+            var op = new OperationLog().Start("import", "t");
+            using var bulk = server.Profile.CreateConnection(bulk: true);
+            await bulk.OpenAsync();
+            prepare?.Invoke(bulk);
+            using var cts = new CancellationTokenSource();
+            var importer = new DumpImporter(server.Profile, bulk, op) { AfterCopyRow = afterCopyRow?.Invoke(cts) };
+            return (await importer.Run(file, options, cts.Token), op);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [EngineTheory]
+    [InlineData("postgresql")]
+    public async Task Cancelled_copy_leaves_no_rows(string engine)
+    {
+        using var server = new Server(engine);
+        server.Exec($"CREATE TABLE {server.Table("big")} (id int)");
+        var lines = new List<string> { $"COPY {Scratch}.big (id) FROM stdin;" };
+        for (int i = 0; i < 5000; i++) lines.Add(i.ToString());
+        lines.Add("\\.");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Import(server, lines, new ImportOptions(),
+            afterCopyRow: cts => n => { if (n == 1000) cts.Cancel(); }));
+        Assert.Equal("0", server.Scalar($"SELECT count(*) FROM {server.Table("big")}"));
+    }
+
+    [EngineTheory]
+    [InlineData("mysql")]
+    public async Task Data_only_import_keeps_the_dump_time_zone(string engine)
+    {
+        using var server = new Server(engine);
+        server.Exec($"CREATE TABLE {server.Table("target")} (id int, ts TIMESTAMP NULL)");
+        var (result, _) = await Import(server, [
+                "/*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE */;",
+                "/*!40103 SET TIME_ZONE='+00:00' */;",
+                "/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;",
+                "CREATE TABLE `src` (`id` int, `ts` timestamp NULL);",
+                "INSERT INTO `src` VALUES (1,'2020-01-01 00:00:00');",
+                "INSERT INTO `other` VALUES (2);"
+            ],
+            new ImportOptions(ImportMode.DataOnly, SourceTable: "src", TargetTable: new TableName(Scratch, "target")),
+            prepare: db =>
+            {
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = "SET time_zone = '+05:00'";
+                cmd.ExecuteNonQuery();
+            });
+        Assert.Equal(new ImportResult(3, 3, 0), result);
+        server.Exec("SET time_zone = '+00:00'");
+        Assert.Equal("2020-01-01 00:00:00", server.Scalar($"SELECT DATE_FORMAT(ts, '%Y-%m-%d %H:%i:%s') FROM {server.Table("target")}"));
+    }
+
+    [EngineTheory]
+    [InlineData("postgresql")]
+    public async Task Chosen_schema_warns_about_the_dump_search_path_and_schemas(string engine)
+    {
+        using var server = new Server(engine);
+        const string chosen = "rowpeek_other";
+        server.Exec($"DROP SCHEMA IF EXISTS {chosen} CASCADE");
+        server.Exec($"CREATE SCHEMA {chosen}");
+        try
+        {
+            var (result, op) = await Import(server, [
+                    "SELECT pg_catalog.set_config('search_path', '', false);",
+                    "SET search_path = public;",
+                    $"CREATE TABLE {Scratch}.t (id int);",
+                    $"INSERT INTO {Scratch}.t VALUES (1);",
+                    $"INSERT INTO {Scratch}.t VALUES (2);",
+                    "CREATE TABLE plain (id int);"
+                ],
+                new ImportOptions(Schema: chosen));
+            Assert.Equal(new ImportResult(4, 2, 0), result);
+            Assert.Single(op.Entries(), e => e.Kind == LogKind.Warning && e.Text.Contains("search_path"));
+            Assert.Single(op.Entries(), e => e.Kind == LogKind.Warning && e.Text.Contains(Scratch) && e.Text.Contains(chosen));
+            Assert.Equal("2", server.Scalar($"SELECT count(*) FROM {server.Table("t")}"));
+            Assert.Equal("1", server.Scalar($"SELECT count(*) FROM pg_tables WHERE schemaname = '{chosen}' AND tablename = 'plain'"));
+        }
+        finally
+        {
+            server.Exec($"DROP SCHEMA IF EXISTS {chosen} CASCADE");
+            server.Exec("DROP TABLE IF EXISTS public.plain");
+        }
+    }
+
+    [EngineTheory]
+    [InlineData("mysql")]
+    [InlineData("postgresql")]
+    public async Task Dumps_that_are_not_utf8_are_refused(string engine)
+    {
+        using var server = new Server(engine);
+        string[] lines = server.MySql
+            ? ["/*!40101 SET NAMES latin1 */;", "CREATE TABLE `a` (`id` int);"]
+            : ["SET client_encoding = 'WIN1251';", "CREATE TABLE a (id int);"];
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => Import(server, lines, new ImportOptions(Schema: Scratch)));
+        Assert.Contains(server.MySql ? "latin1" : "WIN1251", ex.Message);
+        Assert.Equal("0", server.Scalar(server.MySql
+            ? $"SELECT count(*) FROM information_schema.tables WHERE table_schema = '{Scratch}'"
+            : $"SELECT count(*) FROM pg_tables WHERE schemaname = '{Scratch}'"));
+    }
 }

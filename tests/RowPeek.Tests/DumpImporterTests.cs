@@ -80,6 +80,17 @@ public class DumpImporterTests : IDisposable
     }
 
     [Fact]
+    public async Task Continue_on_error_stops_when_the_connection_is_gone()
+    {
+        var op = Op();
+        var sql = new StringBuilder("CREATE TABLE a (id INTEGER);\n");
+        for (int i = 0; i < 20; i++) sql.Append($"INSERT INTO a VALUES ({i});\n");
+        var importer = new DumpImporter(profile, db, op) { AfterStatement = n => { if (n == 1) db.Close(); } };
+        await Assert.ThrowsAnyAsync<Exception>(() => importer.Run(Dump(sql.ToString()), new ImportOptions(ContinueOnError: true), default));
+        Assert.Equal(1, op.Errors);
+    }
+
+    [Fact]
     public async Task Data_only_moves_one_table_into_an_existing_table()
     {
         Scalar("CREATE TABLE target (id INTEGER, name TEXT)");

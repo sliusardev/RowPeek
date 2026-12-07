@@ -35,8 +35,7 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
     private static partial Regex CopyFromStdin();
     [GeneratedRegex(@"^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b", RegexOptions.IgnoreCase)]
     private static partial Regex TriggerStart();
-    [GeneratedRegex(@"\bEND\s*$", RegexOptions.IgnoreCase)]
-    private static partial Regex TriggerEnd();
+    private const string Sandbox = @"/*M!999999\-";
 
     public async Task<SqlStatement?> NextAsync(CancellationToken token)
     {
@@ -70,7 +69,7 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
                 pos += delimiter.Length;
                 lineStart = false;
                 if (!code) { sb.Clear(); continue; }
-                string text = sb.ToString().Trim();
+                string text = Text(sb);
                 if (engine == Engine.PostgreSQL && CopyFromStdin().IsMatch(text))
                 {
                     await ReadLine(token); // the rest of the COPY line; data starts on the next one
@@ -104,8 +103,12 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
                 case '/' when At(1) == '*':
                     if (engine == Engine.MySQL && (At(2) is '!' or '+' || At(2) == 'M' && At(3) == '!'))
                     {
+                        bool first = !code;
                         Mark();
                         await Until(sb, "*/", token);
+                        // MariaDB's sandbox line has no ';' and must not swallow the next statement.
+                        if (first && StartsWith(sb, Sandbox) && await RestOfLineBlank(sb, token))
+                            return new SqlStatement(Text(sb), start, SqlStatementKind.Meta);
                         continue;
                     }
                     await SkipBlockComment(token);
@@ -118,9 +121,9 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
                     continue;
             }
             if (!char.IsWhiteSpace(c)) Mark();
-            Take(sb);
+            Take(code ? sb : null); // whitespace before the first code char is not kept
         }
-        return code ? new SqlStatement(sb.ToString().Trim(), start) : null;
+        return code ? new SqlStatement(Text(sb), start) : null;
     }
 
     public async Task<string?> NextCopyLineAsync(CancellationToken token)
@@ -255,15 +258,39 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
     private static bool IsEString(StringBuilder sb) =>
         sb.Length > 0 && sb[^1] is 'E' or 'e' && (sb.Length == 1 || !(char.IsLetterOrDigit(sb[^2]) || sb[^2] == '_'));
 
-    /// SQLite: inside "CREATE TRIGGER … BEGIN … END" a ';' does not end the statement until END.
+    /// The statement text: it starts with code already, so only trailing whitespace may need cutting.
+    private static string Text(StringBuilder sb)
+    {
+        int n = sb.Length;
+        while (n > 0 && char.IsWhiteSpace(sb[n - 1])) n--;
+        return sb.ToString(0, n);
+    }
+
+    private static bool StartsWith(StringBuilder sb, string prefix)
+    {
+        if (sb.Length < prefix.Length) return false;
+        for (int i = 0; i < prefix.Length; i++) if (sb[i] != prefix[i]) return false;
+        return true;
+    }
+
+    /// Takes spaces and tabs into <paramref name="sb"/>; true when the line (or the input) ends after them.
+    private async Task<bool> RestOfLineBlank(StringBuilder sb, CancellationToken token)
+    {
+        while (await Fill(token) && buf[pos] is ' ' or '\t' or '\r') Take(sb);
+        return !await Fill(token) || buf[pos] == '\n';
+    }
+
+    /// SQLite: inside "CREATE TRIGGER … BEGIN … END" a ';' ends the statement only where SQLite itself says the
+    /// statement is complete (sqlite3_complete), so "CASE … END;" inside the body does not end it.
     private static bool InsideTrigger(StringBuilder sb)
     {
-        int i = 0;
-        while (i < sb.Length && char.IsWhiteSpace(sb[i])) i++;
-        if (i >= sb.Length || char.ToUpperInvariant(sb[i]) != 'C') return false;
-        string text = sb.ToString();
-        return TriggerStart().IsMatch(text.TrimStart()) && !TriggerEnd().IsMatch(text);
+        if (sb.Length == 0 || char.ToUpperInvariant(sb[0]) != 'C') return false;
+        if (!TriggerStart().IsMatch(sb.ToString(0, Math.Min(sb.Length, 64)))) return false;
+        _ = SqliteReady.Value;
+        return SQLitePCL.raw.sqlite3_complete(sb + ";") == 0;
     }
+
+    private static readonly Lazy<bool> SqliteReady = new(() => { SQLitePCL.Batteries_V2.Init(); return true; });
 }
 
 /// Read-only stream wrapper that counts the bytes read from the underlying stream (progress of a file import).

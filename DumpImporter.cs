@@ -1,3 +1,4 @@
+using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Text;
@@ -18,8 +19,12 @@ internal sealed record ImportResult(long Executed, long Skipped, long Failed);
 internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperation op)
 {
     internal Action<long>? AfterStatement { get; init; }
-    private long executed, skipped, failed;
+    internal Action<long>? AfterCopyRow { get; init; }
+    private long executed, skipped, failed, total = 1;
     private TextWriter? file;
+    private CountingStream? raw;
+    private readonly Stopwatch clock = new();
+    private TimeSpan reported;
 
     public static string LogFileFor(string dump) => dump + ".log";
 
@@ -27,12 +32,15 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
     {
         if (o.Mode == ImportMode.DataOnly && (o.SourceTable == null || o.TargetTable == null))
             throw new ArgumentException("Data-only import needs a source and a target table.", nameof(o));
-        long total = Math.Max(1, new FileInfo(path).Length);
+        total = Math.Max(1, new FileInfo(path).Length);
         string target = o.TargetTable is { } tt ? SchemaOps.Name(profile, tt) : "";
-        var clock = Stopwatch.StartNew();
-        var reported = TimeSpan.Zero;
+        clock.Restart();
+        reported = TimeSpan.Zero;
         bool? keys = null;
-        using var stream = SqlScriptReader.OpenFile(path, out var raw);
+        // A chosen schema in a full import: the file's own search_path and schema names are reported once.
+        bool chosen = o.Mode == ImportMode.Full && o.Schema != null && profile.Engine != Engine.SQLite;
+        bool pathWarned = false, schemaWarned = false;
+        using var stream = SqlScriptReader.OpenFile(path, out raw);
         using var reader = new SqlScriptReader(stream, profile.Engine);
         file = o.WriteLogFile ? new StreamWriter(LogFileFor(path), false, new UTF8Encoding(false)) : null;
         try
@@ -43,11 +51,7 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
             while (await reader.NextAsync(token) is { } s)
             {
                 token.ThrowIfCancellationRequested();
-                if (clock.Elapsed - reported > TimeSpan.FromMilliseconds(250))
-                {
-                    reported = clock.Elapsed;
-                    Progress(Math.Min(1, (double)raw.Count / total), clock.Elapsed);
-                }
+                MaybeReport();
                 if (s.Kind == SqlStatementKind.Meta)
                 {
                     skipped++;
@@ -56,8 +60,24 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
                     continue;
                 }
                 if (o.IgnoreUse && DumpSql.IsUse(s)) { skipped++; continue; }
+                if (DumpSql.DeclaredEncoding(s, profile.Engine) is { } encoding && !DumpSql.IsUtf8(encoding, profile.Engine))
+                    throw new InvalidDataException(Lang.T("The file is encoded in {0}; RowPeek imports UTF-8 dumps only. Convert it to UTF-8 first.", encoding));
+                if (chosen && DumpSql.SetsSearchPath(s, profile.Engine))
+                {
+                    skipped++;
+                    if (!pathWarned)
+                        op.Add(LogKind.Warning, Lang.T("The file sets its own search_path; objects named with a schema in the file go to that schema."));
+                    pathWarned = true;
+                    continue;
+                }
+                if (chosen && !schemaWarned && DumpSql.Target(s, profile.Engine) is { Schema: { } named }
+                    && !SchemaOps.SameSchema(profile.Engine, named, o.Schema!))
+                {
+                    op.Add(LogKind.Warning, Lang.T("The file names schema {0}; its objects are created there, not in {1}.", named, o.Schema!));
+                    schemaWarned = true;
+                }
                 string sql = s.Text;
-                if (o.Mode == ImportMode.DataOnly)
+                if (o.Mode == ImportMode.DataOnly && !DumpSql.IsSessionSet(s, profile.Engine))
                 {
                     if (DumpSql.Target(s, profile.Engine) is not { } t || !SchemaOps.SameSchema(profile.Engine, t.Display, o.SourceTable!))
                     {
@@ -78,7 +98,7 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
                     string message = Hint(ex) is { } hint ? $"{ex.Message} {hint}" : ex.Message;
                     op.Error(message, sql, s.Line);
                     file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff}\tline {s.Line}\tERROR\t{LogOperation.OneLine(message, 1000)}\t{LogOperation.OneLine(sql, 1000)}");
-                    if (!o.ContinueOnError) throw;
+                    if (!o.ContinueOnError || db.State != ConnectionState.Open) throw; // no use going on over a dead connection
                 }
                 AfterStatement?.Invoke(executed);
             }
@@ -91,6 +111,16 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
             file = null;
         }
         return new ImportResult(executed, skipped, failed);
+    }
+
+    /// Reports progress at most every 250 ms; called by the main loop, Exec and the COPY loop.
+    private void MaybeReport()
+    {
+        if (raw == null) return;
+        var elapsed = clock.Elapsed;
+        if (elapsed - reported <= TimeSpan.FromMilliseconds(250)) return;
+        reported = elapsed;
+        Progress(Math.Min(1, (double)raw.Count / total), elapsed);
     }
 
     private void Progress(double fraction, TimeSpan elapsed)
@@ -109,27 +139,43 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
         using var cmd = db.CreateCommand();
         cmd.CommandText = sql;
         cmd.CommandTimeout = 0;
-        var clock = Stopwatch.StartNew();
+        var timer = Stopwatch.StartNew();
         int rows = await cmd.ExecuteNonQueryAsync(token);
-        op.Statement(sql, clock.Elapsed, rows >= 0 ? rows : null, line);
-        file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff}\tline {line}\t{clock.ElapsedMilliseconds} ms\t{LogOperation.OneLine(sql, 1000)}");
+        op.Statement(sql, timer.Elapsed, rows >= 0 ? rows : null, line);
+        file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff}\tline {line}\t{timer.ElapsedMilliseconds} ms\t{LogOperation.OneLine(sql, 1000)}");
+        MaybeReport();
     }
 
     private async Task Copy(string sql, SqlScriptReader reader, long line, CancellationToken token)
     {
-        var clock = Stopwatch.StartNew();
+        var timer = Stopwatch.StartNew();
         long rows = 0;
-        await using (var writer = await ((NpgsqlConnection)db).BeginTextImportAsync(sql, token))
+        var writer = (NpgsqlCopyTextWriter)await ((NpgsqlConnection)db).BeginTextImportAsync(sql, token);
+        try
         {
             while (await reader.NextCopyLineAsync(token) is { } data)
             {
                 await writer.WriteAsync(data);
                 await writer.WriteAsync('\n');
-                rows++;
+                AfterCopyRow?.Invoke(++rows);
+                if ((rows & 255) == 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    MaybeReport();
+                }
             }
+            token.ThrowIfCancellationRequested();
         }
-        op.Statement(sql, clock.Elapsed, rows, line);
-        file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff}\tline {line}\t{clock.ElapsedMilliseconds} ms\t{LogOperation.OneLine(sql, 1000)} ({rows} rows)");
+        catch
+        {
+            // Disposing the writer would commit the rows sent so far: cancel the COPY instead.
+            try { await writer.CancelAsync(); } catch { /* the original error is the one to report */ }
+            try { await writer.DisposeAsync(); } catch { /* already cancelled */ }
+            throw;
+        }
+        await writer.DisposeAsync();
+        op.Statement(sql, timer.Elapsed, rows, line);
+        file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff}\tline {line}\t{timer.ElapsedMilliseconds} ms\t{LogOperation.OneLine(sql, 1000)} ({rows} rows)");
     }
 
     /// Turns foreign key checks off; returns what KeysOn needs, or null when nothing was changed.

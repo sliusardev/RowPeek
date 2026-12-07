@@ -47,6 +47,49 @@ internal static partial class DumpSql
         return new DumpTarget(schema, table, start, i - start);
     }
 
+    [GeneratedRegex(@"^(?:/\*!\d*\s*)?SET\s", RegexOptions.IgnoreCase)]
+    private static partial Regex SessionSet();
+    [GeneratedRegex(@"FOREIGN_KEY_CHECKS|session_replication_role", RegexOptions.IgnoreCase)]
+    private static partial Regex KeyChecks();
+    [GeneratedRegex(@"^SET\s+(?:SESSION\s+|LOCAL\s+)?search_path\b|\bset_config\s*\(\s*'search_path'", RegexOptions.IgnoreCase)]
+    private static partial Regex SearchPath();
+    [GeneratedRegex(@"^(?:/\*!\d*\s*)?SET\s+(?:NAMES|CHARACTER\s+SET|CHARSET)\s+['""`]?([A-Za-z0-9_]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex MySqlNames();
+    [GeneratedRegex(@"^SET\s+(?:SESSION\s+)?client_encoding\s*(?:=|\bTO\b)\s*'?([A-Za-z0-9_-]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex PgClientEncoding();
+
+    /// A session SET of the dump (plain or a MySQL executable comment), except the foreign key switches the importer manages.
+    public static bool IsSessionSet(SqlStatement s, Engine engine)
+    {
+        if (s.Kind != SqlStatementKind.Sql || engine == Engine.SQLite) return false;
+        if (s.Text.StartsWith("/*", StringComparison.Ordinal) && (engine != Engine.MySQL || !s.Text.EndsWith("*/", StringComparison.Ordinal)))
+            return false;
+        return SessionSet().IsMatch(s.Text) && !KeyChecks().IsMatch(s.Text);
+    }
+
+    /// PostgreSQL: the statement changes search_path (SET search_path, or set_config('search_path', …) as pg_dump does).
+    public static bool SetsSearchPath(SqlStatement s, Engine engine) =>
+        engine == Engine.PostgreSQL && s.Kind == SqlStatementKind.Sql && SearchPath().IsMatch(s.Text);
+
+    /// The client encoding a statement declares (SET NAMES / CHARACTER SET, SET client_encoding), or null.
+    public static string? DeclaredEncoding(SqlStatement s, Engine engine)
+    {
+        if (s.Kind != SqlStatementKind.Sql) return null;
+        var m = engine switch
+        {
+            Engine.MySQL => MySqlNames().Match(s.Text),
+            Engine.PostgreSQL => PgClientEncoding().Match(s.Text),
+            _ => null
+        };
+        if (m is not { Success: true }) return null;
+        string name = m.Groups[1].Value;
+        return name.Equals("DEFAULT", StringComparison.OrdinalIgnoreCase) ? null : name;
+    }
+
+    public static bool IsUtf8(string encoding, Engine engine) => engine == Engine.MySQL
+        ? encoding.StartsWith("utf8", StringComparison.OrdinalIgnoreCase)
+        : encoding.ToUpperInvariant() is "UTF8" or "UTF-8" or "UNICODE";
+
     public static string Retarget(SqlStatement s, DumpTarget t, string qualifiedName) =>
         string.Concat(s.Text.AsSpan(0, t.Start), qualifiedName, s.Text.AsSpan(t.Start + t.Length));
 
@@ -89,7 +132,12 @@ internal static partial class DumpSql
             if (Target(s, engine) is not { } t) continue;
             long rows = 0;
             if (s.Kind == SqlStatementKind.Copy)
-                while (await reader.NextCopyLineAsync(token) != null) rows++;
+                while (await reader.NextCopyLineAsync(token) != null)
+                    if (++rows % 4096 == 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        progress?.Invoke(Math.Min(1, (double)raw.Count / total));
+                    }
             if (!stats.TryGetValue(t.Display, out var v)) order.Add(t.Display);
             stats[t.Display] = (v.Statements + 1, v.Rows + rows);
         }

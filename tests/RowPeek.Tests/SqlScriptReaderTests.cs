@@ -117,6 +117,30 @@ public class SqlScriptReaderTests
     }
 
     [Fact]
+    public async Task Sqlite_trigger_with_case_end_stays_whole()
+    {
+        string trigger = "CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET a = CASE WHEN new.x THEN 1 ELSE 0 END; INSERT INTO u VALUES(1); END";
+        Assert.Equal([trigger, "SELECT 'END;'"], await Texts(trigger + ";\nSELECT 'END;';", Engine.SQLite));
+        string temp = "CREATE TEMP TRIGGER IF NOT EXISTS t2 BEFORE DELETE ON t BEGIN SELECT CASE WHEN old.a THEN RAISE(ABORT, 'no; END') END; END";
+        Assert.Equal([temp, "SELECT 2"], await Texts(temp + ";\nSELECT 2;", Engine.SQLite));
+    }
+
+    [Fact]
+    public async Task MariaDb_sandbox_line_is_its_own_meta_statement()
+    {
+        var list = await Parse("/*M!999999\\- enable the sandbox mode */ \n-- MariaDB dump 10.19\nCREATE TABLE t (a int);\n/*M!100616 SET NOTE_VERBOSITY=1 */;\n", Engine.MySQL);
+        Assert.Equal([(SqlStatementKind.Meta, "/*M!999999\\- enable the sandbox mode */", 1L), (SqlStatementKind.Sql, "CREATE TABLE t (a int)", 3L),
+            (SqlStatementKind.Sql, "/*M!100616 SET NOTE_VERBOSITY=1 */", 4L)], list.Select(s => (s.Kind, s.Text, s.Line)));
+    }
+
+    [Fact]
+    public async Task Statement_text_has_no_surrounding_whitespace()
+    {
+        Assert.Equal(["SELECT 1", "SELECT  2", "SELECT 3"],
+            await Texts("  \n\t /* c */ \n  SELECT 1 \t\n ;\n\n  SELECT /* x */ 2\n;   SELECT 3  \n", Engine.PostgreSQL));
+    }
+
+    [Fact]
     public async Task Byte_order_mark_is_skipped()
     {
         var bytes = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(Encoding.UTF8.GetBytes("SELECT 'ї';")).ToArray();

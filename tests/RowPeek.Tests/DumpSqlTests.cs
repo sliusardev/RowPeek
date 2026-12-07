@@ -6,6 +6,7 @@ namespace RowPeek.Tests;
 
 public class DumpSqlTests
 {
+    private static Engine E(string name) => name switch { "mysql" => Engine.MySQL, "postgresql" => Engine.PostgreSQL, _ => Engine.SQLite };
     private static SqlStatement S(string text, SqlStatementKind kind = SqlStatementKind.Sql) => new(text, 1, kind);
 
     [Theory]
@@ -60,6 +61,75 @@ public class DumpSqlTests
         Assert.True(DumpSql.IsConnect(S("\\connect shop", SqlStatementKind.Meta)));
         Assert.True(DumpSql.IsConnect(S("\\c shop", SqlStatementKind.Meta)));
         Assert.False(DumpSql.IsConnect(S("\\restrict key", SqlStatementKind.Meta)));
+    }
+
+    [Theory]
+    [InlineData("SET time_zone = '+00:00'", "mysql", true)]
+    [InlineData("/*!40103 SET TIME_ZONE='+00:00' */", "mysql", true)]
+    [InlineData("/*!40101 SET NAMES utf8mb4 */", "mysql", true)]
+    [InlineData("/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */", "mysql", false)]
+    [InlineData("SET FOREIGN_KEY_CHECKS=0", "mysql", false)]
+    [InlineData("USE `shop`", "mysql", false)]
+    [InlineData("SETTINGS()", "mysql", false)]
+    [InlineData("INSERT INTO t VALUES ('SET x')", "mysql", false)]
+    [InlineData("/*!40101 SELECT 1 */", "mysql", false)]
+    [InlineData("SET client_encoding = 'UTF8'", "postgresql", true)]
+    [InlineData("set standard_conforming_strings = on", "postgresql", true)]
+    [InlineData("SET session_replication_role = replica", "postgresql", false)]
+    [InlineData("/*!40103 SET TIME_ZONE='+00:00' */", "postgresql", false)]
+    [InlineData("SET x = 1", "sqlite", false)]
+    public void Session_sets_are_recognised(string sql, string engine, bool expected) =>
+        Assert.Equal(expected, DumpSql.IsSessionSet(S(sql), E(engine)));
+
+    [Theory]
+    [InlineData("SET search_path = public, pg_catalog", true)]
+    [InlineData("set SESSION search_path TO x", true)]
+    [InlineData("SELECT pg_catalog.set_config('search_path', '', false)", true)]
+    [InlineData("SELECT set_config( 'search_path' , 'a', false)", true)]
+    [InlineData("SET client_encoding = 'UTF8'", false)]
+    [InlineData("INSERT INTO t VALUES ('SET search_path')", false)]
+    public void Search_path_changes_are_recognised(string sql, bool expected)
+    {
+        Assert.Equal(expected, DumpSql.SetsSearchPath(S(sql), Engine.PostgreSQL));
+        Assert.False(DumpSql.SetsSearchPath(S(sql), Engine.MySQL));
+    }
+
+    [Theory]
+    [InlineData("/*!40101 SET NAMES utf8mb4 */", "mysql", "utf8mb4", true)]
+    [InlineData("SET NAMES 'utf8'", "mysql", "utf8", true)]
+    [InlineData("SET CHARACTER SET utf8mb3", "mysql", "utf8mb3", true)]
+    [InlineData("/*!40101 SET NAMES latin1 */", "mysql", "latin1", false)]
+    [InlineData("SET NAMES cp1251 COLLATE cp1251_general_ci", "mysql", "cp1251", false)]
+    [InlineData("SET CHARACTER SET koi8u", "mysql", "koi8u", false)]
+    [InlineData("/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */", "mysql", null, true)]
+    [InlineData("SET NAMES DEFAULT", "mysql", null, true)]
+    [InlineData("SET client_encoding = 'UTF8'", "postgresql", "UTF8", true)]
+    [InlineData("SET client_encoding TO 'utf-8'", "postgresql", "utf-8", true)]
+    [InlineData("SET client_encoding = 'WIN1251'", "postgresql", "WIN1251", false)]
+    [InlineData("SET client_encoding = LATIN1", "postgresql", "LATIN1", false)]
+    [InlineData("SET NAMES latin1", "postgresql", null, true)]
+    public void Declared_encodings_are_found(string sql, string engine, string? encoding, bool utf8)
+    {
+        Assert.Equal(encoding, DumpSql.DeclaredEncoding(S(sql), E(engine)));
+        if (encoding != null) Assert.Equal(utf8, DumpSql.IsUtf8(encoding, E(engine)));
+    }
+
+    [Fact]
+    public async Task Scan_reports_progress_inside_a_long_copy()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.sql");
+        try
+        {
+            var sql = new StringBuilder("COPY a FROM stdin;\n");
+            for (int i = 0; i < 20_000; i++) sql.Append(i).Append('\n');
+            sql.Append("\\.\n");
+            File.WriteAllText(file, sql.ToString(), new UTF8Encoding(false));
+            var progress = new List<double>();
+            var pg = await DumpSql.Scan(file, Engine.PostgreSQL, progress.Add, default);
+            Assert.Equal(20_000L, pg.Single().Rows);
+            Assert.True(progress.Count >= 5, $"{progress.Count} progress reports");
+        }
+        finally { File.Delete(file); }
     }
 
     [Fact]
