@@ -49,6 +49,16 @@ RowPeek is a desktop database client for everyday work with PostgreSQL, MySQL, a
 - Create/attach and drop schemas, drop and empty tables (Ctrl/Shift multi-select, Delete key) with typed-name confirmation
 - Engine-specific SQL (`CASCADE`, `RESTART IDENTITY`, `ATTACH`/`DETACH`) shown before it runs; system schemas are protected
 
+### SQL dump import and export
+
+- **Run SQL file…** (connection and schema menus): a full dump into the chosen database/schema, or only the rows of one dumped table into an existing table (the file is scanned first and the table can be renamed on the way)
+- Plain `.sql` and `.sql.gz`; files of any size are streamed (1 MB buffer, only the current statement in memory) with MySQL `DELIMITER`, `/*!…*/`, PostgreSQL `$tag$` and `COPY … FROM stdin`, SQLite triggers
+- Options: ignore `USE` / `\connect`, continue after errors, foreign key checks off during the import, full log written to `<dump>.log`; errors name the line in the file, with hints such as `max_allowed_packet`
+- **Export table / tables / schema / database…**: table checkboxes with a filter, structure and data / structure only / data only, `DROP TABLE IF EXISTS`, plain `INSERT` or `INSERT IGNORE` / `ON CONFLICT DO NOTHING` / `INSERT OR IGNORE`, rows per `INSERT` (default 1,000, ~1 MB cap), one file or a file per table, `.gz`
+- Views, materialized views, MySQL routines and triggers, PostgreSQL enum/domain/composite/range types and sequences, SQLite views and triggers; foreign keys after the data; the export dialog remembers its options while the app runs
+- Both run in the background on their own connection with no command timeout: progress (for imports %, rate and time left), **Stop**, and every statement in the log; other tabs of the connection stay usable
+- A dump written by RowPeek for an engine imports back into that engine without loss (live round-trip tests on MySQL and PostgreSQL)
+
 ### Interface and settings
 
 - JetBrains New UI–style dark and light themes, plus "follow system"
@@ -112,12 +122,13 @@ dotnet test tests/RowPeek.Tests
 ROWPEEK_ENGINES=1 dotnet test tests/RowPeek.Tests
 ```
 
-Server settings for live tests: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROWPEEK_PG_HOST/PORT/USER/PASSWORD/DATABASE` (defaults: `127.0.0.1`, `root` / `postgres`, empty password). Tests use an isolated data directory (`ROWPEEK_DATA_DIR`), so real profiles and settings are never touched. Dark and light screenshots are written to `TestResults/screens`. See `SPEC.md` for the full list of covered behaviour.
+Server settings for live tests: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROWPEEK_PG_HOST/PORT/USER/PASSWORD/DATABASE` (defaults: `127.0.0.1`, `root` / `postgres`, empty password). Tests use an isolated data directory (`ROWPEEK_DATA_DIR`), so real profiles and settings are never touched. Dark and light screenshots (main window, dump dialogs, import log) are written to `TestResults/screens`. See `SPEC.md` for the full list of covered behaviour.
 
 ## Code map
 
 - `MainWindow.axaml`, `MainWindow.cs` - workspace shell, Database Explorer, per-connection sessions and operations, document list, settings
 - `Themes.axaml`, `AppTheme.cs` - semantic colour palette (dark/light) and theme switching
+- `AppStyles.axaml` - typography and primary/danger button styles shared by the main window and dialog windows
 - `Dialogs.cs` - confirmation and password dialogs
 - `OperationLog.cs` - operation and log-entry model with bounded memory
 - `LogPanel.cs` - bottom "Log" panel
@@ -129,6 +140,13 @@ Server settings for live tests: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROW
 - `ProfileDialog.cs` - connection profile editor and connection test
 - `Profile.cs` - profile model and provider-specific connection creation
 - `ProfileStore.cs` - profile persistence in local application data
+- `SqlScriptReader.cs` - streaming split of SQL scripts into statements per engine (quotes, comments, `DELIMITER`, `$tag$`, `COPY`)
+- `DumpSql.cs` - statement classification (INSERT/COPY targets, session `SET`s, encodings), file scan for tables with data
+- `DumpImporter.cs` - runs a dump on its own connection: full and data-only modes, error policy, foreign key toggling, `COPY`
+- `DumpStructure.cs` - DDL for export from each engine's catalog (tables, keys, indexes, views, types, routines, triggers)
+- `SqlLiteral.cs` - per-engine SQL literals and batched multi-row `INSERT`s
+- `DumpExporter.cs` - streaming dump writer: header/footer `SET`s, structure, data, gzip, file per table
+- `DumpDialogs.cs` - "Run SQL file" and "Export dump" dialogs
 - `UiSettings.cs` - persisted density and theme
 - `ButtonIcons.cs` - shared stroke icons and toolbar buttons
 - `Lang.cs`, `Locales/uk.json` - runtime localization
@@ -140,7 +158,10 @@ Server settings for live tests: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROW
 
 - SSH tunneling is not connected to profile opening yet
 - MariaDB and Percona Server use the MySQL code path but have not been run through the live tests yet
-- Database dump export is not implemented
+- Dumps, PostgreSQL: functions, procedures, triggers, extensions, comments, ownership and grants are not exported, nor indexes of materialized views
+- Dumps, MySQL: events are not exported; a routine or trigger body that contains `;;` breaks the `DELIMITER ;;` block (as in mysqldump); on import, strings are read with backslash escapes, so dumps made under `NO_BACKSLASH_ESCAPES` are not supported (RowPeek's own dumps turn that mode off in their header)
+- Dumps, SQLite: table names are not qualified on export, so tables of attached schemas land in the target `main`; tables with the same name in different schemas must be exported separately
+- Import accepts UTF-8 dumps only (a file that declares another encoding is refused); rows are exported in storage order
 - Password storage is currently session-oriented rather than a secure credential-vault integration
 - Clean-machine installers have not been verified for Windows, macOS, and Linux
 

@@ -9,7 +9,7 @@ using Xunit;
 
 namespace RowPeek.Tests;
 
-/// Renders the main window to TestResults/screens for visual review (dark and light).
+/// Renders the main window, the dump dialogs and an import log to TestResults/screens for visual review (dark and light).
 public class ScreenshotTests
 {
     [AvaloniaFact]
@@ -47,14 +47,95 @@ public class ScreenshotTests
         window.Close();
     }
 
-    /// The headless renderer may not have produced a frame yet (null); tick again a few times before giving up.
+    [AvaloniaFact]
+    public async Task Render_dump_dialogs_and_import_log()
+    {
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+        Directory.CreateDirectory(dir);
+        string folder = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        string dump = Path.Combine(folder, "shop.sql");
+        File.WriteAllText(dump, """
+            -- shop dump
+            CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT, total REAL);
+            INSERT INTO orders VALUES (1, 'Ada', 12.5), (2, 'Linus', 7.0);
+            INSERT INTO orders VALUES (3, 'Grace', 30.25);
+
+            INSERT INTO refunds VALUES (1, 3, 30.25);
+            UPDATE orders SET total = 0 WHERE id = 3;
+            CREATE INDEX orders_customer ON orders (customer);
+            """);
+        var window = new MainWindow { Width = 1400, Height = 800 };
+        window.Show();
+        var s = window.AddSession(MainWindowTests.FileDatabase("localhost"));
+        try
+        {
+            await window.Connect(s);
+            window.current = s;
+            await window.ImportFile(s, "main", d =>
+            {
+                d.file.Text = @"D:\dumps\shop.sql";
+                d.continueOnError.IsChecked = true;
+                Shoot(d.Window, dir, "import");
+                d.file.Text = dump;
+                return Task.FromResult(d.Request);
+            });
+            await window.ExportTables(s, [new TableName("main", "orders"), new TableName("main", "users")], null, false, d =>
+            {
+                d.target.Text = @"D:\dumps\localhost.sql";
+                d.insert.SelectedIndex = 1;
+                d.compress.IsChecked = true;
+                Shoot(d.Window, dir, "export");
+                return Task.FromResult<ExportRequest?>(null);
+            });
+            var import = window.log.Operations.Last(o => o.Title.Contains("Import"));
+            Assert.Contains(import.Entries(), e => e.Kind == LogKind.Error);
+            window.logPanel.Open(import);
+            Dispatcher.UIThread.RunJobs();
+            window.logPanel.Refresh();
+            Shoot(window, dir, "import-log");
+        }
+        finally
+        {
+            window.Close();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(folder, true);
+        }
+    }
+
+    /// Saves the window in the dark and the light theme as {name}-dark.png and {name}-light.png; a dialog window is shown and closed here.
+    private static void Shoot(Window window, string dir, string name)
+    {
+        bool dialog = !window.IsVisible;
+        if (dialog) window.Show();
+        try
+        {
+            foreach (var (variant, theme) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+            {
+                Application.Current!.RequestedThemeVariant = variant;
+                Capture(window).Save(Path.Combine(dir, $"{name}-{theme}.png"));
+            }
+        }
+        finally
+        {
+            Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+            if (dialog) window.Hide();
+        }
+    }
+
+    /// The headless renderer may not have produced a frame yet (null), e.g. right after a theme change or under load
+    /// in a full test run: lay the window out, run the dispatcher and tick the render timer again, waiting a little
+    /// longer each time, before giving up.
     internal static Avalonia.Media.Imaging.WriteableBitmap Capture(Window window)
     {
-        for (int attempt = 0; attempt < 10; attempt++)
+        for (int attempt = 0; attempt < 40; attempt++)
         {
+            window.InvalidateVisual();
+            window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
             if (window.CaptureRenderedFrame() is { } frame) return frame;
+            Thread.Sleep(Math.Min(10 * (attempt + 1), 100));
         }
         throw new InvalidOperationException("The headless renderer produced no frame.");
     }
