@@ -14,17 +14,17 @@ internal sealed partial class MainWindow
     internal sealed record KeyNode(Session Session, TableName Table, KeyInfo Key);
 
     /// The row a table shows until its structure has been read.
-    private sealed class Unloaded;
+    private sealed class NotRead;
 
     public const string ColumnsFolder = "columns", KeysFolder = "keys", ForeignKeysFolder = "foreign keys", IndexesFolder = "indexes";
 
     /// Gives a table row an expander; expanding it the first time reads the structure.
     private void AttachStructure(Session s, TreeViewItem item, TableName table)
     {
-        item.Items.Add(new TreeViewItem { Tag = new Unloaded(), IsEnabled = false, Header = new TextBlock { Text = Lang.T("Loading…"), Classes = { "muted" }, FontSize = 12 } });
+        item.Items.Add(new TreeViewItem { Tag = new NotRead(), IsEnabled = false, Header = new TextBlock { Text = Lang.T("Loading…"), Classes = { "muted" }, FontSize = 12 } });
         item.PropertyChanged += async (_, e) =>
         {
-            if (e.Property == TreeViewItem.IsExpandedProperty && item.IsExpanded && item.Items is [TreeViewItem { Tag: Unloaded }])
+            if (e.Property == TreeViewItem.IsExpandedProperty && item.IsExpanded && item.Items is [TreeViewItem { Tag: NotRead }])
                 await LoadStructure(s, item, table);
         };
     }
