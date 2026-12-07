@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
@@ -23,6 +24,67 @@ public class DumpExplorerTests
         .SelectMany(i => i.Items.OfType<TreeViewItem>()).Select(i => ((MainWindow.TableNode)i.Tag!).Table.Table).ToList();
 
     private static List<string> Menu(ContextMenu menu) => menu.Items.OfType<MenuItem>().Select(m => (string)m.Header!).ToList();
+
+    private static TreeViewItem SchemaItem(MainWindow.Session s) => s.Node.Items.OfType<TreeViewItem>().First(i => i.Tag is MainWindow.SchemaNode);
+
+    [AvaloniaFact]
+    public async Task Schema_menu_has_the_standard_commands()
+    {
+        var (w, s) = await Connected();
+        try
+        {
+            var items = Menu(w.ContextMenuFor(SchemaItem(s)));
+            foreach (var key in new[] { "Open SQL console", "Generate DDL to console", "Copy name", "Run SQL file…", "Export schema…",
+                         "Empty all tables…", "Drop all tables…", "Refresh" })
+                Assert.Contains(Lang.T(key), items);
+            var table = SchemaItem(s).Items.OfType<TreeViewItem>().First();
+            var tableItems = Menu(w.ContextMenuFor(table));
+            Assert.Contains(Lang.T("Generate DDL to console"), tableItems);
+            Assert.Contains(Lang.T("Copy name"), tableItems);
+        }
+        finally { w.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Schema_tables_are_emptied_then_dropped_after_confirmation()
+    {
+        var (w, s) = await Connected();
+        try
+        {
+            DropDialog? shown = null;
+            await w.ClearSchema(s, "main", true, d => { shown = d; return Task.FromResult<IReadOnlyList<string>?>(d.Statements); });
+            Assert.All(shown!.Statements, sql => Assert.StartsWith("DELETE FROM", sql));
+            Assert.Equal(Tables(s).Count, shown.Statements.Count);
+            using (var cmd = s.Database!.CreateCommand())
+            {
+                cmd.CommandText = "SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM posts)";
+                Assert.Equal(0L, cmd.ExecuteScalar());
+            }
+            await w.ClearSchema(s, "main", false, d => Task.FromResult<IReadOnlyList<string>?>(d.Statements));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(Tables(s));
+            await w.ClearSchema(s, "main", false, d => throw new InvalidOperationException("no dialog without tables"));
+        }
+        finally { w.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Generate_ddl_opens_a_console_with_the_create_statements()
+    {
+        var (w, s) = await Connected();
+        try
+        {
+            await w.GenerateDdl(s, [], "main");
+            var page = (ConsolePage)((TabItem)w.tabs.SelectedItem!).Content!;
+            string text = page.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().Single().Text;
+            Assert.Contains("CREATE TABLE", text);
+            Assert.Contains("users", text);
+            Assert.Contains("posts", text);
+            Assert.DoesNotContain("INSERT", text);
+            Assert.Equal(OperationState.Succeeded, w.log.Operations[^1].State);
+        }
+        finally { w.Close(); }
+    }
 
     [AvaloniaFact]
     public async Task Import_runs_in_the_background_and_refreshes_the_tree()

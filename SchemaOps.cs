@@ -54,6 +54,27 @@ internal static class SchemaOps
     public static string DropTable(Profile p, TableName t, bool cascade) =>
         $"DROP TABLE {Name(p, t)}" + (cascade && p.Engine == Engine.PostgreSQL ? " CASCADE" : "");
 
+    public const string MySqlKeysOff = "SET FOREIGN_KEY_CHECKS = 0", MySqlKeysOn = "SET FOREIGN_KEY_CHECKS = 1";
+
+    /// Several tables at once, so foreign keys between them do not get in the way: PostgreSQL lists them in one
+    /// statement; MySQL turns foreign key checks off around them (Execute turns them back on after a failure).
+    public static IReadOnlyList<string> DropTables(Profile p, IReadOnlyList<TableName> tables, bool cascade) =>
+        Together(p, tables, t => DropTable(p, t, cascade),
+            () => "DROP TABLE " + string.Join(", ", tables.Select(t => Name(p, t))) + (cascade ? " CASCADE" : ""));
+
+    public static IReadOnlyList<string> Truncate(Profile p, IReadOnlyList<TableName> tables, bool restartIdentity) =>
+        Together(p, tables, t => Truncate(p, t, restartIdentity),
+            () => "TRUNCATE " + string.Join(", ", tables.Select(t => Name(p, t))) + (restartIdentity ? " RESTART IDENTITY" : ""));
+
+    private static IReadOnlyList<string> Together(Profile p, IReadOnlyList<TableName> tables, Func<TableName, string> one, Func<string> all) =>
+        tables.Count < 2 ? tables.Select(one).ToList()
+        : p.Engine switch
+        {
+            Engine.PostgreSQL => [all()],
+            Engine.MySQL => [MySqlKeysOff, .. tables.Select(one), MySqlKeysOn],
+            _ => tables.Select(one).ToList()
+        };
+
     public static string Truncate(Profile p, TableName t, bool restartIdentity) => p.Engine switch
     {
         Engine.PostgreSQL => $"TRUNCATE {Name(p, t)}" + (restartIdentity ? " RESTART IDENTITY" : ""),
@@ -97,6 +118,24 @@ internal static class SchemaOps
 
     /// Runs statements in order and logs each; the first failure is logged and rethrown.
     public static async Task Execute(DbConnection db, IReadOnlyList<string> statements, LogOperation op, CancellationToken token)
+    {
+        try { await ExecuteAll(db, statements, op, token); }
+        catch when (statements.Count > 0 && statements[0] == MySqlKeysOff)
+        {
+            // Never leave the session with foreign key checks off.
+            try
+            {
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = MySqlKeysOn;
+                await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+                op.Statement(MySqlKeysOn, TimeSpan.Zero, null);
+            }
+            catch { /* the original failure is the one to report */ }
+            throw;
+        }
+    }
+
+    private static async Task ExecuteAll(DbConnection db, IReadOnlyList<string> statements, LogOperation op, CancellationToken token)
     {
         foreach (var sql in statements)
         {

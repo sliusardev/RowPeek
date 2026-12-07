@@ -274,6 +274,33 @@ public class EngineTests
         Assert.DoesNotContain(await p.Tables(server.Db, default), t => t.Table == "items");
     }
 
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Tables_linked_by_foreign_keys_are_emptied_and_dropped_together(string engine)
+    {
+        using var server = new Server(engine);
+        var p = server.Profile;
+        server.Exec($"CREATE TABLE {server.Table("parent")}(id INT PRIMARY KEY)");
+        server.Exec($"CREATE TABLE {server.Table("child")}(id INT PRIMARY KEY, parent_id INT REFERENCES {server.Table("parent")}(id))");
+        if (server.MySql) server.Exec($"ALTER TABLE {server.Table("child")} ADD FOREIGN KEY (parent_id) REFERENCES {server.Table("parent")}(id)");
+        server.Exec($"INSERT INTO {server.Table("parent")} VALUES (1)");
+        server.Exec($"INSERT INTO {server.Table("child")} VALUES (1, 1)");
+        TableName[] both = [new(Scratch, "parent"), new(Scratch, "child")]; // parent first: the order that fails one by one
+        var op = new OperationLog().Start("clear", engine);
+        await SchemaOps.Execute(server.Db, SchemaOps.Truncate(p, both, false), op, default);
+        Assert.Equal("0", server.Scalar($"SELECT COUNT(*) FROM {server.Table("child")}"));
+        if (server.MySql)
+        {
+            // A failure in the middle still turns the checks back on for the session.
+            await Assert.ThrowsAnyAsync<Exception>(() => SchemaOps.Execute(server.Db,
+                SchemaOps.DropTables(p, [new(Scratch, "missing"), both[0]], false), op, default));
+            using var check = server.Db.CreateCommand();
+            check.CommandText = "SELECT @@FOREIGN_KEY_CHECKS";
+            Assert.Equal(1L, Convert.ToInt64(check.ExecuteScalar()));
+        }
+        await SchemaOps.Execute(server.Db, SchemaOps.DropTables(p, both, false), op, default);
+        Assert.DoesNotContain(await p.Tables(server.Db, default), t => t.Schema.Equals(Scratch, StringComparison.OrdinalIgnoreCase));
+    }
+
     [EngineTheory]
     [InlineData("mysql")]
     [InlineData("postgresql")]

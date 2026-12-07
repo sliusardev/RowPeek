@@ -245,6 +245,8 @@ internal sealed partial class MainWindow : Window
                 Add("Open table", () => OpenTable(s, t.Table), idle);
                 Add("Open SQL console", () => { NewConsole(s, t.Table); return Task.CompletedTask; }, idle);
                 Add("Export table…", () => ExportTables(s, selected, null, false), idle);
+                Add("Generate DDL to console", () => GenerateDdl(s, selected, null), idle);
+                Add("Copy name", () => CopyText(t.Table.Table), true);
                 menu.Items.Add(new Separator());
                 Add("Empty table…", () => DropTables(s, selected, true), idle);
                 Add("Drop table…", () => DropTables(s, selected, false), idle);
@@ -252,6 +254,8 @@ internal sealed partial class MainWindow : Window
             else
             {
                 AddText(Lang.T("Export tables ({0})…", selected.Count), () => ExportTables(s, selected, null, false), idle);
+                Add("Generate DDL to console", () => GenerateDdl(s, selected, null), idle);
+                Add("Copy names", () => CopyText(string.Join(", ", selected.Select(x => x.Table))), true);
                 menu.Items.Add(new Separator());
                 AddText(Lang.T("Empty tables ({0})…", selected.Count), () => DropTables(s, selected, true), idle);
                 AddText(Lang.T("Drop tables ({0})…", selected.Count), () => DropTables(s, selected, false), idle);
@@ -260,9 +264,16 @@ internal sealed partial class MainWindow : Window
         }
         if (item.Tag is SchemaNode n)
         {
+            Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
+            Add("Generate DDL to console", () => GenerateDdl(s, [], n.Schema), open && idle);
+            Add("Copy name", () => CopyText(n.Schema), true);
+            menu.Items.Add(new Separator());
             Add(NewSchemaKey(s), () => CreateSchema(s), open && idle);
             Add("Run SQL file…", () => ImportFile(s, n.Schema), open && idle);
             Add("Export schema…", () => ExportTables(s, [], n.Schema, false), open && idle);
+            menu.Items.Add(new Separator());
+            Add("Empty all tables…", () => ClearSchema(s, n.Schema, true), open && idle);
+            Add("Drop all tables…", () => ClearSchema(s, n.Schema, false), open && idle);
             Add("Drop schema…", () => DropSchema(s, n.Schema), open && idle && !SchemaOps.IsProtected(s.Profile.Engine, n.Schema));
             menu.Items.Add(new Separator());
             Add("Refresh", () => RefreshTree(s), open && idle);
@@ -800,10 +811,57 @@ internal sealed partial class MainWindow : Window
         });
     }
 
-    internal void NewConsole(Session s, TableName? table)
+    internal void NewConsole(Session s, TableName? table, string? text = null)
     {
         if (s.Database is not { } db || s.Busy) return;
-        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log));
+        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text));
+    }
+
+    /// "Generate DDL": a structure-only export of the tables (and, for a schema, its views and routines) on a job
+    /// connection, opened in a new SQL console.
+    internal async Task GenerateDdl(Session s, IReadOnlyList<TableName> tables, string? schema)
+    {
+        if (s.Database == null || s.Busy) return;
+        if (schema != null)
+        {
+            List<TableName>? all = null;
+            await Work(s, async token => all = (await Catalog(s, token)).Tables);
+            if (all == null) return;
+            tables = all.Where(t => SameSchema(s.Profile.Engine, t.Schema, schema)).ToList();
+        }
+        string? ddl = null;
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-ddl-{Guid.NewGuid():N}.sql");
+        string label = schema ?? string.Join(", ", tables.Select(t => t.Table));
+        await RunJob(s, Lang.T("Generate DDL: {0}", label), async (op, db, token) =>
+        {
+            try
+            {
+                if (tables.Count > 0 || schema != null)
+                    await new DumpExporter(s.Profile, db, op).Run(file, new ExportOptions(tables, ExportContent.StructureOnly, DropTables: false,
+                        ExtrasSchemas: schema != null ? [schema] : null), token);
+                ddl = File.Exists(file) ? await File.ReadAllTextAsync(file, token) : "";
+                op.Add(LogKind.Success, Lang.T("Done"));
+            }
+            finally { File.Delete(file); }
+        });
+        if (ddl != null) NewConsole(s, null, ddl);
+    }
+
+    /// The schema's tables emptied or dropped through the usual confirmation.
+    internal async Task ClearSchema(Session s, string schema, bool truncate, Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
+    {
+        if (s.Database == null || s.Busy) return;
+        List<TableName>? all = null;
+        await Work(s, async token => all = (await Catalog(s, token)).Tables);
+        if (all == null) return;
+        var tables = all.Where(t => SameSchema(s.Profile.Engine, t.Schema, schema)).ToList();
+        if (tables.Count == 0) { Warn(s, Lang.T("No tables in {0}", schema)); return; }
+        await DropTables(s, tables, truncate, ask);
+    }
+
+    internal async Task CopyText(string text)
+    {
+        if (Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
     }
 
     private TabItem AddTab(Session s, TableName? table, Control page)

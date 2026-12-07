@@ -232,5 +232,12 @@
   "File name": "Назва файлу",
   "Will be written to: {0}": "Буде збережено: {0}",
   "Will be written to: {0} (the file exists and will be replaced)": "Буде збережено: {0} (файл уже є і буде перезаписаний)",
-  "One file per table will be written into: {0}": "У теку буде записано по файлу на таблицю: {0}"
+  "One file per table will be written into: {0}": "У теку буде записано по файлу на таблицю: {0}",
+  "Generate DDL to console": "Згенерувати DDL у консоль",
+  "Copy name": "Копіювати назву",
+  "Copy names": "Копіювати назви",
+  "Empty all tables…": "Очистити всі таблиці…",
+  "Drop all tables…": "Видалити всі таблиці…",
+  "No tables in {0}": "У {0} немає таблиць",
+  "Generate DDL: {0}": "Генерація DDL: {0}"
 }

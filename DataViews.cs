@@ -116,7 +116,8 @@ internal sealed class ConsolePage : Grid
         "LIKE", "ILIKE", "BETWEEN", "EXISTS", "UNION", "WITH", "HAVING"
     ];
 
-    public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null)
+    public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null,
+        string? text = null)
     {
         this.profile = profile;
         this.db = db;
@@ -136,7 +137,7 @@ internal sealed class ConsolePage : Grid
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
             Children = { execute, ButtonIcons.Separator(), target } };
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
-        var editor = new TextEditor { Text = "SELECT 1 AS result;", ShowLineNumbers = true, FontSize = 14,
+        var editor = new TextEditor { Text = text ?? "SELECT 1 AS result;", ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
         editor.Res(TextEditor.BackgroundProperty, "Bg.Editor").Res(TextEditor.ForegroundProperty, "Text.Primary")
             .Res(TextEditor.LineNumbersForegroundProperty, "Text.Muted");

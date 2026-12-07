@@ -160,8 +160,8 @@ internal sealed class DropDialog
             return kind switch
             {
                 DropKind.DropSchema => [SchemaOps.DropSchema(profile, schema!, flag)],
-                DropKind.TruncateTables => tables.Select(t => SchemaOps.Truncate(profile, t, flag)).ToList(),
-                _ => tables.Select(t => SchemaOps.DropTable(profile, t, flag)).ToList()
+                DropKind.TruncateTables => SchemaOps.Truncate(profile, tables, flag),
+                _ => SchemaOps.DropTables(profile, tables, flag)
             };
         }
     }

@@ -62,6 +62,23 @@ public class ObjectDialogTests
     }
 
     [AvaloniaFact]
+    public void Many_tables_are_emptied_or_dropped_together_past_their_foreign_keys()
+    {
+        var a = new TableName("s", "a"); var b = new TableName("s", "b");
+        var targets = new[] { new DropTarget("a", new(false, 0)), new DropTarget("b", new(false, 0)) };
+        var pg = new DropDialog(P(Engine.PostgreSQL), DropKind.TruncateTables, null, [a, b], targets, []);
+        Assert.Equal(["TRUNCATE \"s\".\"a\", \"s\".\"b\""], pg.Statements);
+        pg.option!.IsChecked = true;
+        Assert.Equal(["TRUNCATE \"s\".\"a\", \"s\".\"b\" RESTART IDENTITY"], pg.Statements);
+        var pgDrop = new DropDialog(P(Engine.PostgreSQL), DropKind.DropTables, null, [a, b], targets, []);
+        Assert.Equal(["DROP TABLE \"s\".\"a\", \"s\".\"b\""], pgDrop.Statements);
+        var my = new DropDialog(P(Engine.MySQL), DropKind.DropTables, null, [a, b], targets, []);
+        Assert.Equal([SchemaOps.MySqlKeysOff, "DROP TABLE `s`.`a`", "DROP TABLE `s`.`b`", SchemaOps.MySqlKeysOn], my.Statements);
+        var one = new DropDialog(P(Engine.MySQL), DropKind.TruncateTables, null, [a], targets[..1], []);
+        Assert.Equal(["TRUNCATE TABLE `s`.`a`"], one.Statements);
+    }
+
+    [AvaloniaFact]
     public void Dropping_a_schema_uses_its_name()
     {
         var d = new DropDialog(P(Engine.PostgreSQL), DropKind.DropSchema, "sales", [], [new DropTarget("sales", new(true, 4))], []);
