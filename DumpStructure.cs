@@ -507,7 +507,7 @@ internal static partial class DumpStructure
     };
 
     /// Runs a catalog query; parameters are bound in order as @v0, @v1, … (TableSql.Parameter naming).
-    private static async Task<List<object?[]>> Rows(DbConnection db, string sql, CancellationToken token, params object[] args)
+    internal static async Task<List<object?[]>> Rows(DbConnection db, string sql, CancellationToken token, params object[] args)
     {
         using var cmd = db.CreateCommand();
         foreach (var arg in args) TableSql.Parameter(cmd, arg);

@@ -48,6 +48,42 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
+    public void Render_table_structure()
+    {
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+        Directory.CreateDirectory(dir);
+        var window = new MainWindow { Width = 1100, Height = 700 };
+        window.Show();
+        var shop = window.AddSession(new Profile(Guid.NewGuid(), "shop-production", Engine.MySQL, "127.0.0.1", 3306, "root", "", false));
+        window.FillTree(shop, ["shop"], [new("shop", "customers"), new("shop", "orders"), new("shop", "order_items"), new("shop", "products")]);
+        window.UpdateChrome();
+        var orders = shop.Node.Items.OfType<TreeViewItem>().Single().Items.OfType<TreeViewItem>().Single(i => ((MainWindow.TableNode)i.Tag!).Table.Table == "orders");
+        var t = new TableName("shop", "orders");
+        window.FillStructure(shop, orders, t, new TableStructure(
+            [
+                new ColumnInfo("id", "bigint unsigned", false, null, true, true, null),
+                new ColumnInfo("customer_id", "int", false, null, false, false, null, true),
+                new ColumnInfo("status", "enum('new','paid','shipped')", false, "'new'", false, false, "Order state"),
+                new ColumnInfo("total", "decimal(10,2)", false, "0.00", false, false, null),
+                new ColumnInfo("note", "varchar(255)", true, null, false, false, null),
+                new ColumnInfo("created_at", "timestamp", false, "CURRENT_TIMESTAMP", false, false, null)
+            ],
+            [new KeyInfo("PRIMARY", KeyKind.Primary, ["id"])],
+            [new KeyInfo("orders_customer_fk", KeyKind.Foreign, ["customer_id"], new TableName("shop", "customers"), ["id"])],
+            [new KeyInfo("PRIMARY", KeyKind.UniqueIndex, ["id"]), new KeyInfo("orders_status_created", KeyKind.Index, ["status", "created_at"])]));
+        orders.IsExpanded = true;
+        foreach (var folder in orders.Items.OfType<TreeViewItem>()) folder.IsExpanded = true;
+        Dispatcher.UIThread.RunJobs();
+        foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+        {
+            Application.Current!.RequestedThemeVariant = variant;
+            Capture(window).Save(Path.Combine(dir, $"structure-{name}.png"));
+        }
+        Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void Render_explorer_search()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
@@ -175,20 +211,16 @@ public class ScreenshotTests
         }
     }
 
-    /// The headless renderer may not have produced a frame yet (null), e.g. right after a theme change or under load
-    /// in a full test run: lay the window out, run the dispatcher and tick the render timer again, waiting a little
-    /// longer each time, before giving up.
-    internal static Avalonia.Media.Imaging.WriteableBitmap Capture(Window window)
+    /// A picture of the window as it is laid out now.
+    internal static Avalonia.Media.Imaging.Bitmap Capture(Window window)
     {
-        for (int attempt = 0; attempt < 40; attempt++)
-        {
-            window.InvalidateVisual();
-            window.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-            if (window.CaptureRenderedFrame() is { } frame) return frame;
-            Thread.Sleep(Math.Min(10 * (attempt + 1), 100));
-        }
-        throw new InvalidOperationException("The headless renderer produced no frame.");
+        // Drawn straight to a bitmap: the headless compositor sometimes stops producing frames in a full run.
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        var size = new PixelSize((int)Math.Ceiling(window.Bounds.Width), (int)Math.Ceiling(window.Bounds.Height));
+        var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size);
+        bitmap.Render(window);
+        return bitmap;
     }
 }

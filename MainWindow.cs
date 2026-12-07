@@ -220,7 +220,8 @@ internal sealed partial class MainWindow : Window
 
     private static Session? SessionOf(object? item) => (item as TreeViewItem)?.Tag switch
     {
-        Session s => s, SchemaNode n => n.Session, TableNode t => t.Session, _ => null
+        Session s => s, SchemaNode n => n.Session, TableNode t => t.Session,
+        FolderNode f => f.Session, ColumnNode c => c.Session, KeyNode k => k.Session, _ => null
     };
 
     private void Select(Session s)
@@ -301,6 +302,7 @@ internal sealed partial class MainWindow : Window
         switch (item.Tag)
         {
             case TableNode t: await OpenTable(t.Session, t.Table); break;
+            case ColumnNode c when fromDoubleClick: await OpenTable(c.Session, c.Table); break;
             case Session s when s.Database == null: await Connect(s); break;
             default: if (!fromDoubleClick) item.IsExpanded = !item.IsExpanded; break;
         }
@@ -319,6 +321,25 @@ internal sealed partial class MainWindow : Window
         MenuItem Add(string key, Func<Task> action, bool enabled = true) => AddText(Lang.T(key), action, enabled);
         var s = SessionOf(item)!;
         bool open = s.Database != null, idle = !s.Busy;
+        if (item.Tag is ColumnNode or KeyNode or FolderNode)
+        {
+            var (owner, name) = item.Tag switch
+            {
+                ColumnNode c => (c.Table, c.Column.Name),
+                KeyNode k => (k.Table, k.Key.Name),
+                FolderNode f => (f.Table, (string?)null),
+                _ => throw new InvalidOperationException()
+            };
+            Add("Open table", () => OpenTable(s, owner), open && idle);
+            if (name != null) Add("Copy name", () => CopyText(name), true);
+            if (item.Tag is ColumnNode)
+            {
+                var names = tree.SelectedItems.OfType<TreeViewItem>().Select(i => i.Tag).OfType<ColumnNode>()
+                    .Where(c => c.Table == owner).Select(c => c.Column.Name).ToList();
+                if (names.Count > 1) AddText(Lang.T("Copy names ({0})", names.Count), () => CopyText(string.Join(", ", names)), true);
+            }
+            return menu;
+        }
         if (item.Tag is TableNode t)
         {
             var selected = SelectedTables(s);
@@ -649,7 +670,11 @@ internal sealed partial class MainWindow : Window
                 IsExpanded = expanded.Contains(name)
             };
             foreach (var table in group)
-                schema.Items.Add(new TreeViewItem { Tag = new TableNode(s, table), Header = NodeHeader(ButtonIcons.Table, "Icon.Table", table.Table) });
+            {
+                var row = new TreeViewItem { Tag = new TableNode(s, table), Header = NodeHeader(ButtonIcons.Table, "Icon.Table", table.Table) };
+                AttachStructure(s, row, table);
+                schema.Items.Add(row);
+            }
             s.Node.Items.Add(schema);
         }
         if (s.Node.Items.Count == 1 && s.Node.Items[0] is TreeViewItem only) only.IsExpanded = true;

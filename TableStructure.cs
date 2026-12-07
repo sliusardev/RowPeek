@@ -1,0 +1,173 @@
+using System.Data.Common;
+using System.Globalization;
+
+namespace RowPeek;
+
+internal sealed record ColumnInfo(string Name, string Type, bool Nullable, string? Default, bool PrimaryKey, bool AutoIncrement,
+    string? Comment, bool ForeignKey = false);
+
+internal enum KeyKind { Primary, Unique, Foreign, Index, UniqueIndex }
+
+/// A primary/unique key, a foreign key (with the table and columns it points at) or an index.
+internal sealed record KeyInfo(string Name, KeyKind Kind, IReadOnlyList<string> Columns, TableName? Target = null,
+    IReadOnlyList<string>? TargetColumns = null);
+
+/// What the explorer shows under a table: its columns, keys, foreign keys and indexes, as DataGrip does.
+internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOnlyList<KeyInfo> Keys,
+    IReadOnlyList<KeyInfo> ForeignKeys, IReadOnlyList<KeyInfo> Indexes)
+{
+    private const char Separator = '\u001f';
+
+    public static async Task<TableStructure> Load(DbConnection db, Profile p, TableName t, CancellationToken token)
+    {
+        var s = p.Engine switch
+        {
+            Engine.MySQL => await MySql(db, t, token),
+            Engine.PostgreSQL => await Postgres(db, t, token),
+            _ => await Sqlite(db, t, token)
+        };
+        // Mark the columns that point at another table.
+        var referencing = s.ForeignKeys.SelectMany(k => k.Columns).ToHashSet(StringComparer.Ordinal);
+        return s with { Columns = s.Columns.Select(c => referencing.Contains(c.Name) ? c with { ForeignKey = true } : c).ToList() };
+    }
+
+    private static string Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+    private static bool Flag(object? value) => value switch
+    {
+        null => false, bool b => b, string s => s is "1" or "YES" or "t" or "true", _ => Convert.ToInt64(value, CultureInfo.InvariantCulture) != 0
+    };
+    private static string[] List(object? value) => Text(value).Split(Separator, StringSplitOptions.RemoveEmptyEntries);
+
+    private static async Task<TableStructure> MySql(DbConnection db, TableName t, CancellationToken token)
+    {
+        var columns = (await DumpStructure.Rows(db, """
+            SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, EXTRA, COLUMN_COMMENT
+            FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @v0 AND TABLE_NAME = @v1 ORDER BY ORDINAL_POSITION
+            """, token, t.Schema, t.Table))
+            .Select(r => new ColumnInfo(Text(r[0]), Text(r[1]), Text(r[2]) == "YES", r[3] == null ? null : Text(r[3]), Text(r[4]) == "PRI",
+                Text(r[5]).Contains("auto_increment", StringComparison.OrdinalIgnoreCase), Text(r[6]) is { Length: > 0 } c ? c : null))
+            .ToList();
+        var keys = new List<KeyInfo>();
+        var indexes = new List<KeyInfo>();
+        var stats = await DumpStructure.Rows(db, """
+            SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = @v0 AND TABLE_NAME = @v1 ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX
+            """, token, t.Schema, t.Table);
+        foreach (var group in stats.GroupBy(r => Text(r[0])))
+        {
+            var cols = group.Select(r => Text(r[2])).ToList();
+            bool unique = !Flag(group.First()[1]);
+            if (group.Key == "PRIMARY") keys.Add(new KeyInfo(group.Key, KeyKind.Primary, cols));
+            else if (unique) keys.Add(new KeyInfo(group.Key, KeyKind.Unique, cols));
+            indexes.Add(new KeyInfo(group.Key, unique ? KeyKind.UniqueIndex : KeyKind.Index, cols));
+        }
+        var fks = (await DumpStructure.Rows(db, """
+            SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+            FROM information_schema.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = @v0 AND TABLE_NAME = @v1 AND REFERENCED_TABLE_NAME IS NOT NULL
+            ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION
+            """, token, t.Schema, t.Table))
+            .GroupBy(r => Text(r[0]))
+            .Select(g => new KeyInfo(g.Key, KeyKind.Foreign, g.Select(r => Text(r[1])).ToList(),
+                new TableName(Text(g.First()[2]), Text(g.First()[3])), g.Select(r => Text(r[4])).ToList()))
+            .ToList();
+        return new TableStructure(columns, keys, fks, indexes);
+    }
+
+    private static async Task<TableStructure> Postgres(DbConnection db, TableName t, CancellationToken token)
+    {
+        const string table = "c.oid = (SELECT c2.oid FROM pg_class c2 JOIN pg_namespace n2 ON n2.oid = c2.relnamespace WHERE n2.nspname = @v0 AND c2.relname = @v1)";
+        var columns = (await DumpStructure.Rows(db, $"""
+            SELECT a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, pg_get_expr(d.adbin, d.adrelid),
+                   EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p' AND a.attnum = ANY (k.conkey)),
+                   a.attidentity <> '' OR coalesce(pg_get_expr(d.adbin, d.adrelid), '') LIKE 'nextval(%', col_description(c.oid, a.attnum)
+            FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+            LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+            WHERE {table} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum
+            """, token, t.Schema, t.Table))
+            .Select(r => new ColumnInfo(Text(r[0]), ShortPostgresType(Text(r[1])), Flag(r[2]), r[3] == null ? null : Text(r[3]), Flag(r[4]), Flag(r[5]),
+                r[6] == null ? null : Text(r[6])))
+            .ToList();
+        var keys = new List<KeyInfo>();
+        var fks = new List<KeyInfo>();
+        foreach (var r in await DumpStructure.Rows(db, $"""
+            SELECT k.conname, k.contype,
+                   (SELECT string_agg(a.attname, chr(31) ORDER BY u.o) FROM unnest(k.conkey) WITH ORDINALITY u(n, o)
+                      JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.n),
+                   rn.nspname, rc.relname,
+                   (SELECT string_agg(a.attname, chr(31) ORDER BY u.o) FROM unnest(k.confkey) WITH ORDINALITY u(n, o)
+                      JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.n)
+            FROM pg_class c JOIN pg_constraint k ON k.conrelid = c.oid
+            LEFT JOIN pg_class rc ON rc.oid = k.confrelid LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+            WHERE {table} AND k.contype IN ('p', 'u', 'f') ORDER BY k.contype <> 'p', k.conname
+            """, token, t.Schema, t.Table))
+        {
+            string kind = Text(r[1]);
+            if (kind == "f") fks.Add(new KeyInfo(Text(r[0]), KeyKind.Foreign, List(r[2]), new TableName(Text(r[3]), Text(r[4])), List(r[5])));
+            else keys.Add(new KeyInfo(Text(r[0]), kind == "p" ? KeyKind.Primary : KeyKind.Unique, List(r[2])));
+        }
+        var indexes = (await DumpStructure.Rows(db, $"""
+            SELECT ic.relname, i.indisunique,
+                   (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), chr(31) ORDER BY k) FROM generate_series(1, i.indnkeyatts) k)
+            FROM pg_class c JOIN pg_index i ON i.indrelid = c.oid JOIN pg_class ic ON ic.oid = i.indexrelid
+            WHERE {table} ORDER BY ic.relname
+            """, token, t.Schema, t.Table))
+            .Select(r => new KeyInfo(Text(r[0]), Flag(r[1]) ? KeyKind.UniqueIndex : KeyKind.Index, List(r[2])))
+            .ToList();
+        return new TableStructure(columns, keys, fks, indexes);
+    }
+
+    /// The short names DataGrip and psql users read: varchar(10), timestamptz, …
+    internal static string ShortPostgresType(string type)
+    {
+        foreach (var (full, brief) in new[]
+                 {
+                     ("character varying", "varchar"), ("timestamp with time zone", "timestamptz"), ("timestamp without time zone", "timestamp"),
+                     ("time with time zone", "timetz"), ("time without time zone", "time"), ("bit varying", "varbit"), ("character", "char")
+                 })
+        {
+            if (type.StartsWith(full, StringComparison.Ordinal)) return brief + type[full.Length..];
+            // timestamp(3) without time zone
+            if (full.StartsWith("time", StringComparison.Ordinal) && full.Contains(' ') && type.StartsWith(full[..full.IndexOf(' ')] + "(", StringComparison.Ordinal)
+                && type.EndsWith(full[full.IndexOf(' ')..], StringComparison.Ordinal))
+                return brief + type[full.IndexOf(' ')..^(full.Length - full.IndexOf(' '))];
+        }
+        return type;
+    }
+
+    private static async Task<TableStructure> Sqlite(DbConnection db, TableName t, CancellationToken token)
+    {
+        var info = await DumpStructure.Rows(db, "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info(@v0, @v1) ORDER BY cid",
+            token, t.Table, t.Schema);
+        var pk = info.Where(r => Convert.ToInt64(r[4]) > 0).OrderBy(r => Convert.ToInt64(r[4])).Select(r => Text(r[0])).ToList();
+        // A single INTEGER PRIMARY KEY is the rowid: it numbers itself.
+        bool rowid = pk.Count == 1 && info.Any(r => Text(r[0]) == pk[0] && Text(r[1]).Equals("INTEGER", StringComparison.OrdinalIgnoreCase));
+        var columns = info.Select(r => new ColumnInfo(Text(r[0]), Text(r[1]) is { Length: > 0 } type ? type : "ANY", !Flag(r[2]),
+            r[3] == null ? null : Text(r[3]), Convert.ToInt64(r[4]) > 0, rowid && Text(r[0]) == pk[0], null)).ToList();
+        var keys = new List<KeyInfo>();
+        if (pk.Count > 0) keys.Add(new KeyInfo("PRIMARY", KeyKind.Primary, pk));
+        var indexes = new List<KeyInfo>();
+        foreach (var r in await DumpStructure.Rows(db, "SELECT name, \"unique\", origin FROM pragma_index_list(@v0, @v1) ORDER BY name", token, t.Table, t.Schema))
+        {
+            string name = Text(r[0]);
+            var cols = (await DumpStructure.Rows(db, "SELECT name FROM pragma_index_info(@v0, @v1) ORDER BY seqno", token, name, t.Schema))
+                .Select(c => c[0] == null ? "(expression)" : Text(c[0])).ToList();
+            bool unique = Flag(r[1]);
+            if (Text(r[2]) == "u") keys.Add(new KeyInfo(name, KeyKind.Unique, cols));
+            indexes.Add(new KeyInfo(name, unique ? KeyKind.UniqueIndex : KeyKind.Index, cols));
+        }
+        var fks = new List<KeyInfo>();
+        foreach (var g in (await DumpStructure.Rows(db, "SELECT id, \"table\", \"from\", \"to\" FROM pragma_foreign_key_list(@v0, @v1) ORDER BY id, seq",
+                     token, t.Table, t.Schema)).GroupBy(r => Convert.ToInt64(r[0])))
+        {
+            var target = new TableName(t.Schema, Text(g.First()[1]));
+            var to = g.Select(r => r[3] == null ? "" : Text(r[3])).ToList();
+            if (to.Any(x => x.Length == 0)) // REFERENCES parent without columns: the parent's primary key
+                to = (await DumpStructure.Rows(db, "SELECT name FROM pragma_table_info(@v0, @v1) WHERE pk > 0 ORDER BY pk", token, target.Table, t.Schema))
+                    .Select(c => Text(c[0])).ToList();
+            var from = g.Select(r => Text(r[2])).ToList();
+            fks.Add(new KeyInfo($"{t.Table}_{string.Join("_", from)}_fkey", KeyKind.Foreign, from, target, to));
+        }
+        return new TableStructure(columns, keys, fks, indexes);
+    }
+}

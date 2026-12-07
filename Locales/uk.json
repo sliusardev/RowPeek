@@ -268,5 +268,15 @@
   "{0} is read-only.": "{0} лише для читання.",
   "{0} can be changed again.": "{0} знову можна змінювати.",
   "Submit or undo the changes in {0} first.": "Спершу збережіть або скасуйте зміни в {0}.",
-  "Save": "Зберегти"
+  "Save": "Зберегти",
+  "columns": "колонки",
+  "keys": "ключі",
+  "foreign keys": "зовнішні ключі",
+  "indexes": "індекси",
+  "Loading…": "Завантаження…",
+  "primary key": "первинний ключ",
+  "foreign key": "зовнішній ключ",
+  "auto increment": "автоінкремент",
+  "unique": "унікальний",
+  "Copy names ({0})": "Копіювати назви ({0})"
 }
