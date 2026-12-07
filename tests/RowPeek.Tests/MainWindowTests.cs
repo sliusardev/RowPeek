@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -82,6 +83,51 @@ public class MainWindowTests
         var again = ((Grid)s.Node.Header!).Children.OfType<Button>().Single();
         Assert.Equal(Lang.T("Connect"), ToolTip.GetTip(again));
         window.Close();
+    }
+
+    [Fact]
+    public void Panel_widths_are_clamped_and_bad_files_fall_back()
+    {
+        string path = Path.Combine(AppPaths.DataDirectory, "explorer-width.txt");
+        try
+        {
+            File.WriteAllText(path, "NaN");
+            Assert.Equal(280, UiSettings.LoadWidth("explorer-width.txt", 280, 180, 720));
+            File.WriteAllText(path, "5000");
+            Assert.Equal(720, UiSettings.LoadWidth("explorer-width.txt", 280, 180, 720));
+            File.WriteAllText(path, "412.6");
+            Assert.Equal(412.6, UiSettings.LoadWidth("explorer-width.txt", 280, 180, 720));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [AvaloniaFact]
+    public void Side_panels_open_at_their_saved_widths_and_save_after_a_drag()
+    {
+        double explorer = UiSettings.ExplorerWidth, list = UiSettings.TabsWidth;
+        try
+        {
+            UiSettings.SaveExplorerWidth(333);
+            UiSettings.SaveTabsWidth(301);
+            var window = new MainWindow { Width = 1400, Height = 800 };
+            window.Show();
+            var workspace = window.FindControl<Grid>("workspace")!;
+            Assert.Equal(333, workspace.ColumnDefinitions[0].Width.Value);
+            var layout = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window.tabs).OfType<Grid>().First(g => g.Name == "PART_Layout");
+            Assert.Equal(301, layout.ColumnDefinitions[2].Width.Value);
+            var splitter = window.FindControl<GridSplitter>("explorerSplitter")!;
+            Assert.True(splitter.Width >= 5); // easy to catch with the mouse
+            workspace.ColumnDefinitions[0].Width = new GridLength(390);
+            window.UpdateLayout();
+            splitter.RaiseEvent(new Avalonia.Input.VectorEventArgs { RoutedEvent = Thumb.DragCompletedEvent, Vector = default });
+            Assert.Equal(390, UiSettings.ExplorerWidth);
+            window.Close();
+        }
+        finally
+        {
+            UiSettings.SaveExplorerWidth(explorer);
+            UiSettings.SaveTabsWidth(list);
+        }
     }
 
     [AvaloniaFact]

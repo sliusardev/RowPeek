@@ -131,20 +131,27 @@
   <Style Selector="TreeViewItem /template/ Border#PART_LayoutRoot"><Setter Property="MinHeight" Value="24"/></Style>
 
   <!-- Document list (right) -->
+  <!-- Splitter grips: invisible until hovered or dragged, then a faint accent band. -->
+  <Style Selector="GridSplitter.grip"><Setter Property="Background" Value="Transparent"/><Setter Property="MinWidth" Value="0"/><Setter Property="MinHeight" Value="0"/></Style>
+  <Style Selector="GridSplitter.grip:pointerover"><Setter Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Opacity" Value="0.3"/></Style>
   <Style Selector="TabControl.documents">
    <Setter Property="Padding" Value="0"/>
    <Setter Property="ItemsPanel"><ItemsPanelTemplate><StackPanel Spacing="1"/></ItemsPanelTemplate></Setter>
    <Setter Property="Template"><ControlTemplate>
-    <DockPanel>
-     <Border DockPanel.Dock="Right" Width="240" Background="{DynamicResource Bg.Panel}" BorderBrush="{DynamicResource Border.Divider}" BorderThickness="1,0,0,0">
+    <!-- The tab list on the right is resizable like the explorer; MainWindow restores and saves its width. -->
+    <Grid Name="PART_Layout">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="200"/><ColumnDefinition Width="1"/><ColumnDefinition Width="240" MinWidth="150" MaxWidth="640"/></Grid.ColumnDefinitions>
+     <ContentPresenter Name="PART_SelectedContentHost" Background="{DynamicResource Bg.Editor}"
+      Content="{TemplateBinding SelectedContent}" ContentTemplate="{TemplateBinding SelectedContentTemplate}"
+      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+     <Border Grid.Column="1" Background="{DynamicResource Border.Divider}"/>
+     <GridSplitter Name="PART_TabsSplitter" Grid.Column="1" Classes="grip" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Width="7" Margin="-3,0" ZIndex="1"/>
+     <Border Grid.Column="2" Background="{DynamicResource Bg.Panel}">
       <ScrollViewer HorizontalScrollBarVisibility="Disabled">
        <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" Margin="6,6"/>
       </ScrollViewer>
      </Border>
-     <ContentPresenter Name="PART_SelectedContentHost" Background="{DynamicResource Bg.Editor}"
-      Content="{TemplateBinding SelectedContent}" ContentTemplate="{TemplateBinding SelectedContentTemplate}"
-      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-    </DockPanel>
+    </Grid>
    </ControlTemplate></Setter>
   </Style>
   <Style Selector="TabControl.documents TabItem">
@@ -191,9 +198,10 @@
   </Border>
 
   <!-- Workspace -->
-  <Grid Name="workspace" Grid.Row="1" ColumnDefinitions="280,1,*">
+  <Grid Name="workspace" Grid.Row="1">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="280" MinWidth="180" MaxWidth="720"/><ColumnDefinition Width="1"/><ColumnDefinition Width="*" MinWidth="360"/></Grid.ColumnDefinitions>
    <Border Background="{DynamicResource Bg.Panel}">
-    <DockPanel MinWidth="220">
+    <DockPanel>
      <Border DockPanel.Dock="Top" Height="34" Padding="12,0,6,0" BorderBrush="{DynamicResource Border.Divider}" BorderThickness="0,0,0,1">
       <DockPanel>
        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="0" Name="explorerTools"/>
@@ -209,14 +217,17 @@
      </Grid>
     </DockPanel>
    </Border>
-   <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{DynamicResource Border.Divider}" MinWidth="1"/>
+   <!-- A 1 px line with a 7 px grip over it: easy to catch with the mouse, quiet to look at. -->
+   <Border Grid.Column="1" Background="{DynamicResource Border.Divider}"/>
+   <GridSplitter Name="explorerSplitter" Grid.Column="1" Classes="grip" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Width="7" Margin="-3,0" ZIndex="1"/>
    <Grid Grid.Column="2" Name="documentArea" RowDefinitions="*,Auto,Auto">
     <ContentControl Name="documents" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     <StackPanel Name="hintPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" IsHitTestVisible="False">
      <TextBlock Name="hint" Text="{local:Tr 'Create or open a connection.'}" Classes="caption" HorizontalAlignment="Center"/>
      <TextBlock Classes="muted" FontSize="12" HorizontalAlignment="Center" Text="{local:Tr 'Double-click a table to open it · Ctrl+Enter runs SQL'}"/>
     </StackPanel>
-    <GridSplitter Grid.Row="1" Name="logSplitter" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Height="1" Background="{DynamicResource Border.Divider}"/>
+    <Border Grid.Row="1" Height="1" Background="{DynamicResource Border.Divider}" IsVisible="{Binding IsVisible, ElementName=logSplitter}"/>
+    <GridSplitter Grid.Row="1" Name="logSplitter" Classes="grip" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Height="7" Margin="0,-3" ZIndex="1"/>
     <ContentControl Grid.Row="2" Name="logHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
    </Grid>
   </Grid>

@@ -11,6 +11,25 @@ internal static class UiSettings
     public static string Theme { get; private set; } = Read("theme.txt", ["dark", "light", "system"]);
     public static double LogHeight { get; private set; } = LoadLogHeight();
     public static bool LogOpen { get; private set; } = Read("log-open.txt", ["true", "false"]) == "true";
+    public static double ExplorerWidth { get; private set; } = LoadWidth("explorer-width.txt", 280, 180, 720);
+    public static double TabsWidth { get; private set; } = LoadWidth("tabs-width.txt", 240, 150, 640);
+
+    public static void SaveExplorerWidth(double width) => ExplorerWidth = SaveWidth("explorer-width.txt", width, 180, 720);
+    public static void SaveTabsWidth(double width) => TabsWidth = SaveWidth("tabs-width.txt", width, 150, 640);
+
+    /// A stored panel width, clamped; anything unparsable or not finite falls back to the default.
+    internal static double LoadWidth(string file, double fallback, double min, double max) =>
+        double.TryParse(Read(file, [fallback.ToString(System.Globalization.CultureInfo.InvariantCulture)], any: true),
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w) && double.IsFinite(w)
+            ? Math.Clamp(w, min, max)
+            : fallback;
+
+    private static double SaveWidth(string file, double width, double min, double max)
+    {
+        double value = double.IsFinite(width) ? Math.Clamp(Math.Round(width), min, max) : min;
+        Write(file, value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return value;
+    }
 
     public static void SaveLog(bool open, double height)
     {

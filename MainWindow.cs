@@ -70,6 +70,15 @@ internal sealed partial class MainWindow : Window
         logPanel.OpenChanged += open => { UiSettings.SaveLog(open, UiSettings.LogHeight); LayoutLog(); };
         logSplitter.DragCompleted += (_, _) => UiSettings.SaveLog(true, documentArea.RowDefinitions[2].ActualHeight);
         LayoutLog();
+        // Side panels keep the width they were dragged to.
+        workspace.ColumnDefinitions[0].Width = new GridLength(UiSettings.ExplorerWidth);
+        explorerSplitter.DragCompleted += (_, _) => UiSettings.SaveExplorerWidth(workspace.ColumnDefinitions[0].ActualWidth);
+        tabs.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find<Grid>("PART_Layout") is not { } layout || e.NameScope.Find<GridSplitter>("PART_TabsSplitter") is not { } splitter) return;
+            layout.ColumnDefinitions[2].Width = new GridLength(UiSettings.TabsWidth);
+            splitter.DragCompleted += (_, _) => UiSettings.SaveTabsWidth(layout.ColumnDefinitions[2].ActualWidth);
+        };
         ConfigureSettings();
 
         addProfile.Click += async (_, _) => await Edit(null);
@@ -551,10 +560,14 @@ internal sealed partial class MainWindow : Window
     private static Control NodeHeader(string path, string colorKey, string text, string? detail = null)
     {
         var glyph = ButtonIcons.Themed(path, colorKey);
-        var label = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        // A long name trims with an ellipsis; the tooltip has it whole (and the panel can be widened).
+        var label = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         label.Inlines!.Add(new Run(text));
         if (detail != null) label.Inlines.Add(new Run("  " + detail) { FontSize = 12 }.Res(TextElement.ForegroundProperty, "Text.Muted"));
-        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Children = { glyph, label } };
+        ToolTip.SetTip(label, text);
+        glyph.Margin = new Thickness(0, 0, 7, 0);
+        DockPanel.SetDock(glyph, Dock.Left);
+        return new DockPanel { Children = { glyph, label } };
     }
 
     internal async Task<(List<string> Schemas, List<TableName> Tables)> Catalog(Session s, CancellationToken token)
