@@ -239,5 +239,8 @@
   "Empty all tables…": "Очистити всі таблиці…",
   "Drop all tables…": "Видалити всі таблиці…",
   "No tables in {0}": "У {0} немає таблиць",
-  "Generate DDL: {0}": "Генерація DDL: {0}"
+  "Generate DDL: {0}": "Генерація DDL: {0}",
+  "All of them are empty.": "Усі вони порожні.",
+  "{0} of them hold data · ≈ {1:N0} rows in total": "З даними: {0} · разом ≈ {1:N0} рядків",
+  "SQL · {0} statement(s)": "SQL · команд: {0}"
 }

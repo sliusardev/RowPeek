@@ -1,3 +1,5 @@
+using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using RowPeek;
 using Xunit;
@@ -76,6 +78,24 @@ public class ObjectDialogTests
         Assert.Equal([SchemaOps.MySqlKeysOff, "DROP TABLE `s`.`a`", "DROP TABLE `s`.`b`", SchemaOps.MySqlKeysOn], my.Statements);
         var one = new DropDialog(P(Engine.MySQL), DropKind.TruncateTables, null, [a], targets[..1], []);
         Assert.Equal(["TRUNCATE TABLE `s`.`a`"], one.Statements);
+    }
+
+    [AvaloniaFact]
+    public void A_whole_schema_keeps_the_dialog_small()
+    {
+        var tables = Enumerable.Range(0, 100).Select(i => new TableName("s", $"table_{i}")).ToList();
+        var d = new DropDialog(P(Engine.MySQL), DropKind.TruncateTables, null, tables,
+            tables.Select(t => new DropTarget(t.Table, new(true, 10))).ToList(), []);
+        // The content's own height: the window itself is clamped to the (headless) screen.
+        var content = (Control)d.Window.Content!;
+        content.Measure(new Size(480, double.PositiveInfinity));
+        Assert.InRange(content.DesiredSize.Height, 100, 640);
+        Assert.False(d.SqlShown); // a statement per table starts folded
+        d.sqlToggle.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.True(d.SqlShown);
+        Assert.Equal(Lang.T("{0} of them hold data · ≈ {1:N0} rows in total", 100, 1000L), d.summary!.Text);
+        Assert.True(new DropDialog(P(Engine.MySQL), DropKind.TruncateTables, null, tables[..1],
+            [new DropTarget("t", new(true, 1))], []).SqlShown);
     }
 
     [AvaloniaFact]

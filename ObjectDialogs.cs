@@ -101,6 +101,9 @@ internal sealed class DropDialog
     internal readonly CheckBox? option;
     internal readonly TextBlock preview = new() { FontFamily = DataPage.Mono, FontSize = 12, TextWrapping = TextWrapping.Wrap };
     internal readonly Button ok;
+    internal readonly TextBlock? summary;
+    internal readonly Button sqlToggle;
+    internal bool SqlShown => sqlToggle.Parent is Panel { Children: [_, { IsVisible: true }] };
     public string Expected { get; }
 
     public DropDialog(Profile p, DropKind kind, string? schema, IReadOnlyList<TableName> tables, IReadOnlyList<DropTarget> targets, IReadOnlyList<string> unsaved, bool qualify = false)
@@ -115,17 +118,38 @@ internal sealed class DropDialog
             _ => Lang.T("Drop {0} table(s)?", tables.Count)
         };
         body.Children.Add(new TextBlock { Text = question, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
-        var list = new StackPanel { Spacing = 2 };
+        if (kind != DropKind.DropSchema && targets.Count > 1)
+        {
+            int full = targets.Count(t => t.Rows.Any);
+            long rows = targets.Where(t => t.Rows.Any).Sum(t => t.Rows.Estimate ?? 0);
+            summary = new TextBlock
+            {
+                Text = full == 0 ? Lang.T("All of them are empty.") : Lang.T("{0} of them hold data · ≈ {1:N0} rows in total", full, rows),
+                FontSize = 12, TextWrapping = TextWrapping.Wrap
+            }.Res(TextBlock.ForegroundProperty, full == 0 ? "Text.Secondary" : "Text.Warning");
+            body.Children.Add(summary);
+        }
+        // Name on the left, what is lost on the right; tables with data in the warning colour.
+        var list = new StackPanel { Spacing = 3 };
         foreach (var t in targets)
         {
             string loss = kind == DropKind.DropSchema
                 ? Lang.T("{0:N0} tables", t.Rows.Estimate ?? 0)
                 : !t.Rows.Any ? Lang.T("empty") : t.Rows.Estimate is { } n ? Lang.T("≈ {0:N0} rows", n) : Lang.T("has rows");
-            var line = new TextBlock { Text = $"{t.Label} — {loss}", FontFamily = DataPage.Mono, FontSize = 12 };
-            line.Res(TextBlock.ForegroundProperty, t.Rows.Any ? "Text.Warning" : "Text.Secondary");
-            list.Children.Add(line);
+            string tone = t.Rows.Any ? "Text.Warning" : "Text.Muted";
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+            row.Children.Add(new TextBlock { Text = t.Label, FontFamily = DataPage.Mono, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis }
+                .Res(TextBlock.ForegroundProperty, t.Rows.Any ? "Text.Primary" : "Text.Secondary"));
+            var amount = new TextBlock { Text = loss, FontSize = 12 }.Res(TextBlock.ForegroundProperty, tone);
+            Grid.SetColumn(amount, 1);
+            row.Children.Add(amount);
+            list.Children.Add(row);
         }
-        body.Children.Add(new ScrollViewer { MaxHeight = 160, Content = list });
+        body.Children.Add(new Border
+        {
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(10, 6),
+            Child = new ScrollViewer { MaxHeight = 150, Content = list }
+        }.Res(Border.BorderBrushProperty, "Border.Divider"));
         foreach (var label in unsaved)
             body.Children.Add(new TextBlock { Text = Lang.T("Unsaved changes in {0} will be lost.", label), TextWrapping = TextWrapping.Wrap }
                 .Res(TextBlock.ForegroundProperty, "Text.Error"));
@@ -141,7 +165,19 @@ internal sealed class DropDialog
             body.Children.Add(confirm);
             confirm.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Update(); };
         }
-        body.Children.Add(new Border { Padding = new Thickness(8), Child = preview }.Res(Border.BackgroundProperty, "Bg.Editor"));
+        // The SQL scrolls, and a long script (a statement per table of a schema) starts folded.
+        var code = new Border
+        {
+            Padding = new Thickness(8), CornerRadius = new CornerRadius(4), Child = new ScrollViewer { MaxHeight = 140, Content = preview }
+        }.Res(Border.BackgroundProperty, "Bg.Editor");
+        int count = Statements.Count;
+        code.IsVisible = count <= 6;
+        string sqlLabel = Lang.T("SQL · {0} statement(s)", count);
+        sqlToggle = new Button { Classes = { "disclosure" } };
+        void Label() => sqlToggle.Content = (code.IsVisible ? "▾  " : "▸  ") + sqlLabel;
+        Label();
+        sqlToggle.Click += (_, _) => { code.IsVisible = !code.IsVisible; Label(); };
+        body.Children.Add(new StackPanel { Spacing = 4, Children = { sqlToggle, code } });
         ok = Dialogs.Action(kind == DropKind.TruncateTables ? "Delete rows" : "Drop", true, danger: true);
         var cancel = Dialogs.Action("Cancel", false);
         Window = Dialogs.Shell(Lang.T(kind == DropKind.TruncateTables ? "Empty tables" : kind == DropKind.DropSchema ? "Drop schema" : "Drop tables"), body, cancel, ok);

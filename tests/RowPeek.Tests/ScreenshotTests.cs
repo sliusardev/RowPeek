@@ -89,6 +89,11 @@ public class ScreenshotTests
                 Shoot(d.Window, dir, "export");
                 return Task.FromResult<ExportRequest?>(null);
             });
+            await window.ClearSchema(s, "main", true, d =>
+            {
+                Shoot(d.Window, dir, "empty-schema");
+                return Task.FromResult<IReadOnlyList<string>?>(null);
+            });
             var import = window.log.Operations.Last(o => o.Title.Contains("Import"));
             Assert.Contains(import.Entries(), e => e.Kind == LogKind.Error);
             window.logPanel.Open(import);
