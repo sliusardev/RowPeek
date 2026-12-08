@@ -136,6 +136,39 @@ public class EngineTests
         Assert.Equal("0.5", s.Scalar($"SELECT f FROM {t} WHERE id = 1"));
     }
 
+    [EngineTheory, InlineData("postgresql")]
+    public async Task Postgres_arrays_hstore_and_bit_strings_show_as_postgres_text(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        s.Exec("CREATE EXTENSION IF NOT EXISTS hstore");
+        ((Npgsql.NpgsqlConnection)s.Db).ReloadTypes();
+        string t = s.Table("shapes");
+        s.Exec($$$"""
+            CREATE TABLE {{{t}}}(id INT PRIMARY KEY, n int[], w text[], m int[][], h hstore, b varbit);
+            INSERT INTO {{{t}}} VALUES (1, '{1,2}', ARRAY['a b', NULL, 'q"x', ''], '{{1,2},{3,4}}', 'k=>v, z=>NULL', B'0101');
+            INSERT INTO {{{t}}} VALUES (2, '{3}', '{c}', NULL, NULL, B'1');
+            """);
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "shapes");
+        var row = page.Rows()[0];
+        Assert.Equal("{1,2}", row[1].Display);
+        Assert.Equal("{\"a b\",NULL,\"q\\\"x\",\"\"}", row[2].Display);
+        Assert.Equal("{{1,2},{3,4}}", row[3].Display);
+        Assert.Contains("\"k\"=>\"v\"", row[4].Display);
+        Assert.Contains("\"z\"=>NULL", row[4].Display);
+        Assert.Equal("0101", row[5].Display);
+        page.where.Text = "n = " + page.FilterLiteral(row[1].Original, 1) + " AND w = " + page.FilterLiteral(row[2].Original, 2)
+            + " AND h = " + page.FilterLiteral(row[4].Original, 4) + " AND b = " + page.FilterLiteral(row[5].Original, 5);
+        await page.ApplyFilters(); await ui.Idle();
+        row = Assert.Single(page.Rows());
+        row[1].Set("{7,8}");
+        row[2].Set("{d}");
+        row[4].Set("k=>w");
+        row[5].Set("11");
+        await ui.Click(page.save);
+        Assert.Null(ui.Failure);
+        Assert.Equal("{7,8}|{d}|\"k\"=>\"w\"|11", s.Scalar($"SELECT n::text || '|' || w::text || '|' || h::text || '|' || b::text FROM {t} WHERE id = 1"));
+    }
+
     private static Server Stock(string engine)
     {
         var s = new Server(engine);

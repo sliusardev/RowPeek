@@ -49,7 +49,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
     - A `CHAR(36)` column holding non-GUID text throws, and the table cannot be opened.
     - `TINYINT(1)`=5 shows as `true`.
   - **Fix:** Use `GuidFormat=None` and `TreatTinyAsBoolean=false` on every connection.
-- [ ] **10. PostgreSQL arrays, `hstore` and `bit varying` show as .NET type names** — `TableSql.cs:100-107`.
+- [x] **10. PostgreSQL arrays, `hstore` and `bit varying` show as .NET type names** — `TableSql.cs:100-107`.
   - **Problem:** Values show as text like `System.String[]`. The CSV export, value filter and editing get the same wrong text.
   - **Fix:** Format such values in PostgreSQL array syntax, or read them as text.
 

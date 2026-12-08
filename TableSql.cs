@@ -102,7 +102,7 @@ internal static class TableSql
         if (reader.IsDBNull(index)) return DBNull.Value;
         if (reader is MySqlConnector.MySqlDataReader my && my.GetDataTypeName(index).Contains("DECIMAL", StringComparison.OrdinalIgnoreCase))
             return my.GetMySqlDecimal(index).ToString();
-        try { return reader.GetValue(index); }
+        try { return reader is Npgsql.NpgsqlDataReader ? PostgresText(reader.GetValue(index)) : reader.GetValue(index); }
         catch (Exception ex) when (reader is Npgsql.NpgsqlDataReader pg && pg.GetPostgresType(index).Name == "numeric"
             && ex is OverflowException or InvalidCastException)
         {
@@ -110,6 +110,43 @@ internal static class TableSql
             return NumericText(stream);
         }
     }
+
+    /// Arrays, hstore and bit strings as PostgreSQL writes them, so display, filters and edits round-trip as text.
+    private static object PostgresText(object value) => value switch
+    {
+        byte[] => value,
+        Array array => PostgresArray(array),
+        IDictionary<string, string?> map => string.Join(", ", map.Select(p => Quoted(p.Key) + "=>" + (p.Value == null ? "NULL" : Quoted(p.Value)))),
+        System.Collections.BitArray bits => string.Concat(bits.Cast<bool>().Select(b => b ? '1' : '0')),
+        _ => value
+    };
+
+    private static string PostgresArray(Array array)
+    {
+        var text = new System.Text.StringBuilder();
+        var at = new int[array.Rank];
+        void Dimension(int d)
+        {
+            text.Append('{');
+            for (int i = 0; i < array.GetLength(d); i++)
+            {
+                if (i > 0) text.Append(',');
+                at[d] = array.GetLowerBound(d) + i;
+                if (d < array.Rank - 1) { Dimension(d + 1); continue; }
+                object? item = array.GetValue(at);
+                text.Append(item is null or DBNull ? "NULL" : ArrayItem(Format(PostgresText(item))));
+            }
+            text.Append('}');
+        }
+        Dimension(0);
+        return text.ToString();
+    }
+
+    private static string ArrayItem(string item) =>
+        item.Length == 0 || item.Equals("NULL", StringComparison.OrdinalIgnoreCase) || item.Any(c => c is '{' or '}' or ',' or '"' or '\\' || char.IsWhiteSpace(c))
+            ? Quoted(item) : item;
+
+    private static string Quoted(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     // PostgreSQL sends numeric as base-10000 digits, with a signed weight and a decimal scale.
     private static string NumericText(Stream stream)
