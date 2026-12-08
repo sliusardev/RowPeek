@@ -277,4 +277,28 @@ public class DumpExplorerTests
             File.Delete(dump);
         }
     }
+
+    [AvaloniaFact]
+    public async Task Import_offers_no_read_only_database()
+    {
+        var (w, s) = await Connected();
+        string aux = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.db");
+        using (var create = new SqliteConnection($"Data Source={aux};Pooling=False")) create.Open();
+        try
+        {
+            using (var cmd = s.Database!.CreateCommand())
+            {
+                cmd.CommandText = $"ATTACH DATABASE '{aux}' AS aux; CREATE TABLE aux.notes(id INTEGER)";
+                cmd.ExecuteNonQuery();
+            }
+            s.Profile = s.Profile.WithSchemaReadOnly("aux", true);
+            ImportDialog? shown = null;
+            await w.ImportFile(s, "main", d => { shown = d; return Task.FromResult<ImportRequest?>(null); });
+            Assert.NotNull(shown);
+            var targets = shown!.target.ItemsSource!.Cast<TableName>().ToList();
+            Assert.NotEmpty(targets);
+            Assert.DoesNotContain(targets, t => t.Schema == "aux");
+        }
+        finally { w.Close(); SqliteConnection.ClearAllPools(); File.Delete(aux); }
+    }
 }

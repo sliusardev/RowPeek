@@ -869,6 +869,32 @@ public class EngineTests
         finally { File.Delete(file); }
     }
 
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Import_refuses_to_switch_into_a_read_only_database(string engine)
+    {
+        using var server = new Server(engine);
+        const string locked = "rowpeek_locked";
+        string drop = server.MySql ? $"DROP DATABASE IF EXISTS {locked}" : $"DROP SCHEMA IF EXISTS {locked} CASCADE";
+        server.Exec(drop);
+        server.Exec(server.MySql ? $"CREATE DATABASE {locked}" : $"CREATE SCHEMA {locked}");
+        string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.sql");
+        try
+        {
+            server.Exec($"CREATE TABLE {locked}.t(id INT)");
+            string change = server.MySql ? $"USE {locked}" : $"SET search_path TO {locked}";
+            File.WriteAllText(file, $"{change};\nINSERT INTO t VALUES (1);\n");
+            var op = new OperationLog().Start("import", "t");
+            var profile = server.Profile.WithSchemaReadOnly(locked, true);
+            profile.Password = server.Profile.Password;
+            using var bulk = profile.CreateConnection(bulk: true);
+            await bulk.OpenAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new DumpImporter(profile, bulk, op).Run(file, new ImportOptions(IgnoreUse: false), default));
+            Assert.Equal("0", server.Scalar($"SELECT COUNT(*) FROM {locked}.t"));
+        }
+        finally { File.Delete(file); server.Exec(drop); }
+    }
+
     private static async Task<(ImportResult Result, LogOperation Op)> ImportFile(Server server, string file, ImportOptions options)
     {
         var op = new OperationLog().Start("import", "t");

@@ -24,6 +24,29 @@ internal static partial class DumpSql
 
     public static bool IsUse(SqlStatement s) => s.Kind == SqlStatementKind.Sql && Use().IsMatch(s.Text);
 
+    /// The databases a statement switches to: MySQL USE, or the schemas of a PostgreSQL search_path; empty for other statements.
+    public static IReadOnlyList<string> SwitchedSchemas(SqlStatement s, Engine engine)
+    {
+        if (engine == Engine.MySQL && IsUse(s))
+        {
+            int i = 3;
+            while (i < s.Text.Length && char.IsWhiteSpace(s.Text[i])) i++;
+            return Identifier(s.Text, ref i, engine) is { } db ? [db] : [];
+        }
+        if (!SetsSearchPath(s, engine)) return [];
+        var list = PathList().Match(s.Text);
+        if (!list.Success) return [];
+        string items = list.Groups[1].Success ? list.Groups[1].Value.Replace("''", "'") : list.Groups[2].Value;
+        var names = new List<string>();
+        foreach (var part in items.Split(','))
+        {
+            string item = part.Trim().Trim('\'');
+            int i = 0;
+            if (item.Length > 0 && Identifier(item, ref i, engine) is { } name) names.Add(name);
+        }
+        return names;
+    }
+
     public static bool IsConnect(SqlStatement s) => s.Kind == SqlStatementKind.Meta && Connect().IsMatch(s.Text);
 
     public static DumpTarget? Target(SqlStatement s, Engine engine)
@@ -53,6 +76,9 @@ internal static partial class DumpSql
     private static partial Regex KeyChecks();
     [GeneratedRegex(@"^SET\s+(?:SESSION\s+|LOCAL\s+)?search_path\b|\bset_config\s*\(\s*'search_path'", RegexOptions.IgnoreCase)]
     private static partial Regex SearchPath();
+    // The list itself: the second argument of set_config, or everything after TO / = in SET.
+    [GeneratedRegex(@"set_config\s*\(\s*'search_path'\s*,\s*'((?:''|[^'])*)'|search_path\s*(?:=|\bTO\b)\s*(.*?)\s*$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex PathList();
     [GeneratedRegex(@"^(?:/\*!\d*\s*)?SET\s+(?:NAMES|CHARACTER\s+SET|CHARSET)\s+['""`]?([A-Za-z0-9_]+)", RegexOptions.IgnoreCase)]
     private static partial Regex MySqlNames();
     [GeneratedRegex(@"^SET\s+(?:SESSION\s+)?client_encoding\s*(?:=|\bTO\b)\s*'?([A-Za-z0-9_-]+)", RegexOptions.IgnoreCase)]

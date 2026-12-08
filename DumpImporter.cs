@@ -31,6 +31,15 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
 
     public static string LogFileFor(string dump) => dump + ".log";
 
+    private void Refuse(string schema, SqlStatement s)
+    {
+        failed++;
+        string message = Lang.T("{0} is read-only.", schema);
+        op.Error(message, s.Text, s.Line);
+        file?.WriteLine($"{DateTime.Now:HH:mm:ss.fff}\tline {s.Line}\tERROR\t{message}\t{LogOperation.OneLine(s.Text, 1000)}");
+        throw new InvalidOperationException(message);
+    }
+
     public async Task<ImportResult> Run(string path, ImportOptions o, CancellationToken token)
     {
         if (o.Mode == ImportMode.DataOnly && (o.SourceTable == null || o.TargetTable == null))
@@ -43,6 +52,8 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
         // A chosen schema in a full import: the file's own search_path and schema names are reported once.
         bool chosen = o.Mode == ImportMode.Full && o.Schema != null && profile.Engine != Engine.SQLite;
         bool pathWarned = false, schemaWarned = false;
+        // Where unqualified names go, as far as the importer can tell; null when unknown.
+        string? writing = o.Schema ?? (profile.Engine == Engine.MySQL && profile.Database.Length > 0 ? profile.Database : null);
         using var stream = SqlScriptReader.OpenFile(path, out raw);
         using var reader = new SqlScriptReader(stream, profile.Engine);
         file = o.WriteLogFile ? new StreamWriter(LogFileFor(path), false, new UTF8Encoding(false)) : null;
@@ -80,6 +91,12 @@ internal sealed class DumpImporter(Profile profile, DbConnection db, LogOperatio
                     op.Add(LogKind.Warning, Lang.T("The file names schema {0}; its objects are created there, not in {1}.", named, o.Schema!));
                     schemaWarned = true;
                 }
+                // A read-only database is never written, whatever the file says; stop rather than write somewhere else.
+                foreach (var switched in DumpSql.SwitchedSchemas(s, profile.Engine))
+                    if (profile.IsReadOnly(switched)) Refuse(switched, s);
+                if (DumpSql.Target(s, profile.Engine) is { } written && (written.Schema ?? writing) is { } into && profile.IsReadOnly(into))
+                    Refuse(into, s);
+                if (DumpSql.SwitchedSchemas(s, profile.Engine) is [var first, ..]) writing = first;
                 string sql = s.Text;
                 if (o.Mode == ImportMode.DataOnly && !DumpSql.IsSessionSet(s, profile.Engine))
                 {

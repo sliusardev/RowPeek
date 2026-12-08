@@ -180,4 +180,24 @@ public class DumpImporterTests : IDisposable
         Assert.Contains("max_allowed_packet", DumpImporter.Hint(new Exception("Got a packet bigger than 'max_allowed_packet' bytes")));
         Assert.Null(DumpImporter.Hint(new Exception("syntax error")));
     }
+
+    [Fact]
+    public async Task A_read_only_database_is_never_written()
+    {
+        string aux = Path.Combine(dir, "aux.db");
+        using (var create = new SqliteConnection($"Data Source={aux};Pooling=False")) create.Open();
+        using (var cmd = db.CreateCommand())
+        {
+            cmd.CommandText = $"ATTACH DATABASE '{aux}' AS aux; CREATE TABLE aux.t(id INTEGER); CREATE TABLE main.t(id INTEGER)";
+            cmd.ExecuteNonQuery();
+        }
+        var locked = profile.WithSchemaReadOnly("aux", true);
+        var op = Op();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new DumpImporter(locked, db, op)
+            .Run(Dump("INSERT INTO t VALUES (1);\nINSERT INTO aux.t VALUES (2);\nINSERT INTO t VALUES (3);\n"),
+                new ImportOptions(ContinueOnError: true), default));
+        Assert.Equal("0", Scalar("SELECT count(*) FROM aux.t"));
+        Assert.Equal("1", Scalar("SELECT count(*) FROM main.t"));
+        Assert.Equal(1, op.Errors);
+    }
 }

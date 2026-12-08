@@ -11,7 +11,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
   - **Fix:**
     - Refuse these statements on a read-only connection.
     - Set read-only again before every console run.
-- [ ] **2. Import writes into read-only databases** — `MainWindow.cs:1024`, `DumpDialogs.cs:52-55,63`, `DumpImporter.cs:54,66`.
+- [x] **2. Import writes into read-only databases** — `MainWindow.cs:1024`, `DumpDialogs.cs:52-55,63`, `DumpImporter.cs:54,66`.
   - **Problem:**
     - The import dialog's database list includes read-only databases.
     - Its "Existing table to fill" list does too.

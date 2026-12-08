@@ -157,4 +157,16 @@ public class DumpSqlTests
         }
         finally { File.Delete(file); }
     }
+
+    [Fact]
+    public void Switched_schemas_come_from_use_and_search_path()
+    {
+        Assert.Equal(["shop"], DumpSql.SwitchedSchemas(S("USE `shop`"), Engine.MySQL));
+        Assert.Equal(["Shop"], DumpSql.SwitchedSchemas(S("USE Shop"), Engine.MySQL));
+        Assert.Equal(["app", "Odd One", "public"], DumpSql.SwitchedSchemas(S("SET search_path TO App, \"Odd One\", public"), Engine.PostgreSQL));
+        Assert.Equal(["app"], DumpSql.SwitchedSchemas(S("SET search_path = 'app'"), Engine.PostgreSQL));
+        Assert.Equal(["app", "public"], DumpSql.SwitchedSchemas(S("SELECT pg_catalog.set_config('search_path', 'app, public', false)"), Engine.PostgreSQL));
+        Assert.Empty(DumpSql.SwitchedSchemas(S("SELECT pg_catalog.set_config('search_path', '', false)"), Engine.PostgreSQL));
+        Assert.Empty(DumpSql.SwitchedSchemas(S("INSERT INTO t VALUES (1)"), Engine.MySQL));
+    }
 }

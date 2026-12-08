@@ -1026,6 +1026,9 @@ internal sealed partial class MainWindow : Window
         List<TableName>? tables = null;
         await Work(s, async token => (schemas, tables) = await Catalog(s, token));
         if (schemas == null || tables == null) return;
+        // Offer only places the import may write into.
+        schemas = schemas.Where(x => !s.Profile.IsReadOnly(x)).ToList();
+        tables = tables.Where(t => !s.Profile.IsReadOnly(t.Schema)).ToList();
         var dialog = new ImportDialog(s.Profile, schemas, schema ?? DefaultSchema(s, schemas), tables);
         var request = await (ask ?? (d => d.Show(this)))(dialog);
         if (request == null) return;
