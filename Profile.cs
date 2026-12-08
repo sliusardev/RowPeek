@@ -45,6 +45,20 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         await cmd.ExecuteNonQueryAsync(token);
     }
 
+    /// Makes the session read-only again; a console run starts with it, in case something switched it to read write.
+    [JsonIgnore] public string? ReadOnlyReset => !ReadOnly ? null : Engine switch
+    {
+        Engine.MySQL => "SET SESSION TRANSACTION READ ONLY",
+        Engine.PostgreSQL => "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY",
+        _ => null // SQLite opens the file read-only, which SQL cannot change
+    };
+
+    private static readonly System.Text.RegularExpressions.Regex ReadWriteSwitch =
+        new(@"read\s+write|read_only", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// True for SQL that could switch a read-only session to read write (SET ... READ WRITE, transaction_read_only, set_config).
+    public static bool SwitchesReadOnly(string sql) => ReadWriteSwitch.IsMatch(sql);
+
     [JsonIgnore] public string Password { get; set; } = "";
     [JsonIgnore] public string Endpoint => Engine == Engine.SQLite ? Database : Database.Length > 0 ? $"{Host}:{Port}/{Database}" : $"{Host}:{Port}";
     public override string ToString() => Name;

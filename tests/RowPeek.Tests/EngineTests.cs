@@ -250,6 +250,31 @@ public class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task A_read_only_console_cannot_make_its_session_writable(string engine)
+    {
+        using var s = Stock(engine); using var ui = new Ui();
+        var p = s.Profile with { ReadOnly = true };
+        p.Password = s.Profile.Password;
+        using var db = p.CreateConnection();
+        await p.Open(db, default);
+        string update = $"UPDATE {s.Table("stock")} SET title = 'x'";
+        string unlock = s.MySql ? "SET SESSION TRANSACTION READ WRITE" : "SET default_transaction_read_only = off";
+        var console = new ConsolePage(p, db, null, ui.Work, text: unlock + ";\n" + update);
+        ui.Window.Content = console;
+        await ui.Idle();
+        var run = console.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        await ui.Click(run);
+        Assert.NotNull(ui.Failure);
+        // Even when the session was made writable some other way, the next run starts read-only again.
+        using (var cmd = db.CreateCommand()) { cmd.CommandText = unlock; await cmd.ExecuteNonQueryAsync(); }
+        ui.Failure = null;
+        console.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().Single().Text = update;
+        await ui.Click(run);
+        Assert.NotNull(ui.Failure);
+        Assert.Equal("0", s.Scalar($"SELECT COUNT(*) FROM {s.Table("stock")} WHERE title = 'x'"));
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Explorer_keys_and_types(string engine)
     {
         using var s = Stock(engine); using var ui = new Ui();

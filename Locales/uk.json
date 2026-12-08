@@ -70,6 +70,7 @@
   "Add": "Додати",
   "Invalid filter near character {0}.": "Некоректний фільтр біля символу {0}.",
   "Save or discard your changes first.": "Спочатку збережіть або скасуйте правки.",
+  "This connection is read-only; SQL that switches it to read write is not run.": "З'єднання лише для читання: SQL, що вмикає запис, не виконується.",
   "A row changed in the database. No changes were saved.": "Рядок у базі змінився. Правки не збережено.",
   "Set NULL": "Встановити NULL",
   "Read-only · no primary key": "Лише читання · немає первинного ключа",

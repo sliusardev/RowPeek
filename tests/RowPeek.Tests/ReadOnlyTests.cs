@@ -13,6 +13,16 @@ public class ReadOnlyTests
     private static Profile Shop(bool readOnly = false, params string[] schemas) =>
         new(Guid.NewGuid(), "shop", Engine.MySQL, "127.0.0.1", 3306, "root", "", false, true, readOnly, schemas.Length == 0 ? null : schemas);
 
+    [Theory]
+    [InlineData("SET SESSION TRANSACTION READ WRITE", true)]
+    [InlineData("begin  read\nwrite", true)]
+    [InlineData("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE", true)]
+    [InlineData("SET @@session.tx_read_only = 0", true)]
+    [InlineData("SELECT set_config('default_transaction_read_only', 'off', false)", true)]
+    [InlineData("SELECT * FROM readers WHERE note = 'write'", false)]
+    public void Sql_that_switches_a_session_to_read_write_is_recognised(string sql, bool switches) =>
+        Assert.Equal(switches, Profile.SwitchesReadOnly(sql));
+
     [Fact]
     public void A_connection_or_a_listed_database_is_read_only()
     {

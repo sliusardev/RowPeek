@@ -212,6 +212,16 @@ internal sealed class ConsolePage : Grid
             var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
+                if (profile.ReadOnly && Profile.SwitchesReadOnly(sql))
+                    throw new InvalidOperationException(Lang.T("This connection is read-only; SQL that switches it to read write is not run."));
+                if (profile.ReadOnlyReset is { } reset)
+                {
+                    using var again = db.CreateCommand();
+                    again.CommandText = reset;
+                    // Inside a failed PostgreSQL transaction only ROLLBACK runs; the session is still read-only then.
+                    try { await again.ExecuteNonQueryAsync(token); }
+                    catch (Npgsql.PostgresException ex) when (ex.SqlState == "25P02") { }
+                }
                 if (Database is { } chosen)
                 {
                     using var use = db.CreateCommand();

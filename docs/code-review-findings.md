@@ -6,7 +6,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 
 ## Important
 
-- [ ] **1. A read-only connection can be made writable from the console** — `Profile.cs:39-46,91`, `DataViews.cs:208-223`.
+- [x] **1. A read-only connection can be made writable from the console** — `Profile.cs:39-46,91`, `DataViews.cs:208-223`.
   - **Problem:** Read-only is only the session default. The console can run `SET SESSION TRANSACTION READ WRITE` (MySQL), or `SET default_transaction_read_only=off` / `BEGIN READ WRITE` (PostgreSQL), and then change data.
   - **Fix:**
     - Refuse these statements on a read-only connection.
