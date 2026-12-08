@@ -37,7 +37,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [ ] **7. On SQLite, emptying or dropping several tables linked by foreign keys fails** — `SchemaOps.cs:326-333`.
   - **Problem:** Foreign keys are on in `e_sqlite3`. `Together` runs the SQLite statements one by one, without a transaction.
   - **Fix:** Use `BEGIN; PRAGMA defer_foreign_keys=ON; … COMMIT;`.
-- [ ] **8. The MySQL console rejects `@var` and generated DDL with `DELIMITER`** — `Profile.cs:64-80`, `DataViews.cs:221-223`, `MainWindow.cs:1152-1159`, `DumpExporter.cs:456-466`.
+- [x] **8. The MySQL console rejects `@var` and generated DDL with `DELIMITER`** — `Profile.cs:64-80`, `DataViews.cs:221-223`, `MainWindow.cs:1152-1159`, `DumpExporter.cs:456-466`.
   - **Problem:**
     - `AllowUserVariables` is set only on bulk connections.
     - "Generate DDL to console" inserts `DELIMITER ;;` blocks, which the server cannot parse.

@@ -105,7 +105,7 @@ public class StorageTests
         var my = new Profile(Guid.NewGuid(), "m", Engine.MySQL, "h", 3306, "u", "d", false);
         var normal = new MySqlConnectionStringBuilder(my.CreateConnection().ConnectionString);
         var bulk = new MySqlConnectionStringBuilder(my.CreateConnection(bulk: true).ConnectionString);
-        Assert.False(normal.AllowUserVariables);
+        Assert.True(normal.AllowUserVariables);
         Assert.True(bulk.AllowUserVariables);
         Assert.Equal(0u, bulk.DefaultCommandTimeout);
         // Export reads raw values: TINYINT(1) as a number, CHAR(36) as text (not bool/Guid).

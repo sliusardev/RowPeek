@@ -256,6 +256,19 @@ public class EngineTests
         var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
         var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
         var results = page.GetVisualDescendants().OfType<DataGrid>().Single();
+        if (s.MySql)
+        {
+            editor.Text = """
+                SET @amount=4;
+                DELIMITER ;;
+                CREATE PROCEDURE rowpeek_amount() BEGIN SELECT @amount + 1 AS amount; END;;
+                DELIMITER ;
+                CALL rowpeek_amount();
+                """;
+            await ui.Click(run);
+            Assert.Null(ui.Failure);
+            Assert.Equal("amount", ((TextBlock)results.Columns.Single().Header!).Text);
+        }
         editor.Text = $"SELECT 1 AS a; SELECT title AS b FROM {s.Table("stock")} ORDER BY site;";
         await ui.Click(run);
         Assert.Null(ui.Failure);

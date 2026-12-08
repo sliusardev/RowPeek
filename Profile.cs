@@ -69,14 +69,11 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
                 UseAffectedRows = false,
                 // Legacy MySQL/MariaDB data may hold 0000-00-00; read it as MySqlDateTime instead of failing the page.
                 AllowZeroDateTime = true,
+                AllowUserVariables = true,
                 TreatTinyAsBoolean = false,
                 GuidFormat = MySqlGuidFormat.None
             };
-            if (bulk)
-            {
-                options.AllowUserVariables = true; // dumps use SET @OLD_…=@@…
-                options.DefaultCommandTimeout = 0;
-            }
+            if (bulk) options.DefaultCommandTimeout = 0;
             // Through a tunnel the server is reached as 127.0.0.1, so its certificate can be checked but not its name.
             if (Remote) options.SslMode = !VerifyServer ? MySqlSslMode.Required : TunnelPort != null ? MySqlSslMode.VerifyCA : MySqlSslMode.VerifyFull;
             return new MySqlConnection(options.ConnectionString);

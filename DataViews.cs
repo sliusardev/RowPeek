@@ -220,6 +220,15 @@ internal sealed class ConsolePage : Grid
                 }
                 using var cmd = db.CreateCommand();
                 cmd.CommandText = sql;
+                if (profile.Engine == Engine.MySQL && sql.Contains("DELIMITER", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(sql));
+                    using var script = new SqlScriptReader(stream, Engine.MySQL);
+                    var batch = new System.Text.StringBuilder();
+                    while (await script.NextAsync(token) is { } statement)
+                        batch.Append(statement.Text).AppendLine(";");
+                    cmd.CommandText = batch.ToString();
+                }
                 using var reader = await cmd.ExecuteReaderAsync(token);
                 // Show the last result set that returns columns; statements without columns only add to the affected count.
                 (int Count, bool More)? shown = null;
