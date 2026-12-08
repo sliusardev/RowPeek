@@ -114,6 +114,23 @@ public class QueryHistoryTests
     }
 
     [AvaloniaFact]
+    public async Task A_connection_marked_no_history_leaves_no_trace()
+    {
+        using var f = new Sqlite(); using var ui = new Ui();
+        var history = Fresh();
+        var (_, editor, run) = Console(ui, f.Profile with { NoHistory = true }, f.Db, history);
+        await ui.Idle();
+        editor.Text = "SELECT * FROM stock";
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        Assert.Empty(history.Load());
+
+        var dialog = new ProfileDialog(f.Profile with { NoHistory = true });
+        Assert.True(dialog.noHistory.IsChecked);
+        Assert.False(new ProfileDialog(null).noHistory.IsChecked);
+    }
+
+    [AvaloniaFact]
     public async Task A_refused_run_is_recorded_as_failed()
     {
         using var f = new Sqlite(); using var ui = new Ui();

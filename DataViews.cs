@@ -222,8 +222,10 @@ internal sealed class ConsolePage : Grid
             var started = DateTimeOffset.Now;
             string? at = Database;
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            void Remember(QueryOutcome outcome, long? rows, string? error = null) =>
-                history?.Add(new QueryRecord(started, profile.Id, profile.Name, at, sql, clock.ElapsedMilliseconds, rows, outcome, error));
+            void Remember(QueryOutcome outcome, long? rows, string? error = null)
+            {
+                if (!profile.NoHistory) history?.Add(new QueryRecord(started, profile.Id, profile.Name, at, sql, clock.ElapsedMilliseconds, rows, outcome, error));
+            }
             // The connection's query timeout stops a run the same way the Stop button does.
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
             if (profile.QueryTimeout > 0) limit.CancelAfter(TimeSpan.FromSeconds(profile.QueryTimeout));

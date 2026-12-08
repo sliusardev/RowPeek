@@ -12,7 +12,7 @@ internal sealed class ProfileDialog : Window
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..])
         : path;
 
-    internal readonly CheckBox readOnly;
+    internal readonly CheckBox readOnly, noHistory;
     internal readonly ComboBox color;
     internal readonly CheckBox useSsh, savePassword, saveSshPassword;
     internal readonly TextBox sshHost, sshPort, sshUser, sshKey, sshPassword;
@@ -198,6 +198,12 @@ internal sealed class ProfileDialog : Window
             Spacing = 4, Margin = new Thickness(0, -4, 0, 0),
             Children = { readOnly, Hint(Lang.T("No edits, imports or drops; the server session is read-only too, so console SQL cannot change data."), 28) }
         });
+        noHistory = Option(Lang.T("Do not keep query history"), original?.NoHistory ?? false);
+        body.Children.Add(new StackPanel
+        {
+            Spacing = 4, Margin = new Thickness(0, -4, 0, 0),
+            Children = { noHistory, Hint(Lang.T("Console SQL of this connection is not written to the query history, for production data or SQL with passwords."), 28) }
+        });
         // Advanced: timeouts and extra driver options, folded away unless the connection already uses them.
         connectTimeout = Input((original?.ConnectTimeout ?? Profile.DefaultConnectTimeout).ToString());
         connectTimeout.Width = 120;
@@ -290,7 +296,7 @@ internal sealed class ProfileDialog : Window
                 kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false, readOnly.IsChecked == true,
                 original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && (store != null ? savePassword.IsChecked == true : original?.SavePassword ?? false),
                 (ConnectionColor)(color.SelectedItem ?? ConnectionColor.None), connectSeconds, querySeconds,
-                driverValues.Count > 0 ? driverValues : null) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
+                driverValues.Count > 0 ? driverValues : null, noHistory.IsChecked == true) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
         }
         Read = ReadProfile;
         var test = new Button { Content = Lang.T("Test connection") };

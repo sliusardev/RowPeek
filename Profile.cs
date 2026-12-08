@@ -19,7 +19,8 @@ internal sealed record SshSettings(string Host, int Port, string User, string? K
 internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host, int Port, string User, string Database, bool Remote,
     bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null, SshSettings? Ssh = null,
     bool SavePassword = false, ConnectionColor Color = ConnectionColor.None,
-    int ConnectTimeout = Profile.DefaultConnectTimeout, int QueryTimeout = 0, IReadOnlyDictionary<string, string>? DriverParameters = null)
+    int ConnectTimeout = Profile.DefaultConnectTimeout, int QueryTimeout = 0, IReadOnlyDictionary<string, string>? DriverParameters = null,
+    bool NoHistory = false)
 {
     /// Seconds to wait for the server (and the SSH server) to answer before giving up.
     public const int DefaultConnectTimeout = 15;

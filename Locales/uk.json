@@ -352,5 +352,7 @@
   "Adds the query to the end of the console and selects it (Enter)": "Додає запит у кінець консолі й виділяє його (Enter)",
   "Adds the query to the console and runs it (Ctrl+Enter)": "Додає запит у консоль і виконує його (Ctrl+Enter)",
   "{0:0.0} s": "{0:0.0} с",
-  "{0} ms": "{0} мс"
+  "{0} ms": "{0} мс",
+  "Do not keep query history": "Не зберігати історію запитів",
+  "Console SQL of this connection is not written to the query history, for production data or SQL with passwords.": "SQL з консолі цього підключення не записується в історію запитів; для продакшн-даних або SQL з паролями."
 }
