@@ -41,6 +41,14 @@ public class SshTests
         return p;
     }
 
+    [Fact]
+    public void Client_keeps_idle_tunnels_alive()
+    {
+        var info = new Renci.SshNet.ConnectionInfo("localhost", 22, "user", new Renci.SshNet.PasswordAuthenticationMethod("user", ""));
+        using var client = SshTunnel.CreateClient(info);
+        Assert.Equal(TimeSpan.FromSeconds(30), client.KeepAliveInterval);
+    }
+
     private static async Task<string> Version(Profile p)
     {
         using var db = p.CreateConnection();

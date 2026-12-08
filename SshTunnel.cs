@@ -45,7 +45,7 @@ internal sealed class SshTunnel : IDisposable
         }
 
         var info = new ConnectionInfo(ssh.Host, ssh.Port, ssh.User, [.. methods]) { Timeout = TimeSpan.FromSeconds(10) };
-        var client = new SshClient(info);
+        var client = CreateClient(info);
         string fingerprint = "";
         bool changed = false;
         client.HostKeyReceived += (_, e) =>
@@ -71,6 +71,8 @@ internal sealed class SshTunnel : IDisposable
             throw;
         }
     }
+
+    internal static SshClient CreateClient(ConnectionInfo info) => new(info) { KeepAliveInterval = TimeSpan.FromSeconds(30) };
 
     public void Dispose()
     {

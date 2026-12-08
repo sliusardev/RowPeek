@@ -74,7 +74,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [ ] **17. A page's CSV export does not match the database** — `DataPage.cs:549-550`.
   - **Problem:** It writes unsaved edits and rows marked for deletion.
   - **Fix:** Export the original values and skip deleted rows.
-- [ ] **18. The SSH tunnel has no keep-alive** — `SshTunnel.cs:215`.
+- [x] **18. The SSH tunnel has no keep-alive** — `SshTunnel.cs:215`.
   - **Problem:** An idle tunnel drops silently.
   - **Fix:** Set `KeepAliveInterval` to 30 s.
 - [ ] **19. In SQLite scripts, backtick identifiers are not treated as quotes** — `SqlScriptReader.cs:223-230`.
