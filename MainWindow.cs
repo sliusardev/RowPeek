@@ -93,9 +93,12 @@ internal sealed partial class MainWindow : Window
         cancel.Click += (_, _) => current?.Operation?.Cancel();
 
         tree.SelectionChanged += (_, _) => { if (SessionOf(tree.SelectedItem) is { } s) Select(s); UpdateScopeButton(); };
+        // One click on a table's name opens it (the arrow beside it expands its columns); the first click of a
+        // double click has already opened it.
+        tree.Tapped += async (_, e) => { if (e.Source is Visual v) await OpenOnClick(v, e.KeyModifiers); };
         tree.DoubleTapped += async (_, e) =>
         {
-            if (e.Source is Visual v && v.FindAncestorOfType<TreeViewItem>(true) is { } item) await Activate(item, true);
+            if (e.Source is Visual v && v.FindAncestorOfType<TreeViewItem>(true) is { Tag: not TableNode } item) await Activate(item, true);
         };
         tree.KeyDown += async (_, e) =>
         {
@@ -298,6 +301,20 @@ internal sealed partial class MainWindow : Window
         if (maria > 0) return "MariaDB " + version[..maria].Replace("5.5.5-", "");
         int extra = version.IndexOfAny([' ', '(']);
         return $"{engine} {(extra > 0 ? version[..extra] : version)}";
+    }
+
+    /// A plain click on a table row's name or icon opens the table; Ctrl/Shift clicks only select, for multi-table actions.
+    internal async Task OpenOnClick(Visual source, KeyModifiers modifiers)
+    {
+        if ((modifiers & (KeyModifiers.Control | KeyModifiers.Shift | KeyModifiers.Meta)) != 0) return;
+        if (source.FindAncestorOfType<TreeViewItem>(true) is not { Tag: TableNode t } item) return;
+        // Anywhere in the row's header (its name, icon or the presenter around them), not on the expander arrow.
+        for (Visual? v = source; v != null && v != item; v = v.GetVisualParent())
+            if (v == item.Header || v is Avalonia.Controls.Presenters.ContentPresenter { Name: "PART_HeaderPresenter" })
+            {
+                await OpenTable(t.Session, t.Table);
+                return;
+            }
     }
 
     private async Task Activate(TreeViewItem item, bool fromDoubleClick)

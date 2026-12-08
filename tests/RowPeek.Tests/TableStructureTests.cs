@@ -1,5 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Threading;
 using Microsoft.Data.Sqlite;
 using RowPeek;
@@ -208,5 +212,51 @@ public class TableStructureTests
             Assert.Null(((MainWindow.HeaderState)((Control)Table("orders").Header!).Tag!).Detail);
         }
         finally { UiSettings.SaveSearchColumns(before); w.Close(); Cleanup(p); }
+    }
+
+    [AvaloniaFact]
+    public async Task A_click_on_a_table_name_opens_it_and_the_arrow_only_expands()
+    {
+        var p = Shop();
+        var w = new MainWindow { Width = 1100, Height = 700 };
+        w.Show();
+        try
+        {
+            var s = w.AddSession(p);
+            await w.Connect(s);
+            Dispatcher.UIThread.RunJobs();
+            var schema = s.Node.Items.OfType<TreeViewItem>().Single();
+            TreeViewItem Table(string name) => schema.Items.OfType<TreeViewItem>().Single(i => ((MainWindow.TableNode)i.Tag!).Table.Table == name);
+            string? Open() => (w.tabs.SelectedItem as TabItem)?.Tag is MainWindow.Document { Table: { } t } ? t.Table : null;
+            var label = (Avalonia.Visual)((DockPanel)Table("users").Header!).Children[1];
+
+            await w.OpenOnClick(label, KeyModifiers.Control); // Ctrl+click selects for multi-table actions
+            Assert.Null(Open());
+            await w.OpenOnClick(Table("users"), KeyModifiers.None); // the row outside its name: the expander
+            Assert.Null(Open());
+
+            // A click lands on the header presenter around the name (what a real click hits) or on the name itself.
+            w.UpdateLayout();
+            var presenter = Table("users").GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
+                .First(c => c.Name == "PART_HeaderPresenter");
+            await w.OpenOnClick(presenter, KeyModifiers.None);
+            Assert.Equal("users", Open());
+            await w.OpenOnClick(label, KeyModifiers.None);
+            Assert.Equal("users", Open());
+            Assert.Equal(1, w.tabs.Items.Count);
+            Assert.False(Table("users").IsExpanded);
+
+            // The arrow only expands.
+            var arrow = Table("lines").GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().First();
+            await w.OpenOnClick(arrow, KeyModifiers.None);
+            Assert.Equal("users", Open());
+
+            // Expanding a table does not open it.
+            Table("orders").IsExpanded = true;
+            for (int i = 0; i < 50 && Table("orders").Items.Count == 1; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
+            Assert.True(Table("orders").Items.Count > 1);
+            Assert.Equal("users", Open());
+        }
+        finally { w.Close(); Cleanup(p); }
     }
 }
