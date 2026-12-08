@@ -68,7 +68,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [x] **15. Some settings writes are not guarded** — `MainWindow.cs:75-80`, `MainWindow.Search.cs:70-75`.
   - **Problem:** `UiSettings` writes in UI events can crash the app on an IO error.
   - **Fix:** Wrap them in `try/catch`.
-- [ ] **16. Paging is unstable for tables without a primary key** — `DataPage.cs:273-277`.
+- [x] **16. Paging is unstable for tables without a primary key** — `DataPage.cs:273-277`.
   - **Problem:** With no sort column there is no `ORDER BY`, so on PostgreSQL rows can repeat or be skipped between pages.
   - **Fix:** Order by `ctid` (PostgreSQL), `rowid` (SQLite) or all columns.
 - [ ] **17. A page's CSV export does not match the database** — `DataPage.cs:549-550`.

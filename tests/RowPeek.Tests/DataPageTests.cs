@@ -11,6 +11,18 @@ public class DataPageTests
     private static long Key(TableRow row) => Convert.ToInt64(row[0].Original);
 
     [AvaloniaFact]
+    public async Task Keyless_pages_keep_a_stable_order()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        db.Exec("CREATE TABLE heap(n INT); INSERT INTO heap SELECT id FROM many; PRAGMA reverse_unordered_selects=ON");
+        var page = await ui.Open(db.Profile, db.Db, "main", "heap");
+        Assert.Equal(1L, Key(page.Rows()[0]));
+        db.Exec("PRAGMA reverse_unordered_selects=OFF");
+        await page.Load(100, default);
+        Assert.Equal(101L, Key(page.Rows()[0]));
+    }
+
+    [AvaloniaFact]
     public async Task Shows_page_position_and_total_rows()
     {
         using var db = new Sqlite(); using var ui = new Ui();

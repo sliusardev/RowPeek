@@ -273,6 +273,22 @@ internal sealed class DataPage : DockPanel
         var order = new List<string>();
         if (sortBy != null) order.Add(profile.Quote(sortBy) + (descending ? " DESC" : " ASC"));
         order.AddRange(keys.Where(k => k != sortBy).Select(profile.Quote));
+        if (keys.Length == 0)
+        {
+            if (profile.Engine == Engine.PostgreSQL) order.AddRange(["tableoid", "ctid"]);
+            else
+            {
+                using var schema = db.CreateCommand();
+                schema.CommandText = $"SELECT * FROM {Target} LIMIT 0";
+                using var fields = await schema.ExecuteReaderAsync(token);
+                var namesInTable = Enumerable.Range(0, fields.FieldCount).Select(fields.GetName).ToList();
+                var rowid = profile.Engine == Engine.SQLite
+                    ? new[] { "rowid", "_rowid_", "oid" }.FirstOrDefault(n => !namesInTable.Contains(n, StringComparer.OrdinalIgnoreCase))
+                    : null;
+                if (rowid != null) order.Add(rowid);
+                else order.AddRange(namesInTable.Where(n => n != sortBy).Select(profile.Quote));
+            }
+        }
         cmd.CommandText = $"SELECT * FROM {Target}" + (condition.Length == 0 ? "" : " WHERE (" + condition + ")")
             + (order.Count == 0 ? "" : " ORDER BY " + string.Join(", ", order)) + $" LIMIT 101 OFFSET {start}";
         using var reader = await cmd.ExecuteReaderAsync(token);
