@@ -44,7 +44,7 @@ internal sealed class SshTunnel : IDisposable
             throw missing;
         }
 
-        var info = new ConnectionInfo(ssh.Host, ssh.Port, ssh.User, [.. methods]) { Timeout = TimeSpan.FromSeconds(10) };
+        var info = new ConnectionInfo(ssh.Host, ssh.Port, ssh.User, [.. methods]) { Timeout = TimeSpan.FromSeconds(p.ConnectTimeout) };
         var client = CreateClient(info);
         string fingerprint = "";
         bool changed = false;

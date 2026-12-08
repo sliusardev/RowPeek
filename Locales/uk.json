@@ -321,5 +321,19 @@
   "Blue": "Синій",
   "Purple": "Фіолетовий",
   "Gray": "Сірий",
-  "Marks the connection in the explorer, the title bar and its tabs; red for production, for example.": "Позначає підключення в дереві, заголовку вікна і його вкладках; наприклад, червоний для продакшну."
+  "Marks the connection in the explorer, the title bar and its tabs; red for production, for example.": "Позначає підключення в дереві, заголовку вікна і його вкладках; наприклад, червоний для продакшну.",
+  "Advanced": "Додатково",
+  "Connection timeout, s": "Тайм-аут підключення, с",
+  "Console query timeout, s": "Тайм-аут запиту в консолі, с",
+  "Console queries that run longer are stopped; 0 means no limit.": "Запит у консолі, що виконується довше, буде зупинено; 0 — без обмеження.",
+  "Driver parameters": "Параметри драйвера",
+  "key=value, one per line": "ключ=значення, по одному на рядок",
+  "Passed to the driver as is. The host, port, user, password and database come from their own fields.": "Передаються драйверу як є. Хост, порт, користувач, пароль і база задаються у своїх полях.",
+  "Check the timeouts: connection 1–600 s, query 0–86400 s.": "Перевірте тайм-аути: підключення 1–600 с, запит 0–86400 с.",
+  "Fix the driver parameters marked in red.": "Виправте параметри драйвера, позначені червоним.",
+  "The query was stopped after {0} s, the query timeout of this connection.": "Запит зупинено через {0} с — це тайм-аут запиту для цього підключення.",
+  "The driver does not know the key {0}.": "Драйвер не знає ключа {0}.",
+  "{0} is set by RowPeek itself, so it cannot be changed here.": "{0} задає сам RowPeek, тут його змінити не можна.",
+  "{0} does not accept the value {1}.": "{0} не приймає значення {1}.",
+  "Write {0} as key=value.": "Запишіть «{0}» як ключ=значення."
 }

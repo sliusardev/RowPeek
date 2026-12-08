@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using RowPeek;
 using Xunit;
 
@@ -263,6 +264,7 @@ public class ScreenshotTests
         Shoot(new ProfileDialog(mysql), dir, "profile-mysql");
         Shoot(new ProfileDialog(ssh), dir, "profile-ssh");
         Shoot(new ProfileDialog(sqlite), dir, "profile-sqlite");
+        ShootAdvanced(pg, dir, "profile-advanced");
         Shoot(SchemaDialog.Create(mysql).Window, dir, "new-database");
         Shoot(SchemaDialog.Create(sqlite).Window, dir, "attach-database");
         TableName[] tables = [new("shop", "orders"), new("shop", "order_items"), new("shop", "customers")];
@@ -281,10 +283,23 @@ public class ScreenshotTests
         {
             Shoot(new ProfileDialog(ssh), dir, "profile-ssh-uk");
             Shoot(new ProfileDialog(mysql), dir, "profile-mysql-uk");
+            ShootAdvanced(pg, dir, "profile-advanced-uk");
             Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export-uk");
             Shoot(new ImportDialog(mysql, ["blog", "shop"], "shop", tables).Window, dir, "import-uk");
         }
         finally { Lang.Save(language); }
+    }
+
+    /// The connection dialog scrolled to its Advanced part, with one driver parameter the driver does not know.
+    private static void ShootAdvanced(Profile p, string dir, string name)
+    {
+        var d = new ProfileDialog(p with { QueryTimeout = 300, DriverParameters = new Dictionary<string, string> { ["Application Name"] = "rowpeek" } });
+        d.parameters.Text += "\nStatement Timout=60";
+        d.Show();
+        d.GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd();
+        Dispatcher.UIThread.RunJobs();
+        Shoot(d, dir, name);
+        d.Close();
     }
 
     /// Saves the window in the dark and the light theme as {name}-dark.png and {name}-light.png; a dialog window is shown and closed here.

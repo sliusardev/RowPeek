@@ -18,8 +18,12 @@ internal sealed record SshSettings(string Host, int Port, string User, string? K
 
 internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host, int Port, string User, string Database, bool Remote,
     bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null, SshSettings? Ssh = null,
-    bool SavePassword = false, ConnectionColor Color = ConnectionColor.None)
+    bool SavePassword = false, ConnectionColor Color = ConnectionColor.None,
+    int ConnectTimeout = Profile.DefaultConnectTimeout, int QueryTimeout = 0, IReadOnlyDictionary<string, string>? DriverParameters = null)
 {
+    /// Seconds to wait for the server (and the SSH server) to answer before giving up.
+    public const int DefaultConnectTimeout = 15;
+
     /// The SSH password or private key passphrase; kept in the system store only when <see cref="SavePassword"/> is set.
     [JsonIgnore] public string SshPassword { get; set; } = "";
     /// While an SSH tunnel is open: its local port, which connections use instead of Host:Port.
@@ -71,18 +75,22 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
     public DbConnection CreateConnection(bool bulk = false)
     {
         if (Engine == Engine.SQLite)
-            return new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            var sqlite = new SqliteConnectionStringBuilder
             {
                 DataSource = Database, Mode = ReadOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite,
                 Pooling = !bulk, DefaultTimeout = bulk ? 0 : 30
-            }.ToString());
+            };
+            RowPeek.DriverParameters.Apply(sqlite, Engine, DriverParameters);
+            return new SqliteConnection(sqlite.ToString());
+        }
 
         if (Engine == Engine.MySQL)
         {
             var options = new MySqlConnectionStringBuilder
             {
                 Server = TunnelPort != null ? "127.0.0.1" : Host, Port = checked((uint)(TunnelPort ?? Port)), UserID = User,
-                Password = Password, Database = Database, ConnectionTimeout = 5,
+                Password = Password, Database = Database, ConnectionTimeout = checked((uint)ConnectTimeout),
                 // Found rows (not changed rows) keep the one-row conflict check valid when a value is set to itself.
                 UseAffectedRows = false,
                 Pooling = TunnelPort == null,
@@ -95,12 +103,13 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
             options.DefaultCommandTimeout = 0;
             // Through a tunnel the server is reached as 127.0.0.1, so its certificate can be checked but not its name.
             if (Remote) options.SslMode = !VerifyServer ? MySqlSslMode.Required : TunnelPort != null ? MySqlSslMode.VerifyCA : MySqlSslMode.VerifyFull;
+            RowPeek.DriverParameters.Apply(options, Engine, DriverParameters);
             return new MySqlConnection(options.ConnectionString);
         }
 
         var pg = new NpgsqlConnectionStringBuilder
         {
-            Host = TunnelPort != null ? "127.0.0.1" : Host, Port = TunnelPort ?? Port, Username = User, Database = Database, Timeout = 5
+            Host = TunnelPort != null ? "127.0.0.1" : Host, Port = TunnelPort ?? Port, Username = User, Database = Database, Timeout = Math.Min(ConnectTimeout, 1024)
         };
         pg.CommandTimeout = 0;
         pg.Timezone = "UTC";
@@ -109,6 +118,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         if (Remote) pg.SslMode = !VerifyServer ? SslMode.Require : TunnelPort != null ? SslMode.VerifyCA : SslMode.VerifyFull;
         if (Password.Length > 0)
             pg.Password = Password;
+        RowPeek.DriverParameters.Apply(pg, Engine, DriverParameters);
         return new NpgsqlConnection(pg.ConnectionString);
     }
 

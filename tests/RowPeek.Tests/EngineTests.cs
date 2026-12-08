@@ -1083,4 +1083,40 @@ public class EngineTests
         }
         finally { File.Delete(file); }
     }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task The_console_query_timeout_stops_a_long_query(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        await ConnectionOptionsTests.The_query_timeout_stops_a_long_query(ui, s.Profile, s.Db, s.MySql ? "SELECT SLEEP(5)" : "SELECT pg_sleep(5)");
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Driver_parameters_take_effect(string engine)
+    {
+        var admin = Admin(engine);
+        var p = admin with
+        {
+            DriverParameters = engine == "mysql"
+                ? new Dictionary<string, string> { ["Keepalive"] = "30", ["Connection Lifetime"] = "60" }
+                : new Dictionary<string, string> { ["Application Name"] = "rowpeek_check" }
+        };
+        p.Password = admin.Password;
+        using var db = p.CreateConnection();
+        await p.Open(db, CancellationToken.None);
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = engine == "mysql" ? "SELECT 1" : "SELECT current_setting('application_name')";
+        Assert.Equal(engine == "mysql" ? "1" : "rowpeek_check", Convert.ToString(await cmd.ExecuteScalarAsync()));
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task An_unreachable_server_fails_at_the_connection_timeout(string engine)
+    {
+        // 10.255.255.1 is not routed on a typical network, so the connection attempt waits for an answer that never comes.
+        var p = Admin(engine) with { Host = "10.255.255.1", ConnectTimeout = 2 };
+        using var db = p.CreateConnection();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await Assert.ThrowsAnyAsync<Exception>(() => p.Open(db, CancellationToken.None));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), $"took {clock.Elapsed}");
+    }
 }

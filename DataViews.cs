@@ -217,11 +217,15 @@ internal sealed class ConsolePage : Grid
         Children.Add(results);
         foreach (var keyword in SqlKeywords) completions.Add(keyword);
         _ = LoadDbCompletions();
-        Task Execute() => work(async token =>
+        Task Execute() => work(async stop =>
         {
             string sql = string.IsNullOrEmpty(editor.SelectedText) ? editor.Text : editor.SelectedText;
             var op = log?.Start(Lang.T("SQL console"), profile.Name);
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            // The connection's query timeout stops a run the same way the Stop button does.
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            if (profile.QueryTimeout > 0) limit.CancelAfter(TimeSpan.FromSeconds(profile.QueryTimeout));
+            var token = limit.Token;
             try
             {
                 if (profile.ReadOnly && Profile.SwitchesReadOnly(sql))
@@ -265,6 +269,8 @@ internal sealed class ConsolePage : Grid
                     await reader.DisposeAsync();
                     return (found, count, affected);
                 }, token);
+                // MySQL may end an interrupted statement normally (SLEEP returns 1), so a stopped run is checked here too.
+                token.ThrowIfCancellationRequested();
                 (int Count, bool More)? shown = last == null ? null : results.Show(last);
                 if (shown == null) results.Clear();
                 await FollowCurrentDatabase(token); // a USE in the script moves the picker along
@@ -281,7 +287,14 @@ internal sealed class ConsolePage : Grid
             }
             catch (Exception ex)
             {
-                bool cancelled = token.IsCancellationRequested || ex is OperationCanceledException;
+                if (token.IsCancellationRequested && !stop.IsCancellationRequested)
+                {
+                    string timedOut = Lang.T("The query was stopped after {0} s, the query timeout of this connection.", profile.QueryTimeout);
+                    op?.Error(timedOut, sql);
+                    op?.Finish(OperationState.Failed, timedOut);
+                    throw new TimeoutException(timedOut, ex);
+                }
+                bool cancelled = stop.IsCancellationRequested || ex is OperationCanceledException;
                 if (!cancelled) op?.Error(ex.Message, sql);
                 op?.Finish(cancelled ? OperationState.Cancelled : OperationState.Failed, cancelled ? Lang.T("Cancelled") : ex.Message);
                 throw;

@@ -17,6 +17,10 @@ internal sealed class ProfileDialog : Window
     internal readonly CheckBox useSsh, savePassword, saveSshPassword;
     internal readonly TextBox sshHost, sshPort, sshUser, sshKey, sshPassword;
     internal readonly Button forgetKey;
+    /// The Advanced part: shown or folded away by the toggle above it.
+    internal readonly StackPanel advanced;
+    internal readonly TextBox connectTimeout, queryTimeout, parameters;
+    internal readonly TextBlock parameterProblems;
     /// The profile the fields describe, or null (with a message) when one is invalid; true requires a name.
     internal Func<bool, Profile?> Read { get; }
     private string? fingerprint;
@@ -194,6 +198,57 @@ internal sealed class ProfileDialog : Window
             Spacing = 4, Margin = new Thickness(0, -4, 0, 0),
             Children = { readOnly, Hint(Lang.T("No edits, imports or drops; the server session is read-only too, so console SQL cannot change data."), 28) }
         });
+        // Advanced: timeouts and extra driver options, folded away unless the connection already uses them.
+        connectTimeout = Input((original?.ConnectTimeout ?? Profile.DefaultConnectTimeout).ToString());
+        connectTimeout.Width = 120;
+        connectTimeout.HorizontalAlignment = HorizontalAlignment.Left;
+        queryTimeout = Input((original?.QueryTimeout ?? 0).ToString());
+        queryTimeout.Width = 120;
+        queryTimeout.HorizontalAlignment = HorizontalAlignment.Left;
+        var connectField = Dialogs.Labeled(Lang.T("Connection timeout, s"), connectTimeout);
+        var timeouts = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 16,
+            Children = { connectField, Dialogs.Labeled(Lang.T("Console query timeout, s"), queryTimeout) }
+        };
+        parameters = new TextBox
+        {
+            Text = DriverParameters.Format(original?.DriverParameters), AcceptsReturn = true, TextWrapping = Avalonia.Media.TextWrapping.NoWrap,
+            Height = 84, Watermark = Lang.T("key=value, one per line")
+        };
+        parameterProblems = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 12, IsVisible = false };
+        parameterProblems.Res(TextBlock.ForegroundProperty, "Text.Error");
+        advanced = new StackPanel
+        {
+            Spacing = 12, Margin = new Thickness(0, 6, 0, 0),
+            Children =
+            {
+                timeouts,
+                Hint(Lang.T("Console queries that run longer are stopped; 0 means no limit.")),
+                Dialogs.Labeled(Lang.T("Driver parameters"), parameters),
+                parameterProblems,
+                Hint(Lang.T("Passed to the driver as is. The host, port, user, password and database come from their own fields."))
+            }
+        };
+        advanced.IsVisible = original != null && (original.ConnectTimeout != Profile.DefaultConnectTimeout || original.QueryTimeout != 0
+            || original.DriverParameters is { Count: > 0 });
+        var advancedToggle = new Button { Classes = { "disclosure" }, FontSize = 13 };
+        void AdvancedLabel() => advancedToggle.Content = (advanced.IsVisible ? "▾  " : "▸  ") + Lang.T("Advanced");
+        AdvancedLabel();
+        advancedToggle.Click += (_, _) => { advanced.IsVisible = !advanced.IsVisible; AdvancedLabel(); };
+        advanced.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) AdvancedLabel(); };
+        body.Children.Add(new StackPanel { Margin = new Thickness(0, -4, 0, 0), Children = { advancedToggle, advanced } });
+        void CheckParameters()
+        {
+            var problems = DriverParameters.Parse((Engine)engine.SelectedItem!, parameters.Text).Problems;
+            parameterProblems.Text = string.Join("\n", problems);
+            parameterProblems.IsVisible = problems.Count > 0;
+            connectField.IsVisible = !Equals(engine.SelectedItem, Engine.SQLite); // a file has no server to wait for
+        }
+        CheckParameters();
+        parameters.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) CheckParameters(); };
+        engine.SelectionChanged += (_, _) => CheckParameters();
+
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
         void Feedback(string text, string tone) { error.Text = text; error.IsVisible = true; error.Res(TextBlock.ForegroundProperty, tone); }
         body.Children.Add(error);
@@ -218,11 +273,24 @@ internal sealed class ProfileDialog : Window
                 if (key.Length > 0 && !File.Exists(ExpandHome(key))) { Feedback(Lang.T("The private key file was not found."), "Text.Error"); return null; }
                 tunnel = new SshSettings(sshHost.Text.Trim(), sp, sshUser.Text.Trim(), key.Length > 0 ? ExpandHome(key) : null, fingerprint);
             }
+            if (!int.TryParse(connectTimeout.Text, out int connectSeconds) || connectSeconds is < 1 or > 600
+                || !int.TryParse(queryTimeout.Text, out int querySeconds) || querySeconds is < 0 or > 86400)
+            {
+                advanced.IsVisible = true;
+                Feedback(Lang.T("Check the timeouts: connection 1–600 s, query 0–86400 s."), "Text.Error"); return null;
+            }
+            var (driverValues, driverProblems) = DriverParameters.Parse(kind, parameters.Text);
+            if (driverProblems.Count > 0)
+            {
+                advanced.IsVisible = true;
+                Feedback(Lang.T("Fix the driver parameters marked in red."), "Text.Error"); return null;
+            }
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
                 kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false, readOnly.IsChecked == true,
                 original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && (store != null ? savePassword.IsChecked == true : original?.SavePassword ?? false),
-                (ConnectionColor)(color.SelectedItem ?? ConnectionColor.None)) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
+                (ConnectionColor)(color.SelectedItem ?? ConnectionColor.None), connectSeconds, querySeconds,
+                driverValues.Count > 0 ? driverValues : null) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
         }
         Read = ReadProfile;
         var test = new Button { Content = Lang.T("Test connection") };
@@ -232,7 +300,7 @@ internal sealed class ProfileDialog : Window
         cancel.Click += (_, _) => Close(null);
         Dialogs.Frame(this, body, test, cancel, save);
         void ClearFeedback() { error.Text = ""; error.IsVisible = false; }
-        foreach (var field in new[] { name, host, port, user, password, database, file, sshHost, sshPort, sshUser, sshKey, sshPassword })
+        foreach (var field in new[] { name, host, port, user, password, database, file, sshHost, sshPort, sshUser, sshKey, sshPassword, connectTimeout, queryTimeout, parameters })
             field.TextChanged += (_, _) => ClearFeedback();
         remote.IsCheckedChanged += (_, _) => ClearFeedback();
         verify.IsCheckedChanged += (_, _) => ClearFeedback();
@@ -245,7 +313,8 @@ internal sealed class ProfileDialog : Window
         test.Click += async (_, _) =>
         {
             if (ReadProfile(false) is not { } profile) return;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            // The driver gives up after the connection timeout (and the SSH server after its own); this is a last guard.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(profile.ConnectTimeout * (profile.Ssh != null ? 2 : 1) + 5));
             pending = timeout;
             body.IsEnabled = test.IsEnabled = save.IsEnabled = false;
             Feedback(Lang.T("Testing connection…"), "Text.Secondary");
