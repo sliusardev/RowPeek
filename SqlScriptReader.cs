@@ -88,7 +88,7 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
                     Mark();
                     await Quoted(sb, '"', engine == Engine.MySQL, token);
                     continue;
-                case '`' when engine == Engine.MySQL:
+                case '`' when engine is Engine.MySQL or Engine.SQLite:
                     Mark();
                     await Quoted(sb, '`', false, token);
                     continue;

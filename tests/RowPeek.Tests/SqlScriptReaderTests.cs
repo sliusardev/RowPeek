@@ -26,6 +26,12 @@ public class SqlScriptReaderTests
     }
 
     [Fact]
+    public async Task SQLite_backticks_quote_delimiters()
+    {
+        Assert.Equal(["SELECT `a``b;c`", "SELECT 2"], await Texts("SELECT `a``b;c`; SELECT 2;", Engine.SQLite));
+    }
+
+    [Fact]
     public async Task Last_statement_without_delimiter_is_returned()
     {
         Assert.Equal(["SELECT 1", "SELECT 2"], await Texts("SELECT 1; SELECT 2", Engine.PostgreSQL));

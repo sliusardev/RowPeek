@@ -77,5 +77,5 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [x] **18. The SSH tunnel has no keep-alive** — `SshTunnel.cs:215`.
   - **Problem:** An idle tunnel drops silently.
   - **Fix:** Set `KeepAliveInterval` to 30 s.
-- [ ] **19. In SQLite scripts, backtick identifiers are not treated as quotes** — `SqlScriptReader.cs:223-230`.
+- [x] **19. In SQLite scripts, backtick identifiers are not treated as quotes** — `SqlScriptReader.cs:223-230`.
   - **Problem:** A name such as `` `a;b` `` splits the statement.
