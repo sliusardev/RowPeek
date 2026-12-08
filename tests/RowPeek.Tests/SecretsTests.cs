@@ -56,6 +56,41 @@ public class SecretsTests
     }
 
     [Fact]
+    public void Passwords_that_were_never_read_are_not_cleared()
+    {
+        var p = Shop(true, new SshSettings("bastion", 22, "deploy", null));
+        p.Password = "db-pw";
+        p.SshPassword = "ssh-pw";
+        Secrets.Save(p);
+        // The store was locked when the settings dialog opened, so its fields came up empty: saving keeps the entries.
+        var edited = p with { Name = "renamed" };
+        edited.Password = edited.SshPassword = "";
+        Secrets.Save(edited, clearEmpty: false);
+        Assert.Equal("db-pw", Memory.Items[$"RowPeek/{p.Id}/db"]);
+        Assert.Equal("ssh-pw", Memory.Items[$"RowPeek/{p.Id}/ssh"]);
+        edited.Password = "new";
+        Secrets.Save(edited, clearEmpty: false);
+        Assert.Equal("new", Memory.Items[$"RowPeek/{p.Id}/db"]);
+        Secrets.Forget(p.Id);
+    }
+
+    [AvaloniaFact]
+    public async Task A_warning_left_by_an_operation_stays_in_the_status_bar()
+    {
+        var w = new MainWindow();
+        w.Show();
+        try
+        {
+            var s = w.AddSession(Shop(false));
+            await w.Work(s, _ => Task.CompletedTask);
+            Assert.Null(s.Status);
+            await w.Work(s, _ => { s.Status = () => "warning"; return Task.CompletedTask; });
+            Assert.Equal("warning", s.Status?.Invoke());
+        }
+        finally { w.Close(); }
+    }
+
+    [Fact]
     public void A_locked_store_is_reported_not_thrown_on_load()
     {
         var p = Shop(true);
@@ -106,7 +141,9 @@ public class SecretsTests
             var none = new ProfileDialog(Shop(true));
             Assert.False(none.savePassword.IsEnabled);
             Assert.False(none.saveSshPassword.IsEnabled);
-            Assert.False(none.Read(true)!.SavePassword);
+            // A run without a store (e.g. secret-tool missing from PATH) does not turn the setting off for good.
+            Assert.True(none.Read(true)!.SavePassword);
+            Assert.False(new ProfileDialog(Shop(false)).Read(true)!.SavePassword);
             none.Close();
         }
         finally { Secrets.Store = store; }

@@ -37,12 +37,15 @@ internal static class Secrets
     }
 
     /// Stores the profile's passwords if it saves them, otherwise removes any stored ones. Throws when the store fails.
-    public static void Save(Profile p)
+    /// An empty password removes its entry, unless <paramref name="clearEmpty"/> is false: then it was never read
+    /// (the store was locked) and the entry is left as it is.
+    public static void Save(Profile p, bool clearEmpty = true)
     {
         if (Store == null) return;
         if (!p.SavePassword || p.Engine == Engine.SQLite) { Forget(p.Id); return; }
-        Put(Key(p.Id, "db"), p.Password);
-        Put(Key(p.Id, "ssh"), p.Ssh != null ? p.SshPassword : "");
+        Put(Key(p.Id, "db"), p.Password, clearEmpty);
+        if (p.Ssh == null) Store.Delete(Key(p.Id, "ssh"));
+        else Put(Key(p.Id, "ssh"), p.SshPassword, clearEmpty);
     }
 
     public static void Forget(Guid id)
@@ -52,10 +55,10 @@ internal static class Secrets
         Store.Delete(Key(id, "ssh"));
     }
 
-    private static void Put(string key, string secret)
+    private static void Put(string key, string secret, bool clearEmpty)
     {
         if (secret.Length > 0) Store!.Write(key, secret);
-        else Store!.Delete(key);
+        else if (clearEmpty) Store!.Delete(key);
     }
 
     private static ISecretStore? CreateDefault()
@@ -159,6 +162,10 @@ internal sealed class MacKeychainStore : ISecretStore
     [DllImport(Security)]
     private static extern int SecKeychainFindGenericPassword(IntPtr keychain, uint serviceLength, byte[] service,
         uint accountLength, byte[] account, out uint passwordLength, out IntPtr password, out IntPtr item);
+    /// The same call without the password: only the item is fetched, so no "allow access" prompt is shown for it.
+    [DllImport(Security, EntryPoint = "SecKeychainFindGenericPassword")]
+    private static extern int SecKeychainFindItem(IntPtr keychain, uint serviceLength, byte[] service,
+        uint accountLength, byte[] account, IntPtr passwordLength, IntPtr password, out IntPtr item);
     [DllImport(Security)]
     private static extern int SecKeychainItemModifyAttributesAndData(IntPtr item, IntPtr attributes, uint length, byte[] data);
     [DllImport(Security)]
@@ -197,6 +204,18 @@ internal sealed class MacKeychainStore : ISecretStore
         }
     }
 
+    /// Runs <paramref name="use"/> with the keychain item only; false when there is no such item.
+    private static bool FindItem(string key, Action<IntPtr> use)
+    {
+        var account = Encoding.UTF8.GetBytes(key);
+        int status = SecKeychainFindItem(IntPtr.Zero, (uint)Service.Length, Service, (uint)account.Length, account,
+            IntPtr.Zero, IntPtr.Zero, out var item);
+        if (status == ItemNotFound) return false;
+        Check(status);
+        try { use(item); return true; }
+        finally { CFRelease(item); }
+    }
+
     public string? Read(string key)
     {
         string? secret = null;
@@ -207,13 +226,13 @@ internal sealed class MacKeychainStore : ISecretStore
     public void Write(string key, string secret)
     {
         var bytes = Encoding.UTF8.GetBytes(secret);
-        if (Find(key, (item, _) => Check(SecKeychainItemModifyAttributesAndData(item, IntPtr.Zero, (uint)bytes.Length, bytes)))) return;
+        if (FindItem(key, item => Check(SecKeychainItemModifyAttributesAndData(item, IntPtr.Zero, (uint)bytes.Length, bytes)))) return;
         var account = Encoding.UTF8.GetBytes(key);
         Check(SecKeychainAddGenericPassword(IntPtr.Zero, (uint)Service.Length, Service, (uint)account.Length, account,
             (uint)bytes.Length, bytes, IntPtr.Zero));
     }
 
-    public void Delete(string key) => Find(key, (item, _) => Check(SecKeychainItemDelete(item)));
+    public void Delete(string key) => FindItem(key, item => Check(SecKeychainItemDelete(item)));
 }
 
 /// The freedesktop Secret Service (GNOME Keyring, KWallet) through libsecret's secret-tool; the secret goes over stdin.
@@ -236,17 +255,22 @@ internal sealed class SecretToolStore(string tool) : ISecretStore
         using var process = Process.Start(start) ?? throw new InvalidOperationException("secret-tool");
         if (input != null) process.StandardInput.Write(input);
         process.StandardInput.Close();
+        // Both streams are read in the background, so a secret-tool waiting on an unlock prompt still times out.
         var output = process.StandardOutput.ReadToEndAsync();
-        string error = process.StandardError.ReadToEnd();
-        if (!process.WaitForExit(30_000)) { process.Kill(); throw new TimeoutException("secret-tool"); }
-        return (process.ExitCode, output.Result, error.Trim());
+        var error = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(30_000)) { process.Kill(true); throw new TimeoutException(Lang.T("The password store did not answer.")); }
+        return (process.ExitCode, output.Result, error.Result.Trim());
     }
 
     public string? Read(string key)
     {
         var (code, output, error) = Run(null, "lookup", "service", "RowPeek", "account", key);
         if (code == 0) return output;
-        return error.Length == 0 ? null : throw new InvalidOperationException(error); // exit 1 without a message: not found
+        if (error.Length > 0) throw new InvalidOperationException(error);
+        // Exit 1 without a message means "not found", but also "the user dismissed the unlock prompt". A search lists
+        // items without unlocking them: if the item is there, the keyring is locked rather than empty.
+        var (_, found, _) = Run(null, "search", "service", "RowPeek", "account", key);
+        return found.Contains(key, StringComparison.Ordinal) ? throw new InvalidOperationException(Lang.T("The password store is locked.")) : null;
     }
 
     public void Write(string key, string secret)

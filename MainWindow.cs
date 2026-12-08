@@ -726,14 +726,15 @@ internal sealed partial class MainWindow : Window
         if (s.Busy) { s.Status = () => $"{s.Profile.Name} · {Lang.T("Another operation is still running.")}"; s.StatusTone = "Text.Warning"; UpdateChrome(); return; }
         using var source = new CancellationTokenSource();
         s.Operation = source;
-        s.Status = () => $"{s.Profile.Name} · {Lang.T("Running…")}";
+        Func<string> running = () => $"{s.Profile.Name} · {Lang.T("Running…")}";
+        s.Status = running;
         s.StatusTone = "Text.Secondary";
         SetBusy(s, true);
         try
         {
             await action(source.Token);
-            s.Status = null;
-            s.StatusTone = "Text.Secondary";
+            // A warning the operation left (e.g. a password that could not be saved) stays visible.
+            if (s.Status == running) { s.Status = null; s.StatusTone = "Text.Secondary"; }
         }
         catch (Exception ex)
         {
@@ -783,7 +784,7 @@ internal sealed partial class MainWindow : Window
         try
         {
             bool asked = false;
-            Secrets.Load(s.Profile); // a locked or missing store just means the password is asked for
+            await Task.Run(() => Secrets.Load(s.Profile)); // a locked or missing store just means the password is asked for
             while (true)
             {
                 var p = s.Profile;
@@ -798,14 +799,14 @@ internal sealed partial class MainWindow : Window
                     try { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); }
                     catch { s.Database = null; throw; }
                     UpdateNode(s);
-                    if (asked) RememberPasswords(s);
+                    if (asked) await RememberPasswords(s);
                     return;
                 }
                 catch (Exception ex) when (SshTunnel.IsAuthFailure(ex))
                 {
                     db?.Dispose();
                     var answer = await Dialogs.AskPassword(this, p, ex.Message, ssh: true) ?? throw new OperationCanceledException();
-                    ChooseSavePassword(s, answer.Save);
+                    await ChooseSavePassword(s, answer.Save);
                     s.Profile.SshPassword = answer.Password;
                     asked = true;
                 }
@@ -813,7 +814,7 @@ internal sealed partial class MainWindow : Window
                 {
                     db?.Dispose();
                     var answer = await Dialogs.AskPassword(this, p, ex.Message) ?? throw new OperationCanceledException();
-                    ChooseSavePassword(s, answer.Save);
+                    await ChooseSavePassword(s, answer.Save);
                     s.Profile.Password = answer.Password;
                     asked = true;
                 }
@@ -827,21 +828,24 @@ internal sealed partial class MainWindow : Window
         }
     });
 
-    /// The password prompt's "Save" choice becomes the profile's setting; turning it off removes stored passwords.
-    private static void ChooseSavePassword(Session s, bool save)
+    /// The password prompt's "Remember" choice becomes the profile's setting; turning it off removes stored passwords.
+    /// Without a store the prompt has no such choice, so the setting is left as it is.
+    private static async Task ChooseSavePassword(Session s, bool save)
     {
-        if (save == s.Profile.SavePassword) return;
+        if (Secrets.Store == null || save == s.Profile.SavePassword) return;
         var changed = s.Profile with { SavePassword = save };
-        try { ProfileStore.Save(changed); } catch (IOException) { /* asked again next time */ }
+        // Failing to keep the setting must not stop the login the user is in the middle of.
+        try { ProfileStore.Save(changed); } catch (Exception) { /* asked again next time */ }
         s.Profile = changed;
-        if (!save) try { Secrets.Forget(changed.Id); } catch (Exception) { /* nothing more to do */ }
+        if (!save) try { await Task.Run(() => Secrets.Forget(changed.Id)); } catch (Exception) { /* nothing more to do */ }
     }
 
     /// After a successful login with a typed password: keep it, if the profile saves passwords.
-    private void RememberPasswords(Session s)
+    private async Task RememberPasswords(Session s)
     {
         if (!s.Profile.SavePassword) return;
-        try { Secrets.Save(s.Profile); }
+        var profile = s.Profile;
+        try { await Task.Run(() => Secrets.Save(profile)); }
         catch (Exception ex) { Warn(s, Lang.T("The password could not be saved: {0}", ex.Message)); }
     }
 
@@ -906,14 +910,17 @@ internal sealed partial class MainWindow : Window
     {
         if (s != null && (s.Busy || Pending(s))) return;
         if (s != null && s.Jobs.Count > 0) { Warn(s, Lang.T("Wait for the import or export to finish.")); return; }
-        if (s != null) Secrets.Load(s.Profile); // the dialog shows saved passwords as dots
+        // The dialog shows saved passwords as dots. If the store could not be read, an empty field means "unknown",
+        // not "no password", so saving the dialog then leaves the stored entries alone.
+        bool loaded = s == null || await Task.Run(() => Secrets.Load(s.Profile));
         var p = await new ProfileDialog(s?.Profile).ShowDialog<Profile?>(this);
         if (p == null) return;
         string? notSaved = null;
         try
         {
             ProfileStore.Save(p);
-            try { Secrets.Save(p); } catch (Exception ex) { notSaved = Lang.T("The password could not be saved: {0}", ex.Message); }
+            try { await Task.Run(() => Secrets.Save(p, clearEmpty: loaded)); }
+            catch (Exception ex) { notSaved = Lang.T("The password could not be saved: {0}", ex.Message); }
             if (s == null) s = AddSession(p);
             else
             {
@@ -938,7 +945,8 @@ internal sealed partial class MainWindow : Window
         try
         {
             ProfileStore.Delete(s.Profile.Id);
-            try { Secrets.Forget(s.Profile.Id); } catch (Exception) { /* the profile is gone; a stale entry is harmless */ }
+            var id = s.Profile.Id;
+            try { await Task.Run(() => Secrets.Forget(id)); } catch (Exception) { /* the profile is gone; a stale entry is harmless */ }
             CloseSession(s);
             sessions.Remove(s);
             tree.Items.Remove(s.Node);

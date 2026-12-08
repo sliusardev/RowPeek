@@ -69,7 +69,7 @@ internal sealed class ProfileDialog : Window
             box.HorizontalAlignment = HorizontalAlignment.Left;
             ToolTip.SetShowOnDisabled(box, true);
             ToolTip.SetTip(box, store != null
-                ? Lang.T("The passwords of this connection, SSH included, are kept in {0}.", store.Name)
+                ? Lang.T("When ticked, the passwords of this connection, SSH included, are kept in {0}.", store.Name)
                 : Lang.T("No password store was found on this system, so passwords are kept for this session only."));
             return box;
         }
@@ -209,7 +209,7 @@ internal sealed class ProfileDialog : Window
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
                 kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false, readOnly.IsChecked == true,
-                original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && savePassword.IsChecked == true) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
+                original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && (store != null ? savePassword.IsChecked == true : original?.SavePassword ?? false)) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
         }
         Read = ReadProfile;
         var test = new Button { Content = Lang.T("Test connection") };
