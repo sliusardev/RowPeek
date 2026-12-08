@@ -13,9 +13,10 @@ internal enum Engine { MySQL, PostgreSQL, SQLite }
 internal sealed record SshSettings(string Host, int Port, string User, string? KeyFile, string? Fingerprint = null);
 
 internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host, int Port, string User, string Database, bool Remote,
-    bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null, SshSettings? Ssh = null)
+    bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null, SshSettings? Ssh = null,
+    bool SavePassword = false)
 {
-    /// The SSH password or private key passphrase, for this session only.
+    /// The SSH password or private key passphrase; kept in the system store only when <see cref="SavePassword"/> is set.
     [JsonIgnore] public string SshPassword { get; set; } = "";
     /// While an SSH tunnel is open: its local port, which connections use instead of Host:Port.
     [JsonIgnore] public int? TunnelPort { get; set; }

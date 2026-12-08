@@ -23,6 +23,7 @@ public static class TestApp
         string dir = Path.Combine(Path.GetTempPath(), "rowpeek-tests-" + Environment.ProcessId);
         Directory.CreateDirectory(dir);
         Environment.SetEnvironmentVariable("ROWPEEK_DATA_DIR", dir);
+        Secrets.Store = new MemorySecretStore(); // never the user's real keychain
     }
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
@@ -39,6 +40,17 @@ public static class TestApp
             return dir?.FullName ?? throw new InvalidOperationException("Repository root not found");
         }
     }
+}
+
+/// An in-memory stand-in for the operating system's password store.
+internal sealed class MemorySecretStore : ISecretStore
+{
+    public Dictionary<string, string> Items { get; } = [];
+    public bool Broken { get; set; }
+    public string Name => Lang.T("Windows Credential Manager");
+    public string? Read(string key) => Broken ? throw new InvalidOperationException("locked") : Items.GetValueOrDefault(key);
+    public void Write(string key, string secret) { if (Broken) throw new InvalidOperationException("locked"); Items[key] = secret; }
+    public void Delete(string key) { if (Broken) throw new InvalidOperationException("locked"); Items.Remove(key); }
 }
 
 /// Hosts a page in a headless window and tracks every database operation it starts.

@@ -9,7 +9,7 @@ RowPeek is a desktop database client for everyday work with PostgreSQL, MySQL, a
 - Named, persistent connection profiles for PostgreSQL, MySQL (MariaDB and Percona compatible), and SQLite
 - Connection test, edit, and delete (with confirmation)
 - Optional TLS with server-certificate verification toggle
-- Password prompt when the server rejects the login (passwords are never written to disk)
+- Password prompt when the server rejects the login; passwords can be saved per profile in the OS store (Windows Credential Manager, macOS Keychain, Secret Service), never in RowPeek's files
 - One explorer tree: connection → schema (with table count) → table, with engine icons and a connected indicator
 - Explorer toolbar and context menus: connect/disconnect, refresh, SQL console, edit, delete
 - SQLite: every attached schema is listed
@@ -162,7 +162,7 @@ Server settings for live tests: `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD` and `ROW
 - Dumps, MySQL: events are not exported; a routine or trigger body that contains `;;` breaks the `DELIMITER ;;` block (as in mysqldump); on import, strings are read with backslash escapes, so dumps made under `NO_BACKSLASH_ESCAPES` are not supported (RowPeek's own dumps turn that mode off in their header)
 - Dumps, SQLite: table names are not qualified on export, so tables of attached schemas land in the target `main`; tables with the same name in different schemas must be exported separately
 - Import accepts UTF-8 dumps only (a file that declares another encoding is refused); rows are exported in storage order
-- Password storage is currently session-oriented rather than a secure credential-vault integration
 - Clean-machine installers have not been verified for Windows, macOS, and Linux
+- Saved passwords were tested with Windows Credential Manager only; the macOS Keychain and Secret Service (`secret-tool`) stores are compiled but not yet run on those systems
 
 See `SPEC.md` for the current acceptance-state matrix and remaining work.

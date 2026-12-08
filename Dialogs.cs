@@ -6,6 +6,9 @@ using Avalonia.Media;
 
 namespace RowPeek;
 
+/// What the password prompt returns: the password and whether to keep it in the system store.
+internal sealed record PasswordAnswer(string Password, bool Save);
+
 /// Small modal dialogs in the application's flat style.
 internal static class Dialogs
 {
@@ -83,13 +86,18 @@ internal static class Dialogs
     }
 
     /// Asks for a password after the server rejected the login; null when the user cancels.
-    public static Task<string?> AskPassword(Window owner, Profile profile, string reason, bool ssh = false) =>
-        PasswordWindow(profile, reason, ssh).ShowDialog<string?>(owner);
+    public static Task<PasswordAnswer?> AskPassword(Window owner, Profile profile, string reason, bool ssh = false) =>
+        PasswordWindow(profile, reason, ssh).ShowDialog<PasswordAnswer?>(owner);
 
     internal static Window PasswordWindow(Profile profile, string reason, bool ssh = false)
     {
         var box = new TextBox { PasswordChar = '●', Text = "" };
         string who = ssh && profile.Ssh is { } t ? $"SSH · {t.User}@{t.Host}:{t.Port}" : Lang.T("{0} · {1}@{2}", profile.Name, profile.User, profile.Endpoint);
+        var save = new CheckBox
+        {
+            Content = Secrets.Store is { } store ? Lang.T("Save in {0}", store.Name) : "", IsVisible = Secrets.Store != null,
+            IsChecked = Secrets.Store != null && profile.SavePassword, Padding = new Thickness(8, 0, 0, 0), MinHeight = 22, Margin = new Thickness(0, 2, 0, 0)
+        };
         var body = new StackPanel
         {
             Spacing = 8,
@@ -97,16 +105,18 @@ internal static class Dialogs
             {
                 new TextBlock { Text = who, FontWeight = FontWeight.SemiBold },
                 new TextBlock { Text = reason, TextWrapping = TextWrapping.Wrap, FontSize = 12, Classes = { "caption" } },
-                new TextBlock { Text = Lang.T(ssh ? (profile.Ssh?.KeyFile is { Length: > 0 } ? "Key passphrase · this session only" : "SSH password · this session only") : "Password · this session only"), Margin = new Thickness(0, 6, 0, 0) },
-                box
+                new TextBlock { Text = Lang.T(ssh ? (profile.Ssh?.KeyFile is { Length: > 0 } ? "Key passphrase" : "SSH password") : "Password"), Margin = new Thickness(0, 6, 0, 0) },
+                box,
+                save
             }
         };
+        PasswordAnswer Answer() => new(box.Text ?? "", save.IsChecked == true);
         var ok = Action("Connect", true);
         var cancel = Action("Cancel", false);
         var window = Shell(Lang.T("Authentication required"), body, cancel, ok);
-        ok.Click += (_, _) => window.Close(box.Text ?? "");
+        ok.Click += (_, _) => window.Close(Answer());
         cancel.Click += (_, _) => window.Close(null);
-        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; window.Close(box.Text ?? ""); } };
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; window.Close(Answer()); } };
         window.Opened += (_, _) => box.Focus();
         return window;
     }

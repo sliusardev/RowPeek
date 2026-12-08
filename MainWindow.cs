@@ -782,6 +782,8 @@ internal sealed partial class MainWindow : Window
     {
         try
         {
+            bool asked = false;
+            Secrets.Load(s.Profile); // a locked or missing store just means the password is asked for
             while (true)
             {
                 var p = s.Profile;
@@ -796,21 +798,24 @@ internal sealed partial class MainWindow : Window
                     try { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); }
                     catch { s.Database = null; throw; }
                     UpdateNode(s);
+                    if (asked) RememberPasswords(s);
                     return;
                 }
                 catch (Exception ex) when (SshTunnel.IsAuthFailure(ex))
                 {
                     db?.Dispose();
-                    var password = await Dialogs.AskPassword(this, p, ex.Message, ssh: true);
-                    if (password == null) throw new OperationCanceledException();
-                    p.SshPassword = password;
+                    var answer = await Dialogs.AskPassword(this, p, ex.Message, ssh: true) ?? throw new OperationCanceledException();
+                    ChooseSavePassword(s, answer.Save);
+                    s.Profile.SshPassword = answer.Password;
+                    asked = true;
                 }
                 catch (Exception ex) when (Profile.IsAuthFailure(ex))
                 {
                     db?.Dispose();
-                    var password = await Dialogs.AskPassword(this, p, ex.Message);
-                    if (password == null) throw new OperationCanceledException();
-                    p.Password = password;
+                    var answer = await Dialogs.AskPassword(this, p, ex.Message) ?? throw new OperationCanceledException();
+                    ChooseSavePassword(s, answer.Save);
+                    s.Profile.Password = answer.Password;
+                    asked = true;
                 }
                 catch { db?.Dispose(); throw; }
             }
@@ -821,6 +826,24 @@ internal sealed partial class MainWindow : Window
             throw;
         }
     });
+
+    /// The password prompt's "Save" choice becomes the profile's setting; turning it off removes stored passwords.
+    private static void ChooseSavePassword(Session s, bool save)
+    {
+        if (save == s.Profile.SavePassword) return;
+        var changed = s.Profile with { SavePassword = save };
+        try { ProfileStore.Save(changed); } catch (IOException) { /* asked again next time */ }
+        s.Profile = changed;
+        if (!save) try { Secrets.Forget(changed.Id); } catch (Exception) { /* nothing more to do */ }
+    }
+
+    /// After a successful login with a typed password: keep it, if the profile saves passwords.
+    private void RememberPasswords(Session s)
+    {
+        if (!s.Profile.SavePassword) return;
+        try { Secrets.Save(s.Profile); }
+        catch (Exception ex) { Warn(s, Lang.T("The password could not be saved: {0}", ex.Message)); }
+    }
 
     /// Opens the profile's SSH tunnel; the first time, the server's host key is remembered in the profile.
     private async Task OpenTunnel(Session s, CancellationToken token)
@@ -883,11 +906,14 @@ internal sealed partial class MainWindow : Window
     {
         if (s != null && (s.Busy || Pending(s))) return;
         if (s != null && s.Jobs.Count > 0) { Warn(s, Lang.T("Wait for the import or export to finish.")); return; }
+        if (s != null) Secrets.Load(s.Profile); // the dialog shows saved passwords as dots
         var p = await new ProfileDialog(s?.Profile).ShowDialog<Profile?>(this);
         if (p == null) return;
+        string? notSaved = null;
         try
         {
             ProfileStore.Save(p);
+            try { Secrets.Save(p); } catch (Exception ex) { notSaved = Lang.T("The password could not be saved: {0}", ex.Message); }
             if (s == null) s = AddSession(p);
             else
             {
@@ -897,6 +923,7 @@ internal sealed partial class MainWindow : Window
             }
             tree.SelectedItem = s.Node;
             Select(s);
+            if (notSaved != null) Warn(s, notSaved);
         }
         catch (Exception ex) { status.Text = ex.Message; }
     }
@@ -911,6 +938,7 @@ internal sealed partial class MainWindow : Window
         try
         {
             ProfileStore.Delete(s.Profile.Id);
+            try { Secrets.Forget(s.Profile.Id); } catch (Exception) { /* the profile is gone; a stale entry is harmless */ }
             CloseSession(s);
             sessions.Remove(s);
             tree.Items.Remove(s.Node);

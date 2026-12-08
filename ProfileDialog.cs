@@ -13,7 +13,7 @@ internal sealed class ProfileDialog : Window
         : path;
 
     internal readonly CheckBox readOnly;
-    internal readonly CheckBox useSsh;
+    internal readonly CheckBox useSsh, savePassword;
     internal readonly TextBox sshHost, sshPort, sshUser, sshKey, sshPassword;
     internal readonly Button forgetKey;
     /// The profile the fields describe, or null (with a message) when one is invalid; true requires a name.
@@ -62,7 +62,7 @@ internal sealed class ProfileDialog : Window
         var user = Input(original?.User ?? "root");
         var password = Input(original?.Password ?? "");
         password.PasswordChar = '●';
-        network.Children.Add(Pair(Dialogs.Labeled(Lang.T("User"), user), Dialogs.Labeled(Lang.T("Password · this session only"), password), 190));
+        network.Children.Add(Pair(Dialogs.Labeled(Lang.T("User"), user), Dialogs.Labeled(Lang.T("Password"), password), 190));
         var database = Input(original?.Database ?? "");
         network.Children.Add(Dialogs.Labeled(Lang.T("Database"), database));
 
@@ -78,6 +78,16 @@ internal sealed class ProfileDialog : Window
         remote.IsCheckedChanged += (_, _) => SyncVerify();
         options.Children.Add(remote);
         options.Children.Add(verify);
+
+        // Passwords live in the operating system's store, never in RowPeek's own files.
+        var store = Secrets.Store;
+        savePassword = Option(store != null ? Lang.T("Save passwords in {0}", store.Name) : Lang.T("Save passwords"),
+            store != null && (original?.SavePassword ?? false));
+        savePassword.IsEnabled = store != null;
+        options.Children.Add(store != null ? savePassword : new StackPanel
+        {
+            Spacing = 4, Children = { savePassword, Hint(Lang.T("No password store was found on this system, so passwords are kept for this session only."), 28) }
+        });
 
         // SSH tunnel: the host and port above are then reached from the SSH server (often 127.0.0.1).
         var ssh = original?.Ssh;
@@ -101,7 +111,7 @@ internal sealed class ProfileDialog : Window
         };
         sshPassword = Input(original?.SshPassword ?? "");
         sshPassword.PasswordChar = '●';
-        sshPanel.Children.Add(Dialogs.Labeled(Lang.T("SSH password or key passphrase · this session only"), sshPassword));
+        sshPanel.Children.Add(Dialogs.Labeled(Lang.T("SSH password or key passphrase"), sshPassword));
         fingerprint = ssh?.Fingerprint;
         var hostKey = new TextBlock { FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Classes = { "muted" }, VerticalAlignment = VerticalAlignment.Center };
         forgetKey = new Button { Content = Lang.T("Forget"), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -185,7 +195,7 @@ internal sealed class ProfileDialog : Window
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
                 kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false, readOnly.IsChecked == true,
-                original?.ReadOnlySchemas, tunnel) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
+                original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && savePassword.IsChecked == true) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
         }
         Read = ReadProfile;
         var test = new Button { Content = Lang.T("Test connection") };
