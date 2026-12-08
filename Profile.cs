@@ -85,6 +85,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
             Host = TunnelPort != null ? "127.0.0.1" : Host, Port = TunnelPort ?? Port, Username = User, Database = Database, Timeout = 5
         };
         pg.CommandTimeout = 0;
+        pg.Timezone = "UTC";
         pg.Pooling = TunnelPort == null;
         if (ReadOnly) pg.Options = "-c default_transaction_read_only=on";
         if (Remote) pg.SslMode = !VerifyServer ? SslMode.Require : TunnelPort != null ? SslMode.VerifyCA : SslMode.VerifyFull;

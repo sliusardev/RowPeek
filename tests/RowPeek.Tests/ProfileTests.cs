@@ -52,6 +52,13 @@ public class ProfileTests
     }
 
     [Fact]
+    public void PostgreSql_edits_use_UTC()
+    {
+        using var db = Network(Engine.PostgreSQL, false).CreateConnection();
+        Assert.Equal("UTC", new NpgsqlConnectionStringBuilder(db.ConnectionString).Timezone);
+    }
+
+    [Fact]
     public void Quotes_identifiers_per_engine()
     {
         Assert.Equal("`a``b`", Network(Engine.MySQL, false).Quote("a`b"));
