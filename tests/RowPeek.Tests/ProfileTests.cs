@@ -109,7 +109,8 @@ public class StorageTests
         Assert.True(bulk.AllowUserVariables);
         Assert.Equal(0u, bulk.DefaultCommandTimeout);
         // Export reads raw values: TINYINT(1) as a number, CHAR(36) as text (not bool/Guid).
-        Assert.True(normal.TreatTinyAsBoolean);
+        Assert.False(normal.TreatTinyAsBoolean);
+        Assert.Equal(MySqlGuidFormat.None, normal.GuidFormat);
         Assert.False(bulk.TreatTinyAsBoolean);
         Assert.Equal(MySqlGuidFormat.None, bulk.GuidFormat);
 

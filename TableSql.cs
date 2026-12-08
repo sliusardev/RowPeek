@@ -128,6 +128,9 @@ internal static class TableSql
         if (text == null) return DBNull.Value;
         if (type == typeof(bool))
             return text.Trim() switch { "1" => true, "0" => false, var t => bool.Parse(t) };
+        // MySQL BOOLEAN is a TINYINT; keep accepting boolean edits alongside stored numbers.
+        if ((type == typeof(sbyte) || type == typeof(byte)) && bool.TryParse(text, out bool flag))
+            return flag ? 1 : 0;
         return text;
     }
 }

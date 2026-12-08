@@ -68,15 +68,14 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
                 // Found rows (not changed rows) keep the one-row conflict check valid when a value is set to itself.
                 UseAffectedRows = false,
                 // Legacy MySQL/MariaDB data may hold 0000-00-00; read it as MySqlDateTime instead of failing the page.
-                AllowZeroDateTime = true
+                AllowZeroDateTime = true,
+                TreatTinyAsBoolean = false,
+                GuidFormat = MySqlGuidFormat.None
             };
             if (bulk)
             {
                 options.AllowUserVariables = true; // dumps use SET @OLD_…=@@…
                 options.DefaultCommandTimeout = 0;
-                // Export reads values as stored: TINYINT(1) = 5 stays 5 (not true), CHAR(36) stays text (not a lower-case Guid).
-                options.TreatTinyAsBoolean = false;
-                options.GuidFormat = MySqlGuidFormat.None;
             }
             // Through a tunnel the server is reached as 127.0.0.1, so its certificate can be checked but not its name.
             if (Remote) options.SslMode = !VerifyServer ? MySqlSslMode.Required : TunnelPort != null ? MySqlSslMode.VerifyCA : MySqlSslMode.VerifyFull;

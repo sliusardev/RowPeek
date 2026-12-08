@@ -98,6 +98,19 @@ public class EngineTests
 
     private static TableRow Site(DataPage page, int site) => page.Rows().Single(r => Convert.ToInt32(r[0].Original) == site);
 
+    [EngineTheory, InlineData("mysql")]
+    public async Task MySql_grid_reads_char36_and_tinyint_as_stored(string engine)
+    {
+        using var s = new Server(engine);
+        using var ui = new Ui();
+        s.Exec($"CREATE TABLE {s.Table("raw_values")}(label CHAR(36), amount TINYINT(1))");
+        s.Exec($"INSERT INTO {s.Table("raw_values")} VALUES ('plain text',5)");
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "raw_values");
+        var row = Assert.Single(page.Rows());
+        Assert.Equal("plain text", row[0].Display);
+        Assert.Equal("5", row[1].Display);
+    }
+
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Table_structure_for_the_explorer(string engine)
     {

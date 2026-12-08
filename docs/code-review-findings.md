@@ -44,7 +44,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
   - **Fix:**
     - Set `AllowUserVariables=true` on interactive connections.
     - Run the console text through `SqlScriptReader`, or generate DDL without `DELIMITER`.
-- [ ] **9. MySQL tables open with the driver's Guid and bool conversions** — `Profile.cs:73-80`, `DataPage.cs:285`, `TableSql.cs:129-130`.
+- [x] **9. MySQL tables open with the driver's Guid and bool conversions** — `Profile.cs:73-80`, `DataPage.cs:285`, `TableSql.cs:129-130`.
   - **Problem:**
     - A `CHAR(36)` column holding non-GUID text throws, and the table cannot be opened.
     - `TINYINT(1)`=5 shows as `true`.
