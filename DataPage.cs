@@ -252,22 +252,25 @@ internal sealed class DataPage : DockPanel
 
     public Task Load(int start, CancellationToken token) => ReadPage(start, filter, sort, desc, token);
 
-    /// Reads one page. The total row count is refreshed on open, filter, refresh and save, but not while paging.
-    private async Task ReadPage(int start, string predicate, string? sortBy, bool descending, CancellationToken token, bool recount = true)
+    private sealed record PageRead(string[] Names, Type[] Types, Func<object, string>[] Formats, string[] SqlTypes,
+        ObservableCollection<TableRow> Page, bool More, long? Counted, string Condition);
+
+    /// The database half of ReadPage; touches no control, so on SQLite it runs off the UI thread.
+    private async Task<PageRead> Query(int start, string predicate, string? sortBy, bool descending, string[] known, bool recount,
+        CancellationToken token)
     {
-        if (HasChanges) throw new InvalidOperationException(Lang.T("Save or discard your changes first."));
         if (keys == null)
         {
             keys = await TableSql.Keys(db, profile, table, token);
             transactional = await TableSql.Transactional(db, profile, table, token);
         }
         using var cmd = db.CreateCommand();
-        string condition = TableSql.Predicate(cmd, profile, predicate, columns);
+        string condition = TableSql.Predicate(cmd, profile, predicate, known);
         long? counted = total;
         if (recount || total == null || predicate != filter)
         {
             using var countCmd = db.CreateCommand();
-            string countCondition = TableSql.Predicate(countCmd, profile, predicate, columns);
+            string countCondition = TableSql.Predicate(countCmd, profile, predicate, known);
             countCmd.CommandText = $"SELECT COUNT(*) FROM {Target}" + (countCondition.Length == 0 ? "" : " WHERE (" + countCondition + ")");
             counted = Convert.ToInt64(await countCmd.ExecuteScalarAsync(token));
         }
@@ -301,16 +304,26 @@ internal sealed class DataPage : DockPanel
             page.Add(new TableRow(Enumerable.Range(0, names.Length)
                 .Select(i => new TableCell(TableSql.ReadCell(reader, i), UpdateState, false, fieldFormats[i])).ToArray(), false));
         bool more = page.Count == 100 && await reader.ReadAsync(token);
+        var fieldSqlTypes = Enumerable.Range(0, names.Length).Select(reader.GetDataTypeName).ToArray();
+        return new PageRead(names, fieldTypes, fieldFormats, fieldSqlTypes, page, more, counted, condition);
+    }
+
+    /// Reads one page. The total row count is refreshed on open, filter, refresh and save, but not while paging.
+    private async Task ReadPage(int start, string predicate, string? sortBy, bool descending, CancellationToken token, bool recount = true)
+    {
+        if (HasChanges) throw new InvalidOperationException(Lang.T("Save or discard your changes first."));
+        string[] known = columns;
+        var read = await DbWork.Run(db, () => Query(start, predicate, sortBy, descending, known, recount, token), token);
+        var (names, fieldTypes, fieldFormats, fieldSqlTypes, page, more, counted, condition) = read;
         // A cached total can be stale while paging; never show fewer rows in total than the page itself proves.
-        if (counted is { } known) counted = Math.Max(known, start + page.Count + (more ? 1 : 0));
-        columns = names; types = fieldTypes; formats = fieldFormats;
-        sqlTypes = Enumerable.Range(0, names.Length).Select(reader.GetDataTypeName).ToArray();
+        if (counted is { } stated) counted = Math.Max(stated, start + page.Count + (more ? 1 : 0));
+        columns = names; types = fieldTypes; formats = fieldFormats; sqlTypes = fieldSqlTypes;
         rows = page; filter = predicate; sort = sortBy; desc = descending; offset = start; total = counted;
         notice = null;
         var orderText = sortBy == null ? "" : $"{OrderIdentifier(sortBy)} {(descending ? "DESC" : "ASC")}";
         if (orderBy.Text != orderText) orderBy.Text = orderText;
         if (where.Text != predicate) where.Text = predicate;
-        keyIndices = keys.Select(k => Array.IndexOf(columns, k)).ToArray();
+        keyIndices = keys!.Select(k => Array.IndexOf(columns, k)).ToArray();
         if (keyIndices.Contains(-1)) keyIndices = [];
         grid.IsReadOnly = !Writable;
         grid.Columns.Clear();
@@ -360,7 +373,7 @@ internal sealed class DataPage : DockPanel
     private async Task ShowValueFilter(Control anchor, int index)
     {
         var values = new List<object>();
-        await work(async t =>
+        await work(t => DbWork.Run(db, async () =>
         {
             using var cmd = db.CreateCommand();
             string column = profile.Quote(columns[index]);
@@ -369,7 +382,7 @@ internal sealed class DataPage : DockPanel
                 + $" ORDER BY {column} LIMIT 100";
             using var reader = await cmd.ExecuteReaderAsync(t);
             while (await reader.ReadAsync(t)) values.Add(TableSql.ReadCell(reader, 0));
-        });
+        }, t));
         var list = new ListBox
         {
             MaxHeight = 320, MinWidth = 180, Classes = { "plain" },
@@ -501,6 +514,19 @@ internal sealed class DataPage : DockPanel
         grid.CommitEdit();
         if (!HasChanges) return;
         int applied = rows.Count(r => r.Changed);
+        await DbWork.Run(db, () => Write(token), token);
+        // Committed: drop the staged rows before reloading so a failed reload cannot leave stale edits on screen.
+        rows = [];
+        grid.ItemsSource = rows;
+        UpdateState();
+        await Load(offset, token);
+        notice = (Lang.T("Changes applied: {0}", applied), "Text.Success");
+        UpdateState();
+    }
+
+    /// The database half of Save; touches no control, so on SQLite it runs off the UI thread.
+    private async Task Write(CancellationToken token)
+    {
         // Check every changed row first, so a conflict is reported before anything is written
         // (this is the only protection on storage engines without transactions).
         foreach (var row in rows.Where(r => !r.Inserted && (r.Deleted || r.Cells.Any(c => c.Dirty))))
@@ -542,13 +568,6 @@ internal sealed class DataPage : DockPanel
             await Run(cmd);
         }
         await transaction.CommitAsync(token);
-        // Committed: drop the staged rows before reloading so a failed reload cannot leave stale edits on screen.
-        rows = [];
-        grid.ItemsSource = rows;
-        UpdateState();
-        await Load(offset, token);
-        notice = (Lang.T("Changes applied: {0}", applied), "Text.Success");
-        UpdateState();
     }
 
     private async Task ExportCsv()

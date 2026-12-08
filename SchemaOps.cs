@@ -121,7 +121,7 @@ internal static class SchemaOps
     /// Runs statements in order and logs each; the first failure is logged and rethrown.
     public static async Task Execute(DbConnection db, IReadOnlyList<string> statements, LogOperation op, CancellationToken token)
     {
-        try { await ExecuteAll(db, statements, op, token); }
+        try { await DbWork.Run(db, () => ExecuteAll(db, statements, op, token), token); }
         catch when (statements.Count > 0 && statements[0] == SqliteBegin)
         {
             // Never leave the connection inside an open transaction.

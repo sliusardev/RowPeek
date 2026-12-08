@@ -145,4 +145,24 @@ public class ConsolePageTests
         Assert.Null(sqlite.Database);
         Assert.DoesNotContain(sqlite.database, sqlite.GetVisualDescendants());
     }
+
+    [AvaloniaFact]
+    public async Task A_slow_SQLite_query_leaves_the_UI_free_and_stops()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        using var stop = new CancellationTokenSource();
+        var jobs = new List<Task>();
+        var page = new ConsolePage(db.Profile, db.Db, null, job => { var t = job(stop.Token); jobs.Add(t); return t; },
+            text: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c");
+        ui.Window.Content = page;
+        ui.Window.UpdateLayout();
+        await Task.WhenAll(jobs); // completions
+        page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var running = jobs[^1];
+        Assert.False(running.IsCompleted); // the endless query runs off the UI thread
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(10)));
+        // The connection is still usable after the interrupt.
+        Assert.Equal("3", db.Scalar("SELECT count(*) FROM stock"));
+    }
 }

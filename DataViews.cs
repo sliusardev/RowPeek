@@ -19,6 +19,9 @@ using NpgsqlTypes;
 
 namespace RowPeek;
 
+/// One result set read for the console grid.
+internal sealed record ResultSet(string[] Names, bool[] Numeric, List<string?[]> Rows, bool More);
+
 internal sealed class ResultGrid : DataGrid
 {
     protected override Type StyleKeyOverride => typeof(DataGrid);
@@ -58,7 +61,8 @@ internal sealed class ResultGrid : DataGrid
         ItemsSource = null;
     }
 
-    public async Task<(int Count, bool More)> Display(DbDataReader reader, CancellationToken token)
+    /// The first 100 rows of the reader's current result set, as text; touches no control, so it may run off the UI thread.
+    public static async Task<ResultSet> Read(DbDataReader reader, CancellationToken token)
     {
         var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
         var formats = Enumerable.Range(0, names.Length).Select(i => TableSql.FormatterFor(reader.GetDataTypeName(i))).ToArray();
@@ -67,6 +71,14 @@ internal sealed class ResultGrid : DataGrid
         while (rows.Count < 100 && await reader.ReadAsync(token))
             rows.Add(Enumerable.Range(0, names.Length).Select(i => reader.IsDBNull(i) ? null : formats[i](TableSql.ReadCell(reader, i))).ToArray());
         bool more = rows.Count == 100 && await reader.ReadAsync(token);
+        return new ResultSet(names, numeric, rows, more);
+    }
+
+    public async Task<(int Count, bool More)> Display(DbDataReader reader, CancellationToken token) => Show(await Read(reader, token));
+
+    public (int Count, bool More) Show(ResultSet set)
+    {
+        var (names, numeric, rows, more) = set;
         Columns.Clear();
         for (int i = 0; i < names.Length; i++)
         {
@@ -239,17 +251,22 @@ internal sealed class ConsolePage : Grid
                         batch.Append(statement.Text).AppendLine(";");
                     cmd.CommandText = batch.ToString();
                 }
-                using var reader = await cmd.ExecuteReaderAsync(token);
                 // Show the last result set that returns columns; statements without columns only add to the affected count.
-                (int Count, bool More)? shown = null;
-                int sets = 0;
-                do
+                var (last, sets, changed) = await DbWork.Run(db, async () =>
                 {
-                    if (reader.FieldCount > 0) { shown = await results.Display(reader, token); sets++; }
-                } while (await reader.NextResultAsync(token));
+                    using var reader = await cmd.ExecuteReaderAsync(token);
+                    ResultSet? found = null;
+                    int count = 0;
+                    do
+                    {
+                        if (reader.FieldCount > 0) { found = await ResultGrid.Read(reader, token); count++; }
+                    } while (await reader.NextResultAsync(token));
+                    int affected = Math.Max(0, reader.RecordsAffected);
+                    await reader.DisposeAsync();
+                    return (found, count, affected);
+                }, token);
+                (int Count, bool More)? shown = last == null ? null : results.Show(last);
                 if (shown == null) results.Clear();
-                int changed = Math.Max(0, reader.RecordsAffected);
-                await reader.DisposeAsync();
                 await FollowCurrentDatabase(token); // a USE in the script moves the picker along
                 op?.Statement(sql, clock.Elapsed, shown?.Count ?? changed);
                 op?.Finish(OperationState.Succeeded, shown == null ? Lang.T("Affected rows: {0}", changed) : Lang.T("Rows shown: {0}", shown.Value.Count));

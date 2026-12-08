@@ -29,7 +29,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [x] **5. Editing a MySQL `FLOAT` cell always reports "A row changed"** — `DataPage.cs:466-469,482,379`.
   - **Problem:** In MySQL `FLOAT 0.1` is not equal to the literal `0.1`. The value filter on FLOAT columns is broken the same way.
   - **Fix:** Compare with `CAST(col AS CHAR)` or with an epsilon, or skip FLOAT columns in the condition.
-- [ ] **6. SQLite operations freeze the UI and cannot be stopped** — `MainWindow.cs:724-735`, `DataPage.cs:263-278`, `DataViews.cs:221-230`.
+- [x] **6. SQLite operations freeze the UI and cannot be stopped** — `MainWindow.cs:724-735`, `DataPage.cs:263-278`, `DataViews.cs:221-230`.
   - **Problem:** Microsoft.Data.Sqlite's async methods actually run synchronously, so the work happens on the UI thread.
   - **Fix:**
     - Run the database part in `Task.Run`.
