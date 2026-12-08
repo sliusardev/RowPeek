@@ -282,7 +282,7 @@ internal sealed class DataPage : DockPanel
         var page = new ObservableCollection<TableRow>();
         while (page.Count < 100 && await reader.ReadAsync(token))
             page.Add(new TableRow(Enumerable.Range(0, names.Length)
-                .Select(i => new TableCell(reader.GetValue(i), UpdateState, false, fieldFormats[i])).ToArray(), false));
+                .Select(i => new TableCell(TableSql.ReadCell(reader, i), UpdateState, false, fieldFormats[i])).ToArray(), false));
         bool more = page.Count == 100 && await reader.ReadAsync(token);
         // A cached total can be stale while paging; never show fewer rows in total than the page itself proves.
         if (counted is { } known) counted = Math.Max(known, start + page.Count + (more ? 1 : 0));
@@ -350,7 +350,7 @@ internal sealed class DataPage : DockPanel
             cmd.CommandText = $"SELECT DISTINCT {column} FROM {Target}" + (condition.Length == 0 ? "" : $" WHERE ({condition})")
                 + $" ORDER BY {column} LIMIT 100";
             using var reader = await cmd.ExecuteReaderAsync(t);
-            while (await reader.ReadAsync(t)) values.Add(reader.GetValue(0));
+            while (await reader.ReadAsync(t)) values.Add(TableSql.ReadCell(reader, 0));
         });
         var list = new ListBox
         {

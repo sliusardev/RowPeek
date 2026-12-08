@@ -83,6 +83,25 @@ public class EngineTests
         }
     }
 
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Wide_numeric_cells_keep_their_full_text(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string t = s.Table("numbers");
+        const string exact = "12345678901234567890123456789012345.123456789012345678901234567891";
+        s.Exec($"CREATE TABLE {t}(id INT PRIMARY KEY, n DECIMAL(65,30)); INSERT INTO {t} VALUES (1,{exact})");
+        if (!s.MySql) s.Exec($"INSERT INTO {t} VALUES (2,'NaN')");
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "numbers");
+        Assert.Equal(exact, page.Rows()[0][1].Display);
+        if (!s.MySql) Assert.Equal("NaN", page.Rows()[1][1].Display);
+        var console = new ConsolePage(s.Profile, s.Db, null, ui.Work, text: $"SELECT n FROM {t} ORDER BY id");
+        ui.Window.Content = console;
+        await ui.Idle();
+        await ui.Click(console.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        Assert.Null(ui.Failure);
+        Assert.Equal(exact, console.Grid().ItemsSource.Cast<string?[]>().First()[0]);
+    }
+
     private static Server Stock(string engine)
     {
         var s = new Server(engine);

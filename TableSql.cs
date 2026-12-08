@@ -97,6 +97,55 @@ internal static class TableSql
         return i < input.Length && input[i] == '(';
     }
 
+    public static object ReadCell(DbDataReader reader, int index)
+    {
+        if (reader.IsDBNull(index)) return DBNull.Value;
+        if (reader is MySqlConnector.MySqlDataReader my && my.GetDataTypeName(index).Contains("DECIMAL", StringComparison.OrdinalIgnoreCase))
+            return my.GetMySqlDecimal(index).ToString();
+        try { return reader.GetValue(index); }
+        catch (Exception ex) when (reader is Npgsql.NpgsqlDataReader pg && pg.GetPostgresType(index).Name == "numeric"
+            && ex is OverflowException or InvalidCastException)
+        {
+            using var stream = reader.GetStream(index);
+            return NumericText(stream);
+        }
+    }
+
+    // PostgreSQL sends numeric as base-10000 digits, with a signed weight and a decimal scale.
+    private static string NumericText(Stream stream)
+    {
+        short ReadWord()
+        {
+            Span<byte> bytes = stackalloc byte[2];
+            stream.ReadExactly(bytes);
+            return System.Buffers.Binary.BinaryPrimitives.ReadInt16BigEndian(bytes);
+        }
+        int count = (ushort)ReadWord(), weight = ReadWord(), sign = (ushort)ReadWord(), scale = ReadWord();
+        if (sign == 0xC000) return "NaN";
+        if (sign == 0xD000) return "Infinity";
+        if (sign == 0xF000) return "-Infinity";
+        var digits = new short[count];
+        for (int i = 0; i < count; i++) digits[i] = ReadWord();
+        int Digit(int power)
+        {
+            int index = weight - power;
+            return index >= 0 && index < count ? digits[index] : 0;
+        }
+        var text = new System.Text.StringBuilder();
+        if (sign == 0x4000) text.Append('-');
+        for (int power = Math.Max(0, weight); power >= 0; power--)
+            text.Append(Digit(power).ToString(power == Math.Max(0, weight) ? "0" : "D4", CultureInfo.InvariantCulture));
+        if (scale > 0)
+        {
+            text.Append('.');
+            int end = text.Length + scale;
+            for (int power = -1; text.Length < end; power--)
+                text.Append(Digit(power).ToString("D4", CultureInfo.InvariantCulture));
+            text.Length = end;
+        }
+        return text.ToString();
+    }
+
     public static string Format(object v) => v switch
     {
         DBNull => "", byte[] bytes => $"[{bytes.Length} B]", DateTime date => date.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture).TrimEnd('.'),

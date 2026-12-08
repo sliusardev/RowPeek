@@ -65,7 +65,7 @@ internal sealed class ResultGrid : DataGrid
         var numeric = Enumerable.Range(0, names.Length).Select(i => TableSql.IsNumeric(reader.GetFieldType(i))).ToArray();
         var rows = new List<string?[]>();
         while (rows.Count < 100 && await reader.ReadAsync(token))
-            rows.Add(Enumerable.Range(0, names.Length).Select(i => reader.IsDBNull(i) ? null : formats[i](reader.GetValue(i))).ToArray());
+            rows.Add(Enumerable.Range(0, names.Length).Select(i => reader.IsDBNull(i) ? null : formats[i](TableSql.ReadCell(reader, i))).ToArray());
         bool more = rows.Count == 100 && await reader.ReadAsync(token);
         Columns.Clear();
         for (int i = 0; i < names.Length; i++)
