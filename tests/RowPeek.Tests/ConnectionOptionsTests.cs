@@ -174,7 +174,7 @@ public class ConnectionOptionsTests
         var page = new ConsolePage(profile, db, null, ui.Work, log);
         ui.Window.Content = page;
         await ui.Idle();
-        page.GetVisualDescendants().OfType<TextEditor>().Single().Text = sql;
+        page.GetVisualDescendants().OfType<TextEditor>().First().Text = sql;
         ui.Failure = null;
         var clock = Stopwatch.StartNew();
         await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));

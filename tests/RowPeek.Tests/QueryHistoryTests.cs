@@ -80,7 +80,7 @@ public class QueryHistoryTests
         var page = new ConsolePage(profile, db, null, ui.Work, new OperationLog(), schemas: schemas, schema: schema, history: history);
         ui.Window.Content = page;
         ui.Window.UpdateLayout();
-        return (page, page.GetVisualDescendants().OfType<TextEditor>().Single(),
+        return (page, page.GetVisualDescendants().OfType<TextEditor>().First(),
             page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
     }
 

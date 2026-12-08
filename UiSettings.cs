@@ -17,6 +17,14 @@ internal static class UiSettings
     public static bool SearchColumns { get; private set; } = Read("search-columns.txt", ["false", "true"]) == "true";
     public static void SaveSearchColumns(bool on) => SearchColumns = Write("search-columns.txt", on ? "true" : "false") == "true";
 
+    public static bool ValueOpen { get; private set; } = Read("value-open.txt", ["false", "true"]) == "true";
+    public static double ValueWidth { get; private set; } = LoadWidth("value-width.txt", 360, 220, 1200);
+    public static void SaveValuePanel(bool open, double width)
+    {
+        ValueOpen = Write("value-open.txt", open ? "true" : "false") == "true";
+        ValueWidth = SaveWidth("value-width.txt", width, 220, 1200);
+    }
+
     public static void SaveExplorerWidth(double width) => ExplorerWidth = SaveWidth("explorer-width.txt", width, 180, 720);
     public static void SaveTabsWidth(double width) => TabsWidth = SaveWidth("tabs-width.txt", width, 150, 640);
 

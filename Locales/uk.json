@@ -360,5 +360,19 @@
   " · only the rows shown: the SQL changes data, so it was not run again": " · лише показані рядки: SQL змінює дані, тому не запускався вдруге",
   "Copy": "Копіювати",
   "Copy with headers": "Копіювати із заголовками",
-  "Copy as Markdown": "Копіювати як Markdown"
+  "Copy as Markdown": "Копіювати як Markdown",
+  "Value panel (Shift+Enter)": "Панель значення (Shift+Enter)",
+  "Wrap lines": "Переносити рядки",
+  "Text": "Текст",
+  "Image": "Зображення",
+  "Apply (Ctrl+Enter)": "Застосувати (Ctrl+Enter)",
+  "Save to file…": "Зберегти у файл…",
+  "Select a cell to see its value.": "Виберіть клітинку, щоб побачити її значення.",
+  "type a value and press Ctrl+Enter": "введіть значення й натисніть Ctrl+Enter",
+  "{0} × {1} px · {2:N0} bytes": "{0} × {1} px · {2:N0} байт",
+  "{0:N0} bytes": "{0:N0} байт",
+  "first {0:N0} bytes shown": "показано перші {0:N0} байт",
+  "{0:N0} characters": "{0:N0} символів",
+  "not valid JSON": "некоректний JSON",
+  "not applied: Ctrl+Enter applies, Esc reverts": "не застосовано: Ctrl+Enter застосує, Esc поверне"
 }

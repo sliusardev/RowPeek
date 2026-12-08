@@ -25,7 +25,7 @@ public class ConsolePageTests
         var page = new ConsolePage(db.Profile, db.Db, null, ui.Work);
         ui.Window.Content = page;
         ui.Window.UpdateLayout();
-        return (page, page.GetVisualDescendants().OfType<TextEditor>().Single(),
+        return (page, page.GetVisualDescendants().OfType<TextEditor>().First(),
             page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")),
             page.GetVisualDescendants().OfType<DataGrid>().Single());
     }
@@ -84,7 +84,7 @@ public class ConsolePageTests
         var page = new ConsolePage(f.Profile, f.Db, null, ui.Work, log);
         ui.Window.Content = page;
         await ui.Idle();
-        page.GetVisualDescendants().OfType<TextEditor>().Single().Text = sql;
+        page.GetVisualDescendants().OfType<TextEditor>().First().Text = sql;
         await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
         return (ui, log);
     }

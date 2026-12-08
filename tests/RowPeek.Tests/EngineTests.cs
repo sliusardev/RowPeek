@@ -268,7 +268,7 @@ public class EngineTests
         // Even when the session was made writable some other way, the next run starts read-only again.
         using (var cmd = db.CreateCommand()) { cmd.CommandText = unlock; await cmd.ExecuteNonQueryAsync(); }
         ui.Failure = null;
-        console.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().Single().Text = update;
+        console.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().First().Text = update;
         await ui.Click(run);
         Assert.NotNull(ui.Failure);
         Assert.Equal("0", s.Scalar($"SELECT COUNT(*) FROM {s.Table("stock")} WHERE title = 'x'"));
@@ -364,7 +364,7 @@ public class EngineTests
         using var s = Stock(engine); using var ui = new Ui();
         var page = new ConsolePage(s.Profile, s.Db, null, ui.Work);
         ui.Window.Content = page; await ui.Idle();
-        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
         var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
         var results = page.GetVisualDescendants().OfType<DataGrid>().Single();
         if (s.MySql)
@@ -397,7 +397,7 @@ public class EngineTests
         var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, schemas: ["other", Scratch], schema: Scratch);
         ui.Window.Content = page; await ui.Idle();
         Assert.Equal(Scratch, page.Database);
-        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
         var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
         var results = page.GetVisualDescendants().OfType<DataGrid>().Single();
         editor.Text = "SELECT COUNT(*) AS n FROM stock";
@@ -1129,7 +1129,7 @@ public class EngineTests
         var page = new ConsolePage(marked, s.Db, null, ui.Work, schemas: ["other", Scratch], schema: Scratch);
         ui.Window.Content = page; await ui.Idle();
         Assert.Contains(page.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == Lang.T("Read-only") && t.IsVisible);
-        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
         var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
         string before = s.Scalar($"SELECT COUNT(*) FROM {s.Table("stock")}");
 
@@ -1156,7 +1156,7 @@ public class EngineTests
         var history = QueryHistoryTests.Fresh();
         var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, schemas: ["other", Scratch], schema: Scratch, history: history);
         ui.Window.Content = page; await ui.Idle();
-        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
         var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
         editor.Text = "SELECT COUNT(*) AS n FROM stock";
         await ui.Click(run);
@@ -1181,7 +1181,7 @@ public class EngineTests
         s.Exec($"INSERT INTO {s.Table("stock")}(site,sku,title,active,created) VALUES (4,1,NULL,{(s.MySql ? "0" : "FALSE")},NULL)");
         var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, schemas: [Scratch], schema: Scratch);
         ui.Window.Content = page; await ui.Idle();
-        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
         var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
         editor.Text = "SELECT * FROM stock ORDER BY site";
         await ui.Click(run);
@@ -1197,5 +1197,40 @@ public class EngineTests
         editor.Text = "SELECT * FROM stock_copy ORDER BY site";
         await ui.Click(run);
         Assert.Equal(before, string.Join(";", page.results.Shown!.Rows.Select(r => string.Join("|", r))));
+    }
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Value_panel_formats_json_shows_blobs_and_saves_an_edit(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string t = s.Table("docs");
+        string png = Convert.ToHexString(Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="));
+        s.Exec(s.MySql
+            ? $"CREATE TABLE {t}(id INT PRIMARY KEY, j JSON, b BLOB); INSERT INTO {t} VALUES (1, '{{\"a\":1,\"list\":[1,2]}}', X'{png}')"
+            : $"CREATE TABLE {t}(id INT PRIMARY KEY, j jsonb, b bytea); INSERT INTO {t} VALUES (1, '{{\"a\":1,\"list\":[1,2]}}', '\\x{png}')");
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "docs");
+        try
+        {
+            page.showValue.IsChecked = true;
+            var row = Assert.Single(page.Rows());
+            page.Grid().SelectedItem = row;
+            page.Grid().CurrentColumn = page.Grid().Columns[page.Column("b")];
+            page.ShowValue();
+            Assert.Equal(ValueMode.Image, page.value.Mode);
+            Assert.False(page.value.Editable);
+
+            page.Grid().CurrentColumn = page.Grid().Columns[page.Column("j")];
+            page.ShowValue();
+            Assert.Equal(ValueMode.Json, page.value.Mode);
+            Assert.Contains("\n  \"a\": 1,", page.value.editor.Text);
+            page.value.editor.Text = "{\n  \"a\": 2,\n  \"назва\": \"ї\"\n}";
+            page.value.Commit();
+            await ui.Click(page.save);
+            Assert.Null(ui.Failure);
+            Assert.Equal("2|ї", Convert.ToString(s.Scalar(s.MySql
+                ? $"SELECT CONCAT(JSON_EXTRACT(j, '$.a'), '|', JSON_UNQUOTE(JSON_EXTRACT(j, '$.\"назва\"'))) FROM {t}"
+                : $"SELECT (j->>'a') || '|' || (j->>'назва') FROM {t}")));
+        }
+        finally { page.showValue.IsChecked = false; }
     }
 }

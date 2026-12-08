@@ -80,7 +80,7 @@ public class ResultExportTests
         var page = new ConsolePage(db.Profile, db.Db, null, ui.Work);
         ui.Window.Content = page;
         ui.Window.UpdateLayout();
-        return (page, page.GetVisualDescendants().OfType<TextEditor>().Single(),
+        return (page, page.GetVisualDescendants().OfType<TextEditor>().First(),
             page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
     }
 

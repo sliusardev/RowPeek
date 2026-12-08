@@ -75,7 +75,7 @@ public class DumpExplorerTests
         {
             await w.GenerateDdl(s, [], "main");
             var page = (ConsolePage)((TabItem)w.tabs.SelectedItem!).Content!;
-            string text = page.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().Single().Text;
+            string text = page.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().First().Text;
             Assert.Contains("CREATE TABLE", text);
             Assert.Contains("users", text);
             Assert.Contains("posts", text);

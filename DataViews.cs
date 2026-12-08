@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Xml;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -221,7 +222,7 @@ internal sealed class ConsolePage : Grid
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { execute, showHistory, export, ButtonIcons.Separator(), target, lockedBadge } };
+            Children = { execute, showHistory, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
@@ -256,8 +257,19 @@ internal sealed class ConsolePage : Grid
         void ApplyDensity() => results.ApplyDensity();
         AttachedToVisualTree += (_, _) => { UiSettings.Changed += ApplyDensity; ApplyDensity(); };
         DetachedFromVisualTree += (_, _) => UiSettings.Changed -= ApplyDensity;
-        SetRow(results, 3);
-        Children.Add(results);
+        var resultArea = ValuePanel.Beside(results, value, showValue);
+        SetRow(resultArea, 3);
+        Children.Add(resultArea);
+        value.Refresh = ShowValue;
+        results.CurrentCellChanged += (_, _) => ShowValue();
+        results.SelectionChanged += (_, _) => ShowValue();
+        results.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.Shift) return;
+            e.Handled = true;
+            showValue.IsChecked = true;
+            ShowValue();
+        }, RoutingStrategies.Tunnel);
         foreach (var keyword in SqlKeywords) completions.Add(keyword);
         _ = LoadDbCompletions();
         Task Execute() => work(async stop =>
@@ -316,6 +328,7 @@ internal sealed class ConsolePage : Grid
                 token.ThrowIfCancellationRequested();
                 (int Count, bool More)? shown = last == null ? null : results.Show(last);
                 if (shown == null) results.Clear();
+                ShowValue();
                 lastRun = shown == null ? null : (sql, Database);
                 export.IsEnabled = shown != null;
                 await FollowCurrentDatabase(token); // a USE in the script moves the picker along
@@ -429,6 +442,18 @@ internal sealed class ConsolePage : Grid
     }
 
     internal readonly ResultGrid results = new();
+    internal readonly ValuePanel value = new();
+    internal readonly ToggleButton showValue = ValuePanel.Toggle();
+
+    /// Shows the current result cell, read-only, in the value panel.
+    internal void ShowValue()
+    {
+        if (!value.IsVisible) return;
+        if (results.Shown is { } set && results.SelectedItem is string?[] row && set.Rows.IndexOf(row) is var r and >= 0
+            && results.CurrentColumn is { } column && results.Columns.IndexOf(column) is var c and >= 0 && c < set.Names.Length)
+            value.Show(set.Names[c], set.Values[r][c] ?? DBNull.Value, null, set.Formats[c]);
+        else value.Show(null, null);
+    }
     /// The SQL and database of the result on show, which an export runs again to get every row.
     private (string Sql, string? Database)? lastRun;
     /// Tells the status line about a finished export; for tests.

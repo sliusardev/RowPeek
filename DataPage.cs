@@ -21,6 +21,8 @@ internal sealed class DataPage : DockPanel
     internal static readonly FontFamily Mono = new("JetBrains Mono, Consolas, Cascadia Mono, Menlo, DejaVu Sans Mono, monospace");
 
     private readonly ResultGrid grid = new();
+    internal readonly ValuePanel value = new();
+    internal readonly ToggleButton showValue = ValuePanel.Toggle();
     internal readonly TextBox where = FilterBox();
     internal readonly TextBox orderBy = FilterBox();
     internal readonly Button save = ButtonIcons.Tool("Submit changes (Ctrl+S)", ButtonIcons.Save);
@@ -122,6 +124,7 @@ internal sealed class DataPage : DockPanel
             right.Children.Add(sql);
         }
         right.Children.Add(exportCsv);
+        right.Children.Add(showValue);
         var toolbarRow = new DockPanel { Children = { right, left } };
         SetDock(right, Dock.Right);
         var toolbar = new Border { Classes = { "toolbar" }, Child = toolbarRow };
@@ -150,7 +153,9 @@ internal sealed class DataPage : DockPanel
         var filterBar = new Border { Classes = { "filterBar" }, Child = filters };
         SetDock(filterBar, Dock.Top);
         Children.Add(filterBar);
-        Children.Add(new Grid { Children = { grid, empty } });
+        Children.Add(ValuePanel.Beside(new Grid { Children = { grid, empty } }, value, showValue));
+        value.Refresh = ShowValue;
+        grid.CurrentCellChanged += (_, _) => ShowValue();
 
         grid.NumberRows(() => offset);
 
@@ -163,12 +168,20 @@ internal sealed class DataPage : DockPanel
         AddHandler(KeyDownEvent, async (_, e) =>
         {
             if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && save.IsEnabled) { e.Handled = true; await work(Save); }
+            else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Shift && e.Source is Visual v && v.FindAncestorOfType<DataGrid>(true) == grid)
+            {
+                e.Handled = true;
+                grid.CommitEdit();
+                showValue.IsChecked = true;
+                ShowValue();
+                value.editor.Focus();
+            }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         undo.Click += (_, _) => Revert();
         addRow.Click += (_, _) => AddRow();
         removeRow.Click += (_, _) => DeleteSelected();
         exportCsv.Click += async (_, _) => await ExportCsv();
-        grid.SelectionChanged += (_, _) => UpdateState();
+        grid.SelectionChanged += (_, _) => { UpdateState(); ShowValue(); };
         grid.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Delete && grid.SelectedItems.Count > 0 && Writable) { e.Handled = true; DeleteSelected(); }
@@ -188,6 +201,7 @@ internal sealed class DataPage : DockPanel
                 else if (cell.Value != beforeEdit) cell.Set(beforeEdit);
             }
             editing = null;
+            ShowValue();
         };
         var setNull = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Set NULL") };
         var setEmpty = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Set empty string") };
@@ -196,6 +210,8 @@ internal sealed class DataPage : DockPanel
         {
             if (grid.SelectedItem is TableRow row && grid.CurrentColumn is { } col && Editable(row, grid.Columns.IndexOf(col)))
                 row[grid.Columns.IndexOf(col)].Set(v);
+            value.Discard();
+            ShowValue();
         }
         setNull.Click += (_, _) => SetSelected(null);
         setEmpty.Click += (_, _) => SetSelected("");
@@ -221,6 +237,19 @@ internal sealed class DataPage : DockPanel
         var (sortBy, descending) = ParseOrder(orderBy.Text);
         await ReadPage(0, where.Text?.Trim() ?? "", sortBy, descending, t);
     });
+
+    /// Shows the current cell in the value panel: what is staged for it, or the BLOB as read.
+    internal void ShowValue()
+    {
+        if (!value.IsVisible) return;
+        if (grid.SelectedItem is TableRow row && grid.CurrentColumn is { } column && grid.Columns.IndexOf(column) is var i and >= 0 && i < row.Length)
+        {
+            var cell = row[i];
+            object shown = cell.Original is byte[] && !cell.Dirty ? cell.Original : (object?)cell.Value ?? DBNull.Value;
+            value.Show(columns[i], shown, Editable(row, i) ? cell.Set : null, formats[i]);
+        }
+        else value.Show(null, null);
+    }
 
     private bool Editable(TableRow row, int index)
     {
@@ -311,6 +340,7 @@ internal sealed class DataPage : DockPanel
     /// Reads one page. The total row count is refreshed on open, filter, refresh and save, but not while paging.
     private async Task ReadPage(int start, string predicate, string? sortBy, bool descending, CancellationToken token, bool recount = true)
     {
+        value.Commit();
         if (HasChanges) throw new InvalidOperationException(Lang.T("Save or discard your changes first."));
         string[] known = columns;
         var read = await DbWork.Run(db, () => Query(start, predicate, sortBy, descending, known, recount, token), token);
@@ -337,6 +367,7 @@ internal sealed class DataPage : DockPanel
         ToolTip.SetTip(count, Lang.T("Total rows matching the filter: {0:N0}", all));
         back.IsEnabled = start > 0; next.IsEnabled = more;
         UpdateState();
+        ShowValue();
     }
 
     private Control ColumnHeader(int index)
@@ -458,6 +489,7 @@ internal sealed class DataPage : DockPanel
     internal void Revert()
     {
         grid.CancelEdit();
+        value.Discard();
         foreach (var row in rows.Where(r => r.Inserted).ToList()) rows.Remove(row);
         foreach (var row in rows)
         {
@@ -466,6 +498,7 @@ internal sealed class DataPage : DockPanel
         }
         empty.IsVisible = rows.Count == 0;
         UpdateState();
+        ShowValue();
     }
 
     private (string? SortBy, bool Descending) ParseOrder(string? input)
@@ -505,6 +538,9 @@ internal sealed class DataPage : DockPanel
         string column = profile.Quote(columns[index]);
         if (profile.Engine == Engine.PostgreSQL && sqlTypes[index] is "json" or "xml" or "point")
             return column + "::text = " + TableSql.Parameter(cmd, formats[index](original)).ParameterName;
+        // MySQL never finds a JSON value equal to a string; compare it with the string read as JSON.
+        if (profile.Engine == Engine.MySQL && sqlTypes[index].Equals("JSON", StringComparison.OrdinalIgnoreCase))
+            return column + " = CAST(" + TableSql.Parameter(cmd, formats[index](original)).ParameterName + " AS JSON)";
         // A server widens a single-precision column to double before comparing; compare with the same widened value.
         return column + " = " + TableSql.Parameter(cmd, original is float f ? (double)f : original).ParameterName;
     }
@@ -512,6 +548,7 @@ internal sealed class DataPage : DockPanel
     private async Task Save(CancellationToken token)
     {
         grid.CommitEdit();
+        value.Commit();
         if (!HasChanges) return;
         int applied = rows.Count(r => r.Changed);
         await DbWork.Run(db, () => Write(token), token);
