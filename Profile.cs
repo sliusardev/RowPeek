@@ -45,7 +45,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
     }
 
     [JsonIgnore] public string Password { get; set; } = "";
-    [JsonIgnore] public string Endpoint => Engine == Engine.SQLite ? Database : $"{Host}:{Port}/{Database}";
+    [JsonIgnore] public string Endpoint => Engine == Engine.SQLite ? Database : Database.Length > 0 ? $"{Host}:{Port}/{Database}" : $"{Host}:{Port}";
     public override string ToString() => Name;
 
     /// <paramref name="bulk"/>: a connection for dump import/export — no command timeout, MySQL user variables allowed.

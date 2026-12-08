@@ -23,72 +23,88 @@ internal sealed class ProfileDialog : Window
     public ProfileDialog(Profile? original)
     {
         Title = original == null ? Lang.T("New connection") : Lang.T("Connection settings");
-        Width = 430;
-        Height = 760;
-        MinHeight = 420;
-        this.Res(BackgroundProperty, "Bg.Panel");
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var body = new StackPanel { Spacing = 8, Margin = new Thickness(22) };
-        Content = new ScrollViewer { Content = body };
-        TextBox Field(StackPanel parent, string label, string value)
+        Width = 500;
+        var body = new StackPanel { Spacing = 14 };
+        TextBox Input(string value) => new() { Text = value };
+        // Two fields on one line, such as host and port: the second keeps a fixed width.
+        Grid Pair(Control left, Control right, double rightWidth)
         {
-            parent.Children.Add(new TextBlock { Text = label });
-            var input = new TextBox { Text = value };
-            parent.Children.Add(input);
-            return input;
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions($"*,{rightWidth}"), ColumnSpacing = 10 };
+            Grid.SetColumn(right, 1);
+            grid.Children.Add(left);
+            grid.Children.Add(right);
+            return grid;
         }
-        var name = Field(body, Lang.T("Connection name"), original?.Name ?? "");
-        body.Children.Add(new TextBlock { Text = Lang.T("Database engine") });
+        // A text field with a folder button at its right edge.
+        DockPanel WithBrowse(TextBox box, Button button)
+        {
+            button.Margin = new Thickness(6, 0, 0, 0);
+            ButtonIcons.Set(button, ButtonIcons.Folder);
+            button.Bind(ToolTip.TipProperty, Lang.Label("Browse…"));
+            DockPanel.SetDock(button, Dock.Right);
+            return new DockPanel { Children = { button, box } };
+        }
+        TextBlock Hint(string text, double indent = 0) => new()
+        {
+            Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(indent, 0, 0, 0), Classes = { "muted" }
+        };
+        CheckBox Option(string text, bool value) => new() { Content = text, IsChecked = value, Padding = new Thickness(8, 0, 0, 0), MinHeight = 22 };
+
+        var name = Input(original?.Name ?? "");
         var engine = new ComboBox { ItemsSource = Enum.GetValues<Engine>(), SelectedItem = original?.Engine ?? Engine.MySQL, HorizontalAlignment = HorizontalAlignment.Stretch };
-        body.Children.Add(engine);
-        var network = new StackPanel { Spacing = 5 };
+        body.Children.Add(Pair(Dialogs.Labeled(Lang.T("Connection name"), name), Dialogs.Labeled(Lang.T("Database engine"), engine), 150));
+
+        var network = new StackPanel { Spacing = 14 };
         body.Children.Add(network);
-        var remote = new CheckBox { Content = Lang.T("Remote server (TLS)"), IsChecked = original?.Remote ?? false };
-        network.Children.Add(remote);
-        var verify = new CheckBox { Content = Lang.T("Verify server certificate"), IsChecked = original?.VerifyServer ?? true,
-            Margin = new Thickness(24, 0, 0, 0) };
+        var host = Input(original?.Host ?? "127.0.0.1");
+        var port = Input((original?.Port ?? 3306).ToString());
+        network.Children.Add(Pair(Dialogs.Labeled(Lang.T("Host"), host), Dialogs.Labeled(Lang.T("Port"), port), 96));
+        var user = Input(original?.User ?? "root");
+        var password = Input(original?.Password ?? "");
+        password.PasswordChar = '●';
+        network.Children.Add(Pair(Dialogs.Labeled(Lang.T("User"), user), Dialogs.Labeled(Lang.T("Password · this session only"), password), 190));
+        var database = Input(original?.Database ?? "");
+        network.Children.Add(Dialogs.Labeled(Lang.T("Database"), database));
+
+        // Connection options, each with what it does underneath.
+        var options = new StackPanel { Spacing = 10, Margin = new Thickness(0, 4, 0, 0) };
+        network.Children.Add(new Border { Height = 1 }.Res(Border.BackgroundProperty, "Border.Divider"));
+        network.Children.Add(options);
+        var remote = Option(Lang.T("Remote server (TLS)"), original?.Remote ?? false);
+        var verify = Option(Lang.T("Verify server certificate"), original?.VerifyServer ?? true);
+        verify.Margin = new Thickness(28, -4, 0, 0);
         void SyncVerify() => verify.IsEnabled = remote.IsChecked == true;
         SyncVerify();
         remote.IsCheckedChanged += (_, _) => SyncVerify();
-        network.Children.Add(verify);
-        var host = Field(network, Lang.T("Host"), original?.Host ?? "127.0.0.1");
-        var port = Field(network, Lang.T("Port"), (original?.Port ?? 3306).ToString());
-        var user = Field(network, Lang.T("User"), original?.User ?? "root");
-        var password = Field(network, Lang.T("Password · this session only"), original?.Password ?? "");
-        password.PasswordChar = '●';
-        var database = Field(network, Lang.T("Database"), original?.Database ?? "");
+        options.Children.Add(remote);
+        options.Children.Add(verify);
 
         // SSH tunnel: the host and port above are then reached from the SSH server (often 127.0.0.1).
         var ssh = original?.Ssh;
-        useSsh = new CheckBox { Content = Lang.T("Connect through an SSH tunnel"), IsChecked = ssh != null, Margin = new Thickness(0, 8, 0, 0) };
-        network.Children.Add(useSsh);
-        var sshPanel = new StackPanel { Spacing = 5, Margin = new Thickness(24, 0, 0, 0) };
-        network.Children.Add(sshPanel);
-        sshPanel.Children.Add(new TextBlock
-        {
-            Text = Lang.T("The database host and port above are resolved on the SSH server, so a database on that machine is usually 127.0.0.1."),
-            TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 12, Classes = { "muted" }
-        });
-        sshHost = Field(sshPanel, Lang.T("SSH host"), ssh?.Host ?? "");
-        sshPort = Field(sshPanel, Lang.T("SSH port"), (ssh?.Port ?? 22).ToString());
-        sshUser = Field(sshPanel, Lang.T("SSH user"), ssh?.User ?? "");
-        sshPanel.Children.Add(new TextBlock { Text = Lang.T("Private key file · optional") });
+        useSsh = Option(Lang.T("Connect through an SSH tunnel"), ssh != null);
+        options.Children.Add(useSsh);
+        var sshPanel = new StackPanel { Spacing = 12, Margin = new Thickness(28, -2, 0, 4) };
+        options.Children.Add(sshPanel);
+        sshPanel.Children.Add(Hint(Lang.T("The database host and port above are resolved on the SSH server, so a database on that machine is usually 127.0.0.1.")));
+        sshHost = Input(ssh?.Host ?? "");
+        sshPort = Input((ssh?.Port ?? 22).ToString());
+        sshPanel.Children.Add(Pair(Dialogs.Labeled(Lang.T("SSH host"), sshHost), Dialogs.Labeled(Lang.T("SSH port"), sshPort), 96));
+        sshUser = Input(ssh?.User ?? "");
+        sshPanel.Children.Add(Dialogs.Labeled(Lang.T("SSH user"), sshUser));
         sshKey = new TextBox { Text = ssh?.KeyFile ?? "", Watermark = "~/.ssh/id_ed25519" };
-        var browseKey = new Button { Content = "", Margin = new Thickness(6, 0, 0, 0) };
-        ButtonIcons.Set(browseKey, ButtonIcons.Folder);
-        browseKey.Bind(ToolTip.TipProperty, Lang.Label("Browse…"));
-        DockPanel.SetDock(browseKey, Dock.Right);
-        sshPanel.Children.Add(new DockPanel { Children = { browseKey, sshKey } });
+        var browseKey = new Button();
+        sshPanel.Children.Add(Dialogs.Labeled(Lang.T("Private key file · optional"), WithBrowse(sshKey, browseKey)));
         browseKey.Click += async (_, _) =>
         {
             var paths = await StorageProvider.OpenFilePickerAsync(new() { Title = Lang.T("Private key file · optional") });
             if (paths.FirstOrDefault()?.TryGetLocalPath() is string path) sshKey.Text = path;
         };
-        sshPassword = Field(sshPanel, Lang.T("SSH password or key passphrase · this session only"), original?.SshPassword ?? "");
+        sshPassword = Input(original?.SshPassword ?? "");
         sshPassword.PasswordChar = '●';
+        sshPanel.Children.Add(Dialogs.Labeled(Lang.T("SSH password or key passphrase · this session only"), sshPassword));
         fingerprint = ssh?.Fingerprint;
         var hostKey = new TextBlock { FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Classes = { "muted" }, VerticalAlignment = VerticalAlignment.Center };
-        forgetKey = new Button { Content = Lang.T("Forget"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        forgetKey = new Button { Content = Lang.T("Forget"), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(forgetKey, Dock.Right);
         var hostKeyRow = new DockPanel { Children = { forgetKey, hostKey } };
         sshPanel.Children.Add(hostKeyRow);
@@ -108,16 +124,18 @@ internal sealed class ProfileDialog : Window
         void SyncSsh() => sshPanel.IsVisible = useSsh.IsChecked == true;
         SyncSsh();
         useSsh.IsCheckedChanged += (_, _) => SyncSsh();
-        var local = new StackPanel { Spacing = 6 };
+
+        var local = new StackPanel { Spacing = 14 };
         body.Children.Add(local);
-        var file = Field(local, Lang.T("SQLite file"), original?.Engine == Engine.SQLite ? original.Database : "");
-        var browse = new Button { Content = Lang.T("Browse…") };
-        local.Children.Add(browse);
+        var file = Input(original?.Engine == Engine.SQLite ? original.Database : "");
+        var browse = new Button();
+        local.Children.Add(Dialogs.Labeled(Lang.T("SQLite file"), WithBrowse(file, browse)));
         browse.Click += async (_, _) =>
         {
             var paths = await StorageProvider.OpenFilePickerAsync(new() { Title = Lang.T("Open SQLite database") });
             if (paths.FirstOrDefault()?.TryGetLocalPath() is string path) file.Text = path;
         };
+        local.Children.Add(new Border { Height = 1 }.Res(Border.BackgroundProperty, "Border.Divider"));
         void ShowFields()
         {
             local.IsVisible = Equals(engine.SelectedItem, Engine.SQLite);
@@ -134,17 +152,16 @@ internal sealed class ProfileDialog : Window
             database.Text = mysql ? "" : "postgres";
             password.Text = "";
         };
-        readOnly = new CheckBox { Content = Lang.T("Read-only connection"), IsChecked = original?.ReadOnly ?? false, Margin = new Thickness(0, 6, 0, 0) };
-        body.Children.Add(readOnly);
-        body.Children.Add(new TextBlock
+        readOnly = Option(Lang.T("Read-only connection"), original?.ReadOnly ?? false);
+        body.Children.Add(new StackPanel
         {
-            Text = Lang.T("No edits, imports or drops; the server session is read-only too, so console SQL cannot change data."),
-            TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(24, -4, 0, 4), Classes = { "muted" }
+            Spacing = 4, Margin = new Thickness(0, -4, 0, 0),
+            Children = { readOnly, Hint(Lang.T("No edits, imports or drops; the server session is read-only too, so console SQL cannot change data."), 28) }
         });
-        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        void Feedback(string text, string tone) { error.Text = text; error.Res(TextBlock.ForegroundProperty, tone); }
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
+        void Feedback(string text, string tone) { error.Text = text; error.IsVisible = true; error.Res(TextBlock.ForegroundProperty, tone); }
         body.Children.Add(error);
-        var save = new Button { Content = Lang.T("Save connection"), Classes = { "primary" } };
+        var save = new Button { Content = Lang.T("Save"), Classes = { "primary" } };
 
         Profile? ReadProfile(bool requireName)
         {
@@ -172,12 +189,12 @@ internal sealed class ProfileDialog : Window
         }
         Read = ReadProfile;
         var test = new Button { Content = Lang.T("Test connection") };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { test, save } };
         ButtonIcons.Set(test, ButtonIcons.Check);
         ButtonIcons.Set(save, ButtonIcons.Save);
-        ButtonIcons.Set(browse, ButtonIcons.Folder);
-        body.Children.Add(actions);
-        void ClearFeedback() => error.Text = "";
+        var cancel = Dialogs.Action("Cancel", false);
+        cancel.Click += (_, _) => Close(null);
+        Dialogs.Frame(this, body, test, cancel, save);
+        void ClearFeedback() { error.Text = ""; error.IsVisible = false; }
         foreach (var field in new[] { name, host, port, user, password, database, file, sshHost, sshPort, sshUser, sshKey, sshPassword })
             field.TextChanged += (_, _) => ClearFeedback();
         remote.IsCheckedChanged += (_, _) => ClearFeedback();
@@ -193,7 +210,7 @@ internal sealed class ProfileDialog : Window
             if (ReadProfile(false) is not { } profile) return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             pending = timeout;
-            body.IsEnabled = false;
+            body.IsEnabled = test.IsEnabled = save.IsEnabled = false;
             Feedback(Lang.T("Testing connection…"), "Text.Secondary");
             SshTunnel? tunnel = null;
             try
@@ -215,7 +232,7 @@ internal sealed class ProfileDialog : Window
             }
             catch (OperationCanceledException) { Feedback(Lang.T("Connection test cancelled or timed out."), "Text.Warning"); }
             catch (Exception ex) { Feedback(Lang.T("Connection failed: {0}", ex.Message), "Text.Error"); }
-            finally { tunnel?.Dispose(); pending = null; body.IsEnabled = true; }
+            finally { tunnel?.Dispose(); pending = null; body.IsEnabled = test.IsEnabled = save.IsEnabled = true; }
         };
     }
 }

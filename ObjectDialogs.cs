@@ -23,14 +23,12 @@ internal sealed class SchemaDialog
     private SchemaDialog(Profile p)
     {
         profile = p;
-        var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(new TextBlock { Text = Lang.T(p.Engine == Engine.SQLite ? "Schema alias" : p.Engine == Engine.MySQL ? "Database name" : "Schema name") });
-        body.Children.Add(name);
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(Dialogs.Labeled(Lang.T(p.Engine == Engine.SQLite ? "Schema alias" : p.Engine == Engine.MySQL ? "Database name" : "Schema name"), name));
         if (p.Engine == Engine.MySQL)
         {
             charset = new ComboBox { ItemsSource = SchemaOps.Charsets, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-            body.Children.Add(new TextBlock { Text = Lang.T("Character set") });
-            body.Children.Add(charset);
+            body.Children.Add(Dialogs.Labeled(Lang.T("Character set"), charset));
             charset.SelectionChanged += (_, _) => Update();
         }
         if (p.Engine == Engine.SQLite)
@@ -41,8 +39,7 @@ internal sealed class SchemaDialog
             DockPanel.SetDock(browse, Dock.Right);
             browse.Margin = new Thickness(6, 0, 0, 0);
             row.Children.Add(browse); row.Children.Add(file);
-            body.Children.Add(new TextBlock { Text = Lang.T("Database file") });
-            body.Children.Add(row);
+            body.Children.Add(Dialogs.Labeled(Lang.T("Database file"), row));
             file.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Update(); };
             browse.Click += async (_, _) =>
             {
@@ -50,8 +47,15 @@ internal sealed class SchemaDialog
                 if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path) file.Text = path;
             };
         }
-        body.Children.Add(new TextBlock { Text = Lang.T("SQL preview"), Margin = new Thickness(0, 6, 0, 0), Classes = { "caption" } });
-        body.Children.Add(new Border { Padding = new Thickness(8), Child = preview }.Res(Border.BackgroundProperty, "Bg.Editor"));
+        body.Children.Add(new StackPanel
+        {
+            Spacing = 5, Margin = new Thickness(0, 4, 0, 0),
+            Children =
+            {
+                new TextBlock { Text = Lang.T("SQL preview"), Classes = { "caption" } },
+                new Border { Padding = new Thickness(10, 8), CornerRadius = new CornerRadius(4), MinHeight = 34, Child = preview }.Res(Border.BackgroundProperty, "Bg.Editor")
+            }
+        });
         ok = Dialogs.Action(p.Engine == Engine.SQLite ? "Attach" : "Create", true);
         var cancel = Dialogs.Action("Cancel", false);
         string title = p.Engine == Engine.SQLite ? "Attach database file" : p.Engine == Engine.MySQL ? "New database" : "New schema";
@@ -110,7 +114,7 @@ internal sealed class DropDialog
     {
         profile = p; this.kind = kind; this.schema = schema; this.tables = tables;
         Expected = kind == DropKind.DropSchema ? schema! : tables.Count == 1 ? (qualify ? $"{tables[0].Schema}.{tables[0].Table}" : tables[0].Table) : tables.Count.ToString();
-        var body = new StackPanel { Spacing = 8 };
+        var body = new StackPanel { Spacing = 10 };
         string question = kind switch
         {
             DropKind.DropSchema => Lang.T("Drop schema {0} and everything in it?", schema!),
@@ -161,8 +165,9 @@ internal sealed class DropDialog
         if (targets.Any(t => t.Rows.Any))
         {
             confirm = new TextBox();
-            body.Children.Add(new TextBlock { Text = Lang.T("Type {0} to confirm", Expected), Margin = new Thickness(0, 6, 0, 0) });
-            body.Children.Add(confirm);
+            var group = Dialogs.Labeled(Lang.T("Type {0} to confirm", Expected), confirm);
+            group.Margin = new Thickness(0, 4, 0, 0);
+            body.Children.Add(group);
             confirm.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) Update(); };
         }
         // The SQL scrolls, and a long script (a statement per table of a schema) starts folded.

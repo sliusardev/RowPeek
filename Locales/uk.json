@@ -49,7 +49,6 @@
   "SQLite file": "Файл SQLite",
   "Browse…": "Вибрати файл…",
   "Open SQLite database": "Відкрити базу SQLite",
-  "Save connection": "Зберегти підключення",
   "Enter a connection name.": "Введіть назву підключення.",
   "Select an existing file.": "Виберіть наявний файл.",
   "Check the host, user, and port (1–65535).": "Перевірте хост, користувача та порт (1–65535).",

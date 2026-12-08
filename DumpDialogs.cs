@@ -31,7 +31,7 @@ internal sealed class ImportDialog
     internal readonly TextBlock scanStatus = new() { Classes = { "caption" }, TextWrapping = TextWrapping.Wrap };
     internal readonly ComboBox source = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     internal readonly ComboBox target = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly StackPanel fullPanel = new() { Spacing = 8 }, dataPanel = new() { Spacing = 8 };
+    private readonly StackPanel fullPanel = new() { Spacing = 10 }, dataPanel = new() { Spacing = 12 };
     internal readonly Button ok;
     internal Task? ScanTask { get; private set; }
 
@@ -39,22 +39,20 @@ internal sealed class ImportDialog
     {
         profile = p;
         this.tables = tables;
-        var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(new TextBlock { Text = Lang.T("SQL file") });
+        var body = new StackPanel { Spacing = 12 };
         var row = new DockPanel();
         browse.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(browse, Dock.Right);
         row.Children.Add(browse);
         row.Children.Add(file);
-        body.Children.Add(row);
+        body.Children.Add(Dialogs.Labeled(Lang.T("SQL file"), row));
         body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { full, dataOnly } });
 
         bool sqlite = p.Engine == Engine.SQLite;
         schema.ItemsSource = sqlite ? new[] { "main" } : schemas;
         schema.SelectedIndex = sqlite ? 0 : Math.Max(0, schemas.ToList().FindIndex(s => selected != null && SchemaOps.SameSchema(p.Engine, s, selected)));
         schema.IsEnabled = !sqlite;
-        fullPanel.Children.Add(new TextBlock { Text = Lang.T(p.Engine == Engine.MySQL ? "Database" : "Schema") });
-        fullPanel.Children.Add(schema);
+        fullPanel.Children.Add(Dialogs.Labeled(Lang.T(p.Engine == Engine.MySQL ? "Database" : "Schema"), schema));
         fullPanel.Children.Add(ignoreUse);
         body.Children.Add(fullPanel);
 
@@ -65,16 +63,12 @@ internal sealed class ImportDialog
         target.ItemsSource = tables;
         target.ItemTemplate = new FuncDataTemplate<TableName>((t, _) => new TextBlock { Text = t == null ? "" : $"{t.Schema}.{t.Table}" });
         dataPanel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { scan, scanStatus } });
-        dataPanel.Children.Add(new TextBlock { Text = Lang.T("Table in the file") });
-        dataPanel.Children.Add(source);
-        dataPanel.Children.Add(new TextBlock { Text = Lang.T("Existing table to fill") });
-        dataPanel.Children.Add(target);
+        dataPanel.Children.Add(Dialogs.Labeled(Lang.T("Table in the file"), source));
+        dataPanel.Children.Add(Dialogs.Labeled(Lang.T("Existing table to fill"), target));
         dataPanel.IsVisible = false;
         body.Children.Add(dataPanel);
 
-        body.Children.Add(continueOnError);
-        body.Children.Add(disableKeys);
-        body.Children.Add(writeLog);
+        body.Children.Add(new StackPanel { Spacing = 2, Children = { continueOnError, disableKeys, writeLog } });
 
         ok = Dialogs.Action("Run", true);
         var cancel = Dialogs.Action("Cancel", false);
@@ -170,7 +164,7 @@ internal sealed class ImportDialog
         fullPanel.IsVisible = full.IsChecked == true;
         dataPanel.IsVisible = dataOnly.IsChecked == true;
         scan.IsEnabled = Path.Length > 0 && !scanBusy;
-        writeLog.Content = Lang.T("Write the full log to {0}", System.IO.Path.GetFileName(DumpImporter.LogFileFor(Path.Length > 0 ? Path : "dump.sql")));
+        writeLog.Content = Dialogs.Plain(Lang.T("Write the full log to {0}", System.IO.Path.GetFileName(DumpImporter.LogFileFor(Path.Length > 0 ? Path : "dump.sql"))));
         ok.IsEnabled = Request != null;
     }
 
@@ -214,28 +208,28 @@ internal sealed class ExportDialog
         profile = p;
         this.tables = tables;
         this.extrasSchemas = extrasSchemas;
-        var body = new StackPanel { Spacing = 8 };
+        var body = new StackPanel { Spacing = 12 };
 
-        body.Children.Add(new TextBlock { Text = Lang.T("Tables") });
         var tools = new DockPanel();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(6, 0, 0, 0), Children = { selectAll, selectNone } };
         DockPanel.SetDock(buttons, Dock.Right);
         tools.Children.Add(buttons);
         tools.Children.Add(filter);
-        body.Children.Add(tools);
+        var tablesGroup = Dialogs.Labeled(Lang.T("Tables"), tools);
+        body.Children.Add(tablesGroup);
         var list = new StackPanel { Spacing = 2 };
         var map = new Dictionary<TableName, CheckBox>();
         foreach (var t in tables)
         {
-            var box = new CheckBox { Content = qualifyLabels ? $"{t.Schema}.{t.Table}" : t.Table, IsChecked = selected.Contains(t) };
+            var box = new CheckBox { Content = Dialogs.Plain(qualifyLabels ? $"{t.Schema}.{t.Table}" : t.Table), IsChecked = selected.Contains(t) };
             box.IsCheckedChanged += (_, _) => Update();
             map[t] = box;
             list.Children.Add(box);
         }
         checks = map;
-        body.Children.Add(new Border
+        tablesGroup.Children.Add(new Border
         {
-            BorderThickness = new Thickness(1), Padding = new Thickness(8, 4), Height = 200,
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 4), Height = 200,
             Child = new ScrollViewer { Content = list }
         }.Res(Border.BorderBrushProperty, "Border.Divider"));
 
@@ -263,7 +257,8 @@ internal sealed class ExportDialog
         Cell(rows, 2, 1);
         rows.HorizontalAlignment = HorizontalAlignment.Left;
         body.Children.Add(grid);
-        body.Children.Add(dropTables);
+        var choices = new StackPanel { Spacing = 2, Children = { dropTables, extras, filePerTable, compress } };
+        body.Children.Add(choices);
         extras.Content = p.Engine switch
         {
             Engine.MySQL => Lang.T("Views, triggers, procedures and functions"),
@@ -271,20 +266,18 @@ internal sealed class ExportDialog
             _ => Lang.T("Views")
         };
         extras.IsVisible = extrasSchemas.Count > 0;
-        body.Children.Add(extras);
-        body.Children.Add(filePerTable);
-        body.Children.Add(compress);
-        body.Children.Add(new TextBlock { Text = Lang.T("Folder") });
         var row = new DockPanel();
         browse.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(browse, Dock.Right);
         row.Children.Add(browse);
         row.Children.Add(folder);
-        body.Children.Add(row);
+        body.Children.Add(Dialogs.Labeled(Lang.T("Folder"), row));
+        fileNamePanel.Spacing = 5;
         fileNamePanel.Children.Add(new TextBlock { Text = Lang.T("File name") });
         fileNamePanel.Children.Add(fileName);
         body.Children.Add(fileNamePanel);
         pathHint.Res(TextBlock.ForegroundProperty, "Text.Muted");
+        pathHint.Margin = new Thickness(0, -6, 0, 0);
         body.Children.Add(pathHint);
 
         ok = Dialogs.Action("Export", true);
@@ -347,7 +340,7 @@ internal sealed class ExportDialog
     {
         string text = filter.Text?.Trim() ?? "";
         foreach (var (t, box) in checks)
-            box.IsVisible = text.Length == 0 || ((string)box.Content!).Contains(text, StringComparison.OrdinalIgnoreCase);
+            box.IsVisible = text.Length == 0 || ((TextBlock)box.Content!).Text!.Contains(text, StringComparison.OrdinalIgnoreCase);
     }
 
     private void SetVisible(bool value)

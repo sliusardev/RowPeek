@@ -54,7 +54,7 @@ public class ScreenshotTests
         Directory.CreateDirectory(dir);
         var p = new Profile(Guid.NewGuid(), "shop-production", Engine.MySQL, "127.0.0.1", 3306, "app", "shop", false, true, false, null,
             new SshSettings("bastion.example.com", 22, "deploy", null, "SHA256:q3vX0d1mZp7c4Yk2Hn8sW5tR6uJ9aB0eF1gL2iO3pQ4"));
-        var dialog = new ProfileDialog(p) { Height = 1000 };
+        var dialog = new ProfileDialog(p);
         dialog.Show();
         foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
         {
@@ -248,6 +248,43 @@ public class ScreenshotTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             Directory.Delete(folder, true);
         }
+    }
+
+    [AvaloniaFact]
+    public void Render_every_dialog()
+    {
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens", "dialogs");
+        Directory.CreateDirectory(dir);
+        var mysql = new Profile(Guid.NewGuid(), "local", Engine.MySQL, "127.0.0.1", 3306, "root", "", false);
+        var pg = new Profile(Guid.NewGuid(), "analytics", Engine.PostgreSQL, "10.0.4.12", 5432, "postgres", "crm", true);
+        var sqlite = new Profile(Guid.NewGuid(), "notes", Engine.SQLite, "", 0, "", @"D:\data\notes.sqlite", false);
+        var ssh = mysql with { Name = "shop-production", Ssh = new SshSettings("bastion.example.com", 22, "deploy", null, "SHA256:q3vX0d1mZp7c4Yk2Hn8sW5tR6uJ9aB0eF1gL2iO3pQ4") };
+        Shoot(new ProfileDialog(null), dir, "profile-new");
+        Shoot(new ProfileDialog(mysql), dir, "profile-mysql");
+        Shoot(new ProfileDialog(ssh), dir, "profile-ssh");
+        Shoot(new ProfileDialog(sqlite), dir, "profile-sqlite");
+        Shoot(SchemaDialog.Create(mysql).Window, dir, "new-database");
+        Shoot(SchemaDialog.Create(sqlite).Window, dir, "attach-database");
+        TableName[] tables = [new("shop", "orders"), new("shop", "order_items"), new("shop", "customers")];
+        Shoot(new DropDialog(pg, DropKind.DropTables, "shop", tables,
+            [new("orders", new SchemaOps.RowInfo(true, 1200)), new("order_items", new SchemaOps.RowInfo(true, 5400)), new("customers", new SchemaOps.RowInfo(false, 0))],
+            ["orders"]).Window, dir, "drop-tables");
+        Shoot(new SchemaSettingsDialog(mysql, "shop", 12).Window, dir, "schema-settings");
+        Shoot(new ImportDialog(mysql, ["blog", "shop"], "shop", tables).Window, dir, "import");
+        Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export");
+        Shoot(Dialogs.ConfirmWindow(Lang.T("Disconnect"), "Close the connection to shop-production? Unsaved changes in 2 tabs will be lost.", "Disconnect", true), dir, "confirm");
+        Shoot(Dialogs.PasswordWindow(ssh, "Access denied for user 'root'@'localhost' (using password: NO)"), dir, "password");
+        // Ukrainian labels are longer: they must still fit beside their fields.
+        string language = Lang.Current;
+        Lang.Save("uk");
+        try
+        {
+            Shoot(new ProfileDialog(ssh), dir, "profile-ssh-uk");
+            Shoot(new ProfileDialog(mysql), dir, "profile-mysql-uk");
+            Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export-uk");
+            Shoot(new ImportDialog(mysql, ["blog", "shop"], "shop", tables).Window, dir, "import-uk");
+        }
+        finally { Lang.Save(language); }
     }
 
     /// Saves the window in the dark and the light theme as {name}-dark.png and {name}-light.png; a dialog window is shown and closed here.

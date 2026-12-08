@@ -86,7 +86,7 @@ public class DumpDialogTests
         Assert.Equal("1000", d.rows.Text);
         Assert.True(d.extras.IsVisible);
         Assert.True(d.extras.IsChecked);
-        Assert.Equal("sales.Alpaca", d.checks[C].Content);
+        Assert.Equal("sales.Alpaca", ((TextBlock)d.checks[C].Content!).Text);
     }
 
     [AvaloniaFact]
@@ -157,7 +157,7 @@ public class DumpDialogTests
         var d = new ExportDialog(Lite, [new TableName("main", "t")], [], [], false);
         Assert.False(d.extras.IsVisible);
         Assert.Empty(Checked(d));
-        Assert.Equal("t", d.checks.Single().Value.Content);
+        Assert.Equal("t", ((TextBlock)d.checks.Single().Value.Content!).Text);
         Assert.Contains("INSERT OR IGNORE", d.insert.Items.OfType<string>());
         d.folder.Text = "C:/dumps";
         d.fileName.Text = "x.sql";
