@@ -135,7 +135,7 @@ public class MainWindowTests
     {
         var window = new MainWindow();
         var tips = window.FindControl<StackPanel>("explorerTools")!.Children.OfType<Button>().Select(b => ToolTip.GetTip(b)).ToList();
-        Assert.DoesNotContain(Lang.T("Edit profile"), tips);
+        Assert.DoesNotContain(Lang.T("Connection settings…"), tips);
         Assert.DoesNotContain(Lang.T("Delete profile"), tips);
         Assert.Contains(Lang.T("New connection"), tips);
     }

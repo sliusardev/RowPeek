@@ -417,7 +417,7 @@ internal sealed partial class MainWindow : Window
         Add("Run SQL file…", () => ImportFile(s, null), open && idle && !s.Profile.ReadOnly);
         Add("Export database…", () => ExportTables(s, [], null, true), open && idle);
         menu.Items.Add(new Separator());
-        Add("Edit profile", () => Edit(s), idle);
+        Add("Connection settings…", () => Edit(s), idle);
         Add("Delete profile", () => Delete(s), idle);
         return menu;
     }

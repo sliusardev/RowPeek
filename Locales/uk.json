@@ -37,7 +37,7 @@
   "SQL console": "SQL-консоль",
   "Close tab": "Закрити вкладку",
   "Could not read the connection list.": "Не вдалося прочитати список підключень.",
-  "Connection settings": "Параметри підключення",
+  "Connection settings": "Налаштування підключення",
   "Connection name": "Назва підключення",
   "Database engine": "Тип бази даних",
   "Remote server (TLS)": "Віддалений сервер (TLS)",
@@ -61,7 +61,6 @@
   "Back to workspace": "До робочого простору",
   "Save settings": "Зберегти налаштування",
   "Application settings": "Налаштування застосунку",
-  "Edit profile": "Змінити профіль",
   "Run SQL": "Виконати SQL",
   "SQL target: connection {0}": "Ціль SQL: підключення {0}",
   "SQL target: connection {0} · table {1}.{2}": "Ціль SQL: підключення {0} · таблиця {1}.{2}",
@@ -377,5 +376,6 @@
   "not applied: Ctrl+Enter applies, Esc reverts": "не застосовано: Ctrl+Enter застосує, Esc поверне",
   "Go to row in {0}": "Перейти до рядка в {0}",
   "Referencing rows": "Рядки, що посилаються сюди",
-  "{0} → {1} ({2}) · Ctrl+B opens the row": "{0} → {1} ({2}) · Ctrl+B відкриває рядок"
+  "{0} → {1} ({2}) · Ctrl+B opens the row": "{0} → {1} ({2}) · Ctrl+B відкриває рядок",
+  "Connection settings…": "Налаштування підключення…"
 }
