@@ -102,6 +102,22 @@ public class EngineTests
         Assert.Equal(exact, console.Grid().ItemsSource.Cast<string?[]>().First()[0]);
     }
 
+    [EngineTheory, InlineData("postgresql")]
+    public async Task Postgres_edits_columns_without_equality(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string t = s.Table("documents");
+        s.Exec($"CREATE TABLE {t}(id INT PRIMARY KEY, j json, x xml, pt point); INSERT INTO {t} VALUES (1,'[]','<a/>','(1,2)')");
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "documents");
+        var row = Assert.Single(page.Rows());
+        row[1].Set("[1]");
+        row[2].Set("<b/>");
+        row[3].Set("(2,3)");
+        await ui.Click(page.save);
+        Assert.Null(ui.Failure);
+        Assert.Equal("[1]|<b/>|(2,3)", s.Scalar($"SELECT j::text || '|' || x::text || '|' || pt::text FROM {t}"));
+    }
+
     private static Server Stock(string engine)
     {
         var s = new Server(engine);

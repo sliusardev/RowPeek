@@ -40,6 +40,7 @@ internal sealed class DataPage : DockPanel
     private ObservableCollection<TableRow> rows = [];
     private string[] columns = [];
     private Type[] types = [];
+    private string[] sqlTypes = [];
     private Func<object, string>[] formats = [];
     private string[]? keys;
     private long? total;
@@ -303,6 +304,7 @@ internal sealed class DataPage : DockPanel
         // A cached total can be stale while paging; never show fewer rows in total than the page itself proves.
         if (counted is { } known) counted = Math.Max(known, start + page.Count + (more ? 1 : 0));
         columns = names; types = fieldTypes; formats = fieldFormats;
+        sqlTypes = Enumerable.Range(0, names.Length).Select(reader.GetDataTypeName).ToArray();
         rows = page; filter = predicate; sort = sortBy; desc = descending; offset = start; total = counted;
         notice = null;
         var orderText = sortBy == null ? "" : $"{OrderIdentifier(sortBy)} {(descending ? "DESC" : "ASC")}";
@@ -482,7 +484,15 @@ internal sealed class DataPage : DockPanel
     private string MatchCondition(DbCommand cmd, TableRow row) => string.Join(" AND ",
         Enumerable.Range(0, row.Length).Where(i => keyIndices.Contains(i) || (!row.Deleted && row[i].Dirty)).Select(i =>
             row[i].Original == DBNull.Value ? profile.Quote(columns[i]) + " IS NULL"
-                : profile.Quote(columns[i]) + " = " + TableSql.Parameter(cmd, row[i].Original).ParameterName));
+                : MatchValue(cmd, i, row[i].Original)));
+
+    private string MatchValue(DbCommand cmd, int index, object original)
+    {
+        string column = profile.Quote(columns[index]);
+        if (profile.Engine == Engine.PostgreSQL && sqlTypes[index] is "json" or "xml" or "point")
+            return column + "::text = " + TableSql.Parameter(cmd, formats[index](original)).ParameterName;
+        return column + " = " + TableSql.Parameter(cmd, original).ParameterName;
+    }
 
     private async Task Save(CancellationToken token)
     {

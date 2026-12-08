@@ -23,7 +23,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [x] **3. PostgreSQL `timestamptz` edits are shifted by the server time zone** — `TableSql.cs:102,126-131`, `DataPage.cs:376-381,502`, `Profile.cs:86-95`.
   - **Problem:** The grid shows the value in UTC, but the server reads the edited text in its session `TimeZone`. The value filter is broken the same way.
   - **Fix:** Set `Timezone = "UTC"` in the Npgsql connection string, or send edits as UTC `DateTime` parameters.
-- [ ] **4. Editing PostgreSQL `json`, `xml` or `point` columns always fails** — `DataPage.cs:466-469`.
+- [x] **4. Editing PostgreSQL `json`, `xml` or `point` columns always fails** — `DataPage.cs:466-469`.
   - **Problem:** `MatchCondition` builds `col = @p`, and these types have no `=` operator.
   - **Fix:** Compare them as `col::text = @p::text`, or leave them out of the condition.
 - [ ] **5. Editing a MySQL `FLOAT` cell always reports "A row changed"** — `DataPage.cs:466-469,482,379`.
