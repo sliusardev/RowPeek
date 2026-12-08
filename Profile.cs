@@ -8,9 +8,18 @@ namespace RowPeek;
 
 internal enum Engine { MySQL, PostgreSQL, SQLite }
 
+/// An SSH server the database is reached through. <paramref name="Fingerprint"/> is the server's host key (SHA-256),
+/// remembered on the first connection and checked on every later one.
+internal sealed record SshSettings(string Host, int Port, string User, string? KeyFile, string? Fingerprint = null);
+
 internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host, int Port, string User, string Database, bool Remote,
-    bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null)
+    bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null, SshSettings? Ssh = null)
 {
+    /// The SSH password or private key passphrase, for this session only.
+    [JsonIgnore] public string SshPassword { get; set; } = "";
+    /// While an SSH tunnel is open: its local port, which connections use instead of Host:Port.
+    [JsonIgnore] public int? TunnelPort { get; set; }
+
     /// Whether RowPeek refuses changes here: the whole connection, or one database/schema marked read-only.
     public bool IsReadOnly(string? schema) => ReadOnly
         || schema != null && (ReadOnlySchemas ?? []).Contains(schema, SchemaOps.SchemaComparer(Engine));
@@ -53,7 +62,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         {
             var options = new MySqlConnectionStringBuilder
             {
-                Server = Host, Port = checked((uint)Port), UserID = User,
+                Server = TunnelPort != null ? "127.0.0.1" : Host, Port = checked((uint)(TunnelPort ?? Port)), UserID = User,
                 Password = Password, Database = Database, ConnectionTimeout = 5,
                 // Found rows (not changed rows) keep the one-row conflict check valid when a value is set to itself.
                 UseAffectedRows = false,
@@ -68,17 +77,18 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
                 options.TreatTinyAsBoolean = false;
                 options.GuidFormat = MySqlGuidFormat.None;
             }
-            if (Remote) options.SslMode = VerifyServer ? MySqlSslMode.VerifyFull : MySqlSslMode.Required;
+            // Through a tunnel the server is reached as 127.0.0.1, so its certificate can be checked but not its name.
+            if (Remote) options.SslMode = !VerifyServer ? MySqlSslMode.Required : TunnelPort != null ? MySqlSslMode.VerifyCA : MySqlSslMode.VerifyFull;
             return new MySqlConnection(options.ConnectionString);
         }
 
         var pg = new NpgsqlConnectionStringBuilder
         {
-            Host = Host, Port = Port, Username = User, Database = Database, Timeout = 5
+            Host = TunnelPort != null ? "127.0.0.1" : Host, Port = TunnelPort ?? Port, Username = User, Database = Database, Timeout = 5
         };
         if (bulk) pg.CommandTimeout = 0;
         if (ReadOnly) pg.Options = "-c default_transaction_read_only=on";
-        if (Remote) pg.SslMode = VerifyServer ? SslMode.VerifyFull : SslMode.Require;
+        if (Remote) pg.SslMode = !VerifyServer ? SslMode.Require : TunnelPort != null ? SslMode.VerifyCA : SslMode.VerifyFull;
         if (Password.Length > 0)
             pg.Password = Password;
         return new NpgsqlConnection(pg.ConnectionString);

@@ -21,6 +21,8 @@ internal sealed partial class MainWindow : Window
         public Action? ShowNodeAction { get; set; }
         public Profile Profile { get; set; } = profile;
         public DbConnection? Database { get; set; }
+        /// The SSH tunnel the connection (and import/export connections) go through, if the profile uses one.
+        public SshTunnel? Tunnel { get; set; }
         public CancellationTokenSource? Operation { get; set; }
         public Func<string>? Status { get; set; }
         public string StatusTone { get; set; } = "Text.Secondary";
@@ -152,6 +154,7 @@ internal sealed partial class MainWindow : Window
                 s.Operation?.Cancel();
                 foreach (var job in s.Jobs.ToList()) job.Cancel();
                 s.Database?.Dispose();
+                CloseTunnel(s);
             }
         };
 
@@ -607,7 +610,7 @@ internal sealed partial class MainWindow : Window
             {
                 Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom
             }.Res(Avalonia.Controls.Shapes.Shape.FillProperty, "Status.Connected"));
-        var detail = p.Engine == Engine.SQLite ? Path.GetFileName(p.Database) : $"{p.Host}:{p.Port}";
+        var detail = p.Engine == Engine.SQLite ? Path.GetFileName(p.Database) : p.Ssh != null ? $"{p.Ssh.Host} → {p.Host}:{p.Port}" : $"{p.Host}:{p.Port}";
         var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         text.Inlines!.Add(new Run(p.Name));
         text.Inlines.Add(new Run("  " + detail) { FontSize = 12 }.Res(TextElement.ForegroundProperty, "Text.Muted"));
@@ -777,33 +780,73 @@ internal sealed partial class MainWindow : Window
 
     internal Task Connect(Session s) => Work(s, async token =>
     {
-        var p = s.Profile;
-        while (true)
+        try
         {
-            var db = p.CreateConnection();
-            try
+            while (true)
             {
-                await p.Open(db, token);
-                s.Database = db;
-                try { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); }
-                catch { s.Database = null; throw; }
-                UpdateNode(s);
-                return;
+                var p = s.Profile;
+                DbConnection? db = null;
+                try
+                {
+                    if (p.Ssh != null && s.Tunnel == null) await OpenTunnel(s, token);
+                    p = s.Profile;
+                    db = p.CreateConnection();
+                    await p.Open(db, token);
+                    s.Database = db;
+                    try { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); }
+                    catch { s.Database = null; throw; }
+                    UpdateNode(s);
+                    return;
+                }
+                catch (Exception ex) when (SshTunnel.IsAuthFailure(ex))
+                {
+                    db?.Dispose();
+                    var password = await Dialogs.AskPassword(this, p, ex.Message, ssh: true);
+                    if (password == null) throw new OperationCanceledException();
+                    p.SshPassword = password;
+                }
+                catch (Exception ex) when (Profile.IsAuthFailure(ex))
+                {
+                    db?.Dispose();
+                    var password = await Dialogs.AskPassword(this, p, ex.Message);
+                    if (password == null) throw new OperationCanceledException();
+                    p.Password = password;
+                }
+                catch { db?.Dispose(); throw; }
             }
-            catch (Exception ex) when (Profile.IsAuthFailure(ex))
-            {
-                db.Dispose();
-                var password = await Dialogs.AskPassword(this, p, ex.Message);
-                if (password == null) throw new OperationCanceledException();
-                p.Password = password;
-            }
-            catch { db.Dispose(); throw; }
+        }
+        catch
+        {
+            CloseTunnel(s);
+            throw;
         }
     });
+
+    /// Opens the profile's SSH tunnel; the first time, the server's host key is remembered in the profile.
+    private async Task OpenTunnel(Session s, CancellationToken token)
+    {
+        var tunnel = await SshTunnel.Open(s.Profile, token);
+        s.Tunnel = tunnel;
+        if (s.Profile.Ssh!.Fingerprint == null)
+        {
+            var remembered = s.Profile with { Ssh = s.Profile.Ssh with { Fingerprint = tunnel.Fingerprint } };
+            try { ProfileStore.Save(remembered); } catch (IOException) { /* remembered next time */ }
+            s.Profile = remembered;
+        }
+        s.Profile.TunnelPort = tunnel.LocalPort;
+    }
+
+    private static void CloseTunnel(Session s)
+    {
+        s.Tunnel?.Dispose();
+        s.Tunnel = null;
+        s.Profile.TunnelPort = null;
+    }
 
     internal Task Disconnect(Session s)
     {
         if (s.Busy || Pending(s)) return Task.CompletedTask;
+        if (s.Tunnel != null && s.Jobs.Count > 0) { Warn(s, Lang.T("Wait for the import or export to finish.")); return Task.CompletedTask; }
         CloseSession(s);
         UpdateChrome();
         return Task.CompletedTask;
@@ -816,6 +859,7 @@ internal sealed partial class MainWindow : Window
             tabs.Items.Remove(tab);
         s.Database?.Dispose();
         s.Database = null;
+        CloseTunnel(s);
         s.Status = null;
         s.Node.Items.Clear();
         UpdateNode(s);

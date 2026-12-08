@@ -48,6 +48,24 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
+    public void Render_connection_dialog_with_ssh()
+    {
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+        Directory.CreateDirectory(dir);
+        var p = new Profile(Guid.NewGuid(), "shop-production", Engine.MySQL, "127.0.0.1", 3306, "app", "shop", false, true, false, null,
+            new SshSettings("bastion.example.com", 22, "deploy", null, "SHA256:q3vX0d1mZp7c4Yk2Hn8sW5tR6uJ9aB0eF1gL2iO3pQ4"));
+        var dialog = new ProfileDialog(p) { Height = 1000 };
+        dialog.Show();
+        foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+        {
+            Application.Current!.RequestedThemeVariant = variant;
+            Capture(dialog).Save(Path.Combine(dir, $"connection-ssh-{name}.png"));
+        }
+        Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+        dialog.Close();
+    }
+
+    [AvaloniaFact]
     public void Render_table_structure()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");

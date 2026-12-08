@@ -49,17 +49,18 @@ internal static class Dialogs
     }
 
     /// Asks for a password after the server rejected the login; null when the user cancels.
-    public static async Task<string?> AskPassword(Window owner, Profile profile, string reason)
+    public static async Task<string?> AskPassword(Window owner, Profile profile, string reason, bool ssh = false)
     {
         var box = new TextBox { PasswordChar = '●', Text = "" };
+        string who = ssh && profile.Ssh is { } t ? $"SSH · {t.User}@{t.Host}:{t.Port}" : Lang.T("{0} · {1}@{2}", profile.Name, profile.User, profile.Endpoint);
         var body = new StackPanel
         {
             Spacing = 8,
             Children =
             {
-                new TextBlock { Text = Lang.T("{0} · {1}@{2}", profile.Name, profile.User, profile.Endpoint), FontWeight = FontWeight.SemiBold },
+                new TextBlock { Text = who, FontWeight = FontWeight.SemiBold },
                 new TextBlock { Text = reason, TextWrapping = TextWrapping.Wrap, FontSize = 12, Classes = { "caption" } },
-                new TextBlock { Text = Lang.T("Password · this session only"), Margin = new Thickness(0, 6, 0, 0) },
+                new TextBlock { Text = Lang.T(ssh ? (profile.Ssh?.KeyFile is { Length: > 0 } ? "Key passphrase · this session only" : "SSH password · this session only") : "Password · this session only"), Margin = new Thickness(0, 6, 0, 0) },
                 box
             }
         };
