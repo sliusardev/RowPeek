@@ -63,7 +63,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
   - **Fix:** Use `CommandTimeout = 0` on console commands and rely on Stop.
 - [x] **13. Cancelling an export over an existing file destroys the old file** — `DumpExporter.cs:252,205-206`.
   - **Fix:** Write to a `.tmp` file and move it into place on success.
-- [ ] **14. After disconnecting, pooled connections to the closed tunnel port stay open** — `MainWindow.cs:866-871,883-889`.
+- [x] **14. After disconnecting, pooled connections to the closed tunnel port stay open** — `MainWindow.cs:866-871,883-889`.
   - **Fix:** Call `ClearPool` before `CloseTunnel`.
 - [ ] **15. Some settings writes are not guarded** — `MainWindow.cs:75-80`, `MainWindow.Search.cs:70-75`.
   - **Problem:** `UiSettings` writes in UI events can crash the app on an IO error.

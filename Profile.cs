@@ -67,6 +67,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
                 Password = Password, Database = Database, ConnectionTimeout = 5,
                 // Found rows (not changed rows) keep the one-row conflict check valid when a value is set to itself.
                 UseAffectedRows = false,
+                Pooling = TunnelPort == null,
                 // Legacy MySQL/MariaDB data may hold 0000-00-00; read it as MySqlDateTime instead of failing the page.
                 AllowZeroDateTime = true,
                 AllowUserVariables = true,
@@ -84,6 +85,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
             Host = TunnelPort != null ? "127.0.0.1" : Host, Port = TunnelPort ?? Port, Username = User, Database = Database, Timeout = 5
         };
         pg.CommandTimeout = 0;
+        pg.Pooling = TunnelPort == null;
         if (ReadOnly) pg.Options = "-c default_transaction_read_only=on";
         if (Remote) pg.SslMode = !VerifyServer ? SslMode.Require : TunnelPort != null ? SslMode.VerifyCA : SslMode.VerifyFull;
         if (Password.Length > 0)

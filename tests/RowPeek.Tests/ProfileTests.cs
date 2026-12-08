@@ -36,6 +36,22 @@ public class ProfileTests
     }
 
     [Fact]
+    public void Tunnel_connections_do_not_outlive_the_forwarded_port()
+    {
+        foreach (bool bulk in new[] { false, true })
+        {
+            var my = Network(Engine.MySQL, true);
+            my.TunnelPort = 12345;
+            using var mysql = my.CreateConnection(bulk);
+            Assert.False(new MySqlConnectionStringBuilder(mysql.ConnectionString).Pooling);
+            var pg = Network(Engine.PostgreSQL, true);
+            pg.TunnelPort = 12346;
+            using var postgres = pg.CreateConnection(bulk);
+            Assert.False(new NpgsqlConnectionStringBuilder(postgres.ConnectionString).Pooling);
+        }
+    }
+
+    [Fact]
     public void Quotes_identifiers_per_engine()
     {
         Assert.Equal("`a``b`", Network(Engine.MySQL, false).Quote("a`b"));
