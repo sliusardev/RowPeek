@@ -45,6 +45,8 @@ internal sealed class DataPage : DockPanel
     private string[] sqlTypes = [];
     private Func<object, string>[] formats = [];
     private string[]? keys;
+    private IReadOnlyList<ForeignLink> links = [];
+    private readonly Func<TableName, string, Task>? openRows;
     private long? total;
     private (string Text, string Tone)? notice;
     private bool transactional = true;
@@ -81,9 +83,10 @@ internal sealed class DataPage : DockPanel
     };
 
     public DataPage(Profile profile, DbConnection db, TableName table, Func<Func<CancellationToken, Task>, Task> work,
-        Action? openConsole = null)
+        Action? openConsole = null, Func<TableName, string, Task>? openRows = null)
     {
         this.profile = profile;
+        this.openRows = openRows;
         this.db = db;
         this.table = table;
         this.work = work;
@@ -168,6 +171,12 @@ internal sealed class DataPage : DockPanel
         AddHandler(KeyDownEvent, async (_, e) =>
         {
             if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && save.IsEnabled) { e.Handled = true; await work(Save); }
+            else if (e.Key == Key.B && e.KeyModifiers == KeyModifiers.Control && e.Source is Visual b && b.FindAncestorOfType<DataGrid>(true) == grid
+                     && e.Source is not TextBox && CurrentParentLink() != null)
+            {
+                e.Handled = true;
+                await OpenParent();
+            }
             else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.Shift && e.Source is Visual v && v.FindAncestorOfType<DataGrid>(true) == grid)
             {
                 e.Handled = true;
@@ -216,7 +225,11 @@ internal sealed class DataPage : DockPanel
         setNull.Click += (_, _) => SetSelected(null);
         setEmpty.Click += (_, _) => SetSelected("");
         deleteItem.Click += (_, _) => DeleteSelected();
-        grid.ContextMenu = new ContextMenu { Items = { setNull, setEmpty, new Separator(), deleteItem } };
+        var parentItem = new MenuItem { InputGesture = new KeyGesture(Key.B, KeyModifiers.Control) };
+        parentItem.Click += async (_, _) => await OpenParent();
+        var childrenItem = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Referencing rows") };
+        var linkSeparator = new Separator();
+        grid.ContextMenu = new ContextMenu { Items = { parentItem, childrenItem, linkSeparator, setNull, setEmpty, new Separator(), deleteItem } };
         grid.ContextRequested += (_, e) =>
         {
             if (e.Source is Visual source && source.FindAncestorOfType<DataGridCell>(true) is { } cell
@@ -228,6 +241,26 @@ internal sealed class DataPage : DockPanel
             bool enabled = grid.SelectedItem is TableRow selected && grid.CurrentColumn is { } c && Editable(selected, grid.Columns.IndexOf(c));
             setNull.IsEnabled = setEmpty.IsEnabled = enabled;
             deleteItem.IsEnabled = Writable && grid.SelectedItems.Count > 0;
+
+            var currentRow = grid.SelectedItem as TableRow;
+            var parent = CurrentParentLink();
+            parentItem.IsVisible = parent != null;
+            if (parent != null)
+            {
+                parentItem.Header = Lang.T("Go to row in {0}", parent.Parent.Table);
+                parentItem.IsEnabled = currentRow != null && ParentFilter(parent, currentRow) != null;
+            }
+            var incoming = Incoming().ToList();
+            childrenItem.IsVisible = incoming.Count > 0;
+            childrenItem.Items.Clear();
+            foreach (var link in incoming)
+            {
+                var item = new MenuItem { Header = $"{link.Child.Table} ({string.Join(", ", link.ChildColumns)})" };
+                item.IsEnabled = currentRow != null && ChildFilter(link, currentRow) != null;
+                item.Click += async (_, _) => await OpenChildren(link);
+                childrenItem.Items.Add(item);
+            }
+            linkSeparator.IsVisible = parentItem.IsVisible || childrenItem.IsVisible;
         };
     }
 
@@ -292,6 +325,17 @@ internal sealed class DataPage : DockPanel
         {
             keys = await TableSql.Keys(db, profile, table, token);
             transactional = await TableSql.Transactional(db, profile, table, token);
+            // Row navigation is a convenience: a catalog the user cannot read leaves it out, not the table.
+            try { links = await ForeignLinks.Load(db, profile, table, token); }
+            catch (DbException) { links = []; }
+        }
+        if (known.Length == 0 && predicate.Length > 0)
+        {
+            // A page opened with a filter (row navigation) checks it against the table's columns.
+            using var probe = db.CreateCommand();
+            probe.CommandText = $"SELECT * FROM {Target} LIMIT 0";
+            using var fields = await probe.ExecuteReaderAsync(token);
+            known = Enumerable.Range(0, fields.FieldCount).Select(fields.GetName).ToArray();
         }
         using var cmd = db.CreateCommand();
         string condition = TableSql.Predicate(cmd, profile, predicate, known);
@@ -388,7 +432,13 @@ internal sealed class DataPage : DockPanel
             FontFamily = Mono, FontSize = grid.FontSize, Margin = new Thickness(5, 0, 6, 0)
         };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), Background = Brushes.Transparent };
-        header.Children.Add(ButtonIcons.Themed(key ? ButtonIcons.Key : ButtonIcons.Column, key ? "Icon.Key" : "Icon.Column", 13));
+        var link = Outgoing().FirstOrDefault(l => l.ChildColumns.Contains(name));
+        // As in the explorer: a key glyph, gold for the primary key and blue for a foreign key.
+        header.Children.Add(ButtonIcons.Themed(key || link != null ? ButtonIcons.Key : ButtonIcons.Column,
+            key ? "Icon.Key" : link != null ? "Icon.Schema" : "Icon.Column", 13));
+        if (link != null)
+            ToolTip.SetTip(title, Lang.T("{0} → {1} ({2}) · Ctrl+B opens the row", name, link.Parent.Table,
+                link.ParentColumns[link.ChildColumns.ToList().IndexOf(name)]));
         Grid.SetColumn(title, 1); header.Children.Add(title);
         filterButton.IsVisible = types[index] != typeof(byte[]);
         Grid.SetColumn(filterButton, 2); header.Children.Add(filterButton);
@@ -485,6 +535,65 @@ internal sealed class DataPage : DockPanel
         }
         UpdateState();
     }
+
+    // ---------- foreign key navigation ----------
+
+    private bool IsThisTable(TableName name) => profile.Engine == Engine.SQLite
+        ? string.Equals(name.Schema, table.Schema, StringComparison.OrdinalIgnoreCase) && string.Equals(name.Table, table.Table, StringComparison.OrdinalIgnoreCase)
+        : name == table;
+
+    private bool OnPage(IReadOnlyList<string> names) => names.All(n => Array.IndexOf(columns, n) >= 0);
+
+    /// This table's foreign keys whose columns are all shown.
+    internal IEnumerable<ForeignLink> Outgoing() => links.Where(l => IsThisTable(l.Child) && OnPage(l.ChildColumns));
+
+    /// Foreign keys of other tables (or this one) that point at columns shown here.
+    internal IEnumerable<ForeignLink> Incoming() => links.Where(l => IsThisTable(l.Parent) && OnPage(l.ParentColumns));
+
+    /// The foreign key the current cell's column belongs to.
+    internal ForeignLink? CurrentParentLink() =>
+        grid.CurrentColumn is { } c && grid.Columns.IndexOf(c) is var i and >= 0 && i < columns.Length
+            ? Outgoing().FirstOrDefault(l => l.ChildColumns.Contains(columns[i]))
+            : null;
+
+    internal string? ParentFilter(ForeignLink link, TableRow row) => LinkFilter(row, link.ChildColumns, link.ParentColumns);
+    internal string? ChildFilter(ForeignLink link, TableRow row) => LinkFilter(row, link.ParentColumns, link.ChildColumns);
+
+    /// The WHERE that finds, in the other table, the rows linked to this row by its saved values; null for a new row
+    /// or when a key value is NULL (nothing is linked then).
+    private string? LinkFilter(TableRow row, IReadOnlyList<string> here, IReadOnlyList<string> there)
+    {
+        if (row.Inserted) return null;
+        var parts = new List<string>();
+        for (int k = 0; k < here.Count; k++)
+        {
+            int i = Array.IndexOf(columns, here[k]);
+            if (i < 0 || row[i].Original is DBNull or byte[]) return null;
+            parts.Add(FilterIdentifier(there[k]) + " = " + FilterLiteral(row[i].Original, i));
+        }
+        return string.Join(" AND ", parts);
+    }
+
+    /// A column name as typed in the WHERE box: plain when the filter parser reads it as a name, quoted otherwise.
+    internal static string FilterIdentifier(string name) =>
+        TableSql.PlainIdentifier(name) ? name : "\"" + name.Replace("\"", "\"\"") + "\"";
+
+    /// Opens the parent table on the row the current cell's foreign key points at (Ctrl+B).
+    internal async Task OpenParent()
+    {
+        if (openRows == null || grid.SelectedItem is not TableRow row || CurrentParentLink() is not { } link) return;
+        if (ParentFilter(link, row) is { } condition) await openRows(link.Parent, condition);
+    }
+
+    /// Opens the child table on the rows that point at the current row.
+    internal async Task OpenChildren(ForeignLink link)
+    {
+        if (openRows == null || grid.SelectedItem is not TableRow row) return;
+        if (ChildFilter(link, row) is { } condition) await openRows(link.Child, condition);
+    }
+
+    /// Shows the first page of rows matching <paramref name="predicate"/>, as if it was typed in the WHERE box.
+    internal Task Show(string predicate, CancellationToken token) => ReadPage(0, predicate, sort, desc, token);
 
     internal void Revert()
     {

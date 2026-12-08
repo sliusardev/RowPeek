@@ -1105,17 +1105,25 @@ internal sealed partial class MainWindow : Window
     private TableName? ActiveTable(Session s) =>
         tabs.SelectedItem is TabItem { Tag: Document { Table: { } table } d } && d.Session == s ? table : null;
 
-    internal async Task OpenTable(Session s, TableName name)
+    /// Opens the table, or selects its open tab; with <paramref name="where"/> (foreign key navigation) shows the
+    /// rows matching it.
+    internal async Task OpenTable(Session s, TableName name, string? where = null)
     {
         if (s.Database is not { } db) return;
         foreach (var item in tabs.Items.OfType<TabItem>())
-            if (item.Tag is Document d && d.Session == s && Equals(d.Table, name)) { tabs.SelectedItem = item; return; }
+            if (item.Tag is Document d && d.Session == s && Equals(d.Table, name))
+            {
+                tabs.SelectedItem = item;
+                if (where != null && item.Content is DataPage open) await Work(s, token => open.Show(where, token));
+                return;
+            }
         await Work(s, async token =>
         {
-            var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name)) { Locked = s.Profile.IsReadOnly(name.Schema) };
+            var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenTable(s, t, w))
+                { Locked = s.Profile.IsReadOnly(name.Schema) };
             var tab = AddTab(s, name, page);
             page.IsEnabled = false;
-            try { await page.Load(0, token); }
+            try { await (where == null ? page.Load(0, token) : page.Show(where, token)); }
             catch { tabs.Items.Remove(tab); throw; }
         });
     }

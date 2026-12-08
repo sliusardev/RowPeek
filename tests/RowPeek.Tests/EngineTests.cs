@@ -1233,4 +1233,50 @@ public class EngineTests
         }
         finally { page.showValue.IsChecked = false; }
     }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Foreign_key_navigation_finds_parent_and_child_rows_on_composite_keys(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string parent = s.Table("batch"), child = s.Table("item"), self = s.Table("node");
+        s.Exec($"""
+            CREATE TABLE {parent}(code VARCHAR(10), n INT, label VARCHAR(20), PRIMARY KEY(code, n));
+            CREATE TABLE {child}(id INT PRIMARY KEY, batch_code VARCHAR(10), batch_n INT,
+              CONSTRAINT item_batch FOREIGN KEY (batch_code, batch_n) REFERENCES {parent}(code, n));
+            CREATE TABLE {self}(id INT PRIMARY KEY, up INT, FOREIGN KEY (up) REFERENCES {self}(id));
+            INSERT INTO {parent} VALUES ('it''s', 1, 'first'), ('it''s', 2, 'second'), ('b', 1, 'third');
+            INSERT INTO {child} VALUES (1, 'it''s', 2), (2, 'it''s', 2), (3, 'b', 1), (4, NULL, NULL);
+            """);
+        var links = await ForeignLinks.Load(s.Db, s.Profile, new TableName(Scratch, "item"), default);
+        var link = Assert.Single(links);
+        Assert.Equal(["batch_code", "batch_n"], link.ChildColumns);
+        Assert.Equal(["code", "n"], link.ParentColumns);
+        Assert.Equal(new TableName(Scratch, "batch"), link.Parent);
+        Assert.Equal(new TableName(Scratch, "item"), link.Child);
+        Assert.Equal("item_batch", Assert.Single(await ForeignLinks.Load(s.Db, s.Profile, new TableName(Scratch, "batch"), default)).Name);
+        var loop = Assert.Single(await ForeignLinks.Load(s.Db, s.Profile, new TableName(Scratch, "node"), default));
+        Assert.Equal(loop.Child, loop.Parent);
+
+        var items = await ui.Open(s.Profile, s.Db, Scratch, "item");
+        var rows = items.Rows();
+        items.Grid().SelectedItem = rows[0];
+        items.Grid().CurrentColumn = items.Grid().Columns[items.Column("batch_n")];
+        Assert.Equal("item_batch", items.CurrentParentLink()?.Name);
+        string? up = items.ParentFilter(link, rows[0]);
+        Assert.Equal("code = 'it''s' AND n = 2", up);
+        Assert.Null(items.ParentFilter(link, rows[3]));
+
+        var batches = await ui.Open(s.Profile, s.Db, Scratch, "batch");
+        await batches.Show(up!, default);
+        await ui.Idle();
+        Assert.Null(ui.Failure);
+        Assert.Equal(["second"], batches.Rows().Select(r => r[2].Text));
+
+        string? down = batches.ChildFilter(Assert.Single(batches.Incoming()), batches.Rows()[0]);
+        Assert.Equal("batch_code = 'it''s' AND batch_n = 2", down);
+        items = await ui.Open(s.Profile, s.Db, Scratch, "item");
+        await items.Show(down!, default);
+        await ui.Idle();
+        Assert.Equal([1, 2], items.Rows().Select(r => Convert.ToInt32(r[0].Original)));
+    }
 }

@@ -64,6 +64,10 @@ internal static class TableSql
         { "LOWER", "UPPER", "LENGTH", "CHAR_LENGTH", "TRIM", "LTRIM", "RTRIM", "COALESCE", "NULLIF", "ABS", "ROUND",
           "SUBSTR", "SUBSTRING", "REPLACE", "DATE", "YEAR", "MONTH", "DAY", "NOW" };
 
+    /// A column name the filter parser reads as a name without quotes.
+    public static bool PlainIdentifier(string name) =>
+        Regex.IsMatch(name, @"^[\p{L}_][\p{L}\p{N}_$]*$") && !Operators.Contains(name);
+
     public static string Predicate(DbCommand cmd, Profile profile, string input, string[] columns)
     {
         var words = new List<string>();

@@ -374,5 +374,8 @@
   "first {0:N0} bytes shown": "показано перші {0:N0} байт",
   "{0:N0} characters": "{0:N0} символів",
   "not valid JSON": "некоректний JSON",
-  "not applied: Ctrl+Enter applies, Esc reverts": "не застосовано: Ctrl+Enter застосує, Esc поверне"
+  "not applied: Ctrl+Enter applies, Esc reverts": "не застосовано: Ctrl+Enter застосує, Esc поверне",
+  "Go to row in {0}": "Перейти до рядка в {0}",
+  "Referencing rows": "Рядки, що посилаються сюди",
+  "{0} → {1} ({2}) · Ctrl+B opens the row": "{0} → {1} ({2}) · Ctrl+B відкриває рядок"
 }
