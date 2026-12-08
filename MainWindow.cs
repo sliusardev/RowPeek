@@ -49,6 +49,7 @@ internal sealed partial class MainWindow : Window
     private readonly Button addProfile = ButtonIcons.Tool("New connection", ButtonIcons.New);
     private readonly Button refreshTree = ButtonIcons.Tool("Refresh", ButtonIcons.Refresh);
     private readonly Button connectToggle = ButtonIcons.Tool("Connect", ButtonIcons.Connect);
+    internal readonly Button connectionSettings = ButtonIcons.Tool("Connection settings", ButtonIcons.Gear);
     private readonly Button console = ButtonIcons.Tool("Open SQL console", ButtonIcons.Terminal);
     internal Session? current;
 
@@ -60,8 +61,8 @@ internal sealed partial class MainWindow : Window
         ButtonIcons.Set(settingsButton, ButtonIcons.Settings);
         ButtonIcons.Set(backToWorkspace, ButtonIcons.Back);
         ButtonIcons.Set(cancel, ButtonIcons.Stop);
-        // Profile edit/delete live in the context menu (and F2/Delete) so they are not mistaken for table actions.
-        foreach (var tool in new Control[] { addProfile, ButtonIcons.Separator(), connectToggle, refreshTree, console })
+        // Deleting a profile lives in the context menu (and Delete) so it is not mistaken for a table action.
+        foreach (var tool in new Control[] { addProfile, ButtonIcons.Separator(), connectToggle, connectionSettings, refreshTree, console })
             explorerTools.Children.Add(tool);
         documents.Content = tabs;
         logPanel = new LogPanel(log);
@@ -91,6 +92,7 @@ internal sealed partial class MainWindow : Window
         treeHintAdd.Click += async (_, _) => await Edit(null);
         connectToggle.Click += async (_, _) => { if (current != null) await Toggle(current); };
         refreshTree.Click += async (_, _) => { if (current != null) await RefreshTree(current); };
+        connectionSettings.Click += async (_, _) => { if (current != null) await Edit(current); };
         console.Click += (_, _) => { if (current != null) NewConsole(current, ActiveTable(current)); };
         cancel.Click += (_, _) => current?.Operation?.Cancel();
 
@@ -1239,7 +1241,7 @@ internal sealed partial class MainWindow : Window
     {
         var s = current;
         bool open = s?.Database != null, idle = s is { Busy: false };
-        connectToggle.IsEnabled = idle;
+        connectToggle.IsEnabled = connectionSettings.IsEnabled = idle;
         ButtonIcons.Set(connectToggle, open ? ButtonIcons.Disconnect : ButtonIcons.Connect);
         connectToggle.Bind(ToolTip.TipProperty, Lang.Label(open ? "Disconnect" : "Connect"));
         refreshTree.IsEnabled = console.IsEnabled = open && idle;

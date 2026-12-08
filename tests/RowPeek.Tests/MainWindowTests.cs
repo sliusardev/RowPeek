@@ -131,13 +131,17 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
-    public void Explorer_toolbar_has_no_profile_edit_or_delete()
+    public void Explorer_toolbar_opens_connection_settings_but_does_not_delete()
     {
         var window = new MainWindow();
         var tips = window.FindControl<StackPanel>("explorerTools")!.Children.OfType<Button>().Select(b => ToolTip.GetTip(b)).ToList();
-        Assert.DoesNotContain(Lang.T("Connection settings…"), tips);
+        Assert.Contains(Lang.T("Connection settings"), tips);
         Assert.DoesNotContain(Lang.T("Delete profile"), tips);
         Assert.Contains(Lang.T("New connection"), tips);
+        Assert.False(window.connectionSettings.IsEnabled); // no connection selected
+        window.tree.SelectedItem = window.AddSession(FileDatabase()).Node;
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.True(window.connectionSettings.IsEnabled);
     }
 
     [AvaloniaFact]
