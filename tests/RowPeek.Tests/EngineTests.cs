@@ -252,6 +252,39 @@ public class EngineTests
         Assert.Empty(results.Columns);
     }
 
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task The_console_runs_unqualified_SQL_in_the_chosen_database(string engine)
+    {
+        using var s = Stock(engine); using var ui = new Ui();
+        // The profile names no default database (MySQL) / schema on the search path (PostgreSQL) for rowpeek_check.
+        var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, schemas: ["other", Scratch], schema: Scratch);
+        ui.Window.Content = page; await ui.Idle();
+        Assert.Equal(Scratch, page.Database);
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        var results = page.GetVisualDescendants().OfType<DataGrid>().Single();
+        editor.Text = "SELECT COUNT(*) AS n FROM stock";
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        Assert.Equal("n", ((TextBlock)results.Columns.Single().Header!).Text);
+
+        if (engine == "mysql")
+        {
+            // A USE in the script moves the picker; switching back is just picking again.
+            s.Exec("CREATE DATABASE IF NOT EXISTS rowpeek_other");
+            try
+            {
+                page.database.ItemsSource = new List<string> { "rowpeek_other", Scratch };
+                page.database.SelectedItem = Scratch;
+                editor.Text = "USE rowpeek_other; SELECT 1 AS x";
+                await ui.Click(run);
+                Assert.Null(ui.Failure);
+                Assert.Equal("rowpeek_other", page.Database);
+            }
+            finally { s.Exec("DROP DATABASE rowpeek_other"); }
+        }
+    }
+
     [EngineTheory, InlineData("mysql")]
     public async Task MyIsam_is_flagged_and_conflicts_are_caught_before_writing(string engine)
     {

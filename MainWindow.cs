@@ -392,7 +392,7 @@ internal sealed partial class MainWindow : Window
         }
         if (item.Tag is SchemaNode n)
         {
-            Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
+            Add("Open SQL console", () => { NewConsole(s, null, schema: n.Schema); return Task.CompletedTask; }, open && idle);
             bool writable = !s.Profile.IsReadOnly(n.Schema);
             Add("Search in this database", () => { SearchIn(n); return Task.CompletedTask; }, true);
             Add("Generate DDL to console", () => GenerateDdl(s, [], n.Schema), open && idle);
@@ -1077,10 +1077,20 @@ internal sealed partial class MainWindow : Window
         });
     }
 
-    internal void NewConsole(Session s, TableName? table, string? text = null)
+    /// A SQL console whose database picker starts on <paramref name="schema"/>, the table's database, or the one
+    /// selected in the tree.
+    internal void NewConsole(Session s, TableName? table, string? text = null, string? schema = null)
     {
         if (s.Database is not { } db || s.Busy) return;
-        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text));
+        var schemas = s.Node.Items.OfType<TreeViewItem>().Select(i => i.Tag).OfType<SchemaNode>().Select(n => n.Schema).ToList();
+        schema ??= table?.Schema ?? (tree.SelectedItem as TreeViewItem)?.Tag switch
+        {
+            SchemaNode n when n.Session == s => n.Schema,
+            TableNode t when t.Session == s => t.Table.Schema,
+            ColumnNode c when c.Session == s => c.Table.Schema,
+            _ => null
+        };
+        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text, schemas, schema));
     }
 
     /// "Generate DDL": a structure-only export of the tables (and, for a schema, its views and routines) on a job
@@ -1110,7 +1120,7 @@ internal sealed partial class MainWindow : Window
             }
             finally { File.Delete(file); }
         });
-        if (ddl != null) NewConsole(s, null, ddl);
+        if (ddl != null) NewConsole(s, null, ddl, schema ?? tables.FirstOrDefault()?.Schema);
     }
 
     /// The schema's tables emptied or dropped through the usual confirmation.

@@ -66,6 +66,30 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
+    public async Task Render_console_database_picker()
+    {
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+        Directory.CreateDirectory(dir);
+        var window = new MainWindow { Width = 1100, Height = 600 };
+        window.Show();
+        var s = window.AddSession(MainWindowTests.FileDatabase("local"));
+        await window.Connect(s);
+        // Shown as a MySQL server with several databases, opened from fit360.users.
+        var page = new ConsolePage(s.Profile with { Engine = Engine.MySQL }, s.Database!, new TableName("fit360", "users"), _ => Task.CompletedTask,
+            null, "SELECT * FROM users;", ["blog", "fit360", "shop"]);
+        window.tabs.Items.Add(new TabItem { Header = "console_1", Content = page });
+        window.tabs.SelectedIndex = window.tabs.Items.Count - 1;
+        Dispatcher.UIThread.RunJobs();
+        foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+        {
+            Application.Current!.RequestedThemeVariant = variant;
+            Capture(window).Save(Path.Combine(dir, $"console-database-{name}.png"));
+        }
+        Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void Render_table_structure()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");

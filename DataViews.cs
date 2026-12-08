@@ -116,8 +116,12 @@ internal sealed class ConsolePage : Grid
         "LIKE", "ILIKE", "BETWEEN", "EXISTS", "UNION", "WITH", "HAVING"
     ];
 
+    /// The database (MySQL) or schema (PostgreSQL) the console's SQL runs in; null leaves the connection's default.
+    internal readonly ComboBox database = new() { MinWidth = 150, MaxWidth = 260, VerticalAlignment = VerticalAlignment.Center, Classes = { "toolbarCombo" } };
+    internal string? Database => database.SelectedItem as string;
+
     public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null,
-        string? text = null)
+        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null)
     {
         this.profile = profile;
         this.db = db;
@@ -125,11 +129,24 @@ internal sealed class ConsolePage : Grid
         RowDefinitions = new RowDefinitions("Auto,*,Auto,*");
         var execute = ButtonIcons.Tool("Run SQL", ButtonIcons.Run);
         execute.Classes.Add("run");
-        var target = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(8, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis, [!TextBlock.TextProperty] = Lang.Live(() =>
-            activeTable == null
-                ? Lang.T("SQL target: connection {0}", profile.Name)
-                : Lang.T("SQL target: connection {0} · table {1}.{2}", profile.Name, activeTable.Schema, activeTable.Table)) };
+        // Where unqualified names resolve: a database picker (MySQL, PostgreSQL), or the connection for SQLite.
+        Control target;
+        if (profile.Engine != Engine.SQLite && schemas is { Count: > 0 })
+        {
+            database.ItemsSource = schemas;
+            database.SelectedItem = schemas.FirstOrDefault(x => x == (schema ?? activeTable?.Schema ?? NullIfEmpty(profile.Database)))
+                ?? (schemas.Count == 1 ? schemas[0] : null);
+            database.Bind(ComboBox.PlaceholderTextProperty, Lang.Label(profile.Engine == Engine.MySQL ? "Choose a database" : "Choose a schema"));
+            database.Bind(ToolTip.TipProperty, Lang.Label(profile.Engine == Engine.MySQL
+                ? "Unqualified table names in this console refer to this database"
+                : "Unqualified table names in this console refer to this schema (search_path)"));
+            var icon = ButtonIcons.Themed(ButtonIcons.Schema, "Icon.Schema", 14);
+            icon.Margin = new Thickness(10, 0, 6, 0);
+            target = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { icon, database } };
+        }
+        else
+            target = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(8, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis, [!TextBlock.TextProperty] = Lang.Live(() => Lang.T("SQL target: connection {0}", profile.Name)) };
         var message = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(10, 0) };
         completionStatus.Bind(TextBlock.TextProperty, Lang.Label("SQL hints: Ctrl+Space"));
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
@@ -195,6 +212,12 @@ internal sealed class ConsolePage : Grid
             var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
+                if (Database is { } chosen)
+                {
+                    using var use = db.CreateCommand();
+                    use.CommandText = UseStatement(profile, chosen);
+                    await use.ExecuteNonQueryAsync(token);
+                }
                 using var cmd = db.CreateCommand();
                 cmd.CommandText = sql;
                 using var reader = await cmd.ExecuteReaderAsync(token);
@@ -207,6 +230,8 @@ internal sealed class ConsolePage : Grid
                 } while (await reader.NextResultAsync(token));
                 if (shown == null) results.Clear();
                 int changed = Math.Max(0, reader.RecordsAffected);
+                await reader.DisposeAsync();
+                await FollowCurrentDatabase(token); // a USE in the script moves the picker along
                 op?.Statement(sql, clock.Elapsed, shown?.Count ?? changed);
                 op?.Finish(OperationState.Succeeded, shown == null ? Lang.T("Affected rows: {0}", changed) : Lang.T("Rows shown: {0}", shown.Value.Count));
                 message.Bind(TextBlock.TextProperty, Lang.Live(() =>
@@ -233,6 +258,22 @@ internal sealed class ConsolePage : Grid
             { e.Handled = true; await Execute(); }
         }, RoutingStrategies.Tunnel);
         left.Children.Add(message);
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    /// Makes the chosen database the default for the next statements of this console.
+    internal static string UseStatement(Profile p, string schema) => p.Engine == Engine.MySQL
+        ? $"USE {p.Quote(schema)}"
+        : schema == "public" ? "SET search_path TO public" : $"SET search_path TO {p.Quote(schema)}, public";
+
+    private async Task FollowCurrentDatabase(CancellationToken token)
+    {
+        if (database.ItemsSource is not IReadOnlyList<string> names) return;
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = profile.Engine == Engine.MySQL ? "SELECT DATABASE()" : "SELECT current_schema()";
+        if (await cmd.ExecuteScalarAsync(token) is string current && names.FirstOrDefault(n => n == current) is { } match && match != Database)
+            database.SelectedItem = match;
     }
 
     /// Loads identifiers once; if the session was busy the load is retried on the next completion request.

@@ -102,4 +102,36 @@ public class ConsolePageTests
         Assert.Contains(op.Entries(), e => e.Kind == LogKind.Error && e.Text.Contains("nope"));
         Assert.NotNull(ui.Failure);
     }
+
+    [Fact]
+    public void Choosing_a_database_is_USE_in_MySQL_and_search_path_in_PostgreSQL()
+    {
+        var my = new Profile(Guid.NewGuid(), "m", Engine.MySQL, "h", 3306, "u", "", false);
+        Assert.Equal("USE `fit360`", ConsolePage.UseStatement(my, "fit360"));
+        var pg = my with { Engine = Engine.PostgreSQL };
+        Assert.Equal("SET search_path TO \"sales\", public", ConsolePage.UseStatement(pg, "sales"));
+        Assert.Equal("SET search_path TO public", ConsolePage.UseStatement(pg, "public"));
+    }
+
+    [AvaloniaFact]
+    public void The_picker_starts_on_the_table_or_given_database_and_is_absent_for_SQLite()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var my = new Profile(Guid.NewGuid(), "m", Engine.MySQL, "h", 3306, "u", "", false);
+        var fromTable = new ConsolePage(my, db.Db, new TableName("fit360", "users"), ui.Work, schemas: ["blog", "fit360"]);
+        Assert.Equal("fit360", fromTable.Database);
+        var given = new ConsolePage(my, db.Db, null, ui.Work, schemas: ["blog", "fit360"], schema: "blog");
+        Assert.Equal("blog", given.Database);
+        var none = new ConsolePage(my, db.Db, null, ui.Work, schemas: ["blog", "fit360"]);
+        Assert.Null(none.Database); // nothing to go by: the placeholder asks to choose
+        var only = new ConsolePage(my, db.Db, null, ui.Work, schemas: ["fit360"]);
+        Assert.Equal("fit360", only.Database);
+        var profileDefault = new ConsolePage(my with { Database = "blog" }, db.Db, null, ui.Work, schemas: ["blog", "fit360"]);
+        Assert.Equal("blog", profileDefault.Database);
+        var sqlite = new ConsolePage(db.Profile, db.Db, null, ui.Work, schemas: ["main"]);
+        ui.Window.Content = sqlite;
+        ui.Window.UpdateLayout();
+        Assert.Null(sqlite.Database);
+        Assert.DoesNotContain(sqlite.database, sqlite.GetVisualDescendants());
+    }
 }

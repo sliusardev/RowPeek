@@ -297,5 +297,9 @@
   "Enter the SSH password.": "Введіть SSH-пароль.",
   "The SSH server's host key has changed (now {0}, expected {1}). If the server was reinstalled, clear the remembered key in the connection settings.": "Ключ SSH-сервера змінився (зараз {0}, очікувався {1}). Якщо сервер перевстановили, видаліть запам'ятований ключ у налаштуваннях підключення.",
   "Key passphrase · this session only": "Пароль ключа · лише на цей сеанс",
-  "SSH password · this session only": "SSH-пароль · лише на цей сеанс"
+  "SSH password · this session only": "SSH-пароль · лише на цей сеанс",
+  "Choose a database": "Виберіть базу",
+  "Choose a schema": "Виберіть схему",
+  "Unqualified table names in this console refer to this database": "Таблиці без назви бази в цій консолі беруться з цієї бази",
+  "Unqualified table names in this console refer to this schema (search_path)": "Таблиці без назви схеми в цій консолі беруться з цієї схеми (search_path)"
 }
