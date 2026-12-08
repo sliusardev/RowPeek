@@ -65,7 +65,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
   - **Fix:** Write to a `.tmp` file and move it into place on success.
 - [x] **14. After disconnecting, pooled connections to the closed tunnel port stay open** — `MainWindow.cs:866-871,883-889`.
   - **Fix:** Call `ClearPool` before `CloseTunnel`.
-- [ ] **15. Some settings writes are not guarded** — `MainWindow.cs:75-80`, `MainWindow.Search.cs:70-75`.
+- [x] **15. Some settings writes are not guarded** — `MainWindow.cs:75-80`, `MainWindow.Search.cs:70-75`.
   - **Problem:** `UiSettings` writes in UI events can crash the app on an IO error.
   - **Fix:** Wrap them in `try/catch`.
 - [ ] **16. Paging is unstable for tables without a primary key** — `DataPage.cs:273-277`.

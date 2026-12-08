@@ -62,11 +62,20 @@ internal static class UiSettings
 
     private static string Write(string file, string value)
     {
-        Directory.CreateDirectory(SettingsDirectory);
         string path = Path.Combine(SettingsDirectory, file);
         string temp = path + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(temp, value);
-        File.Move(temp, path, true);
+        try
+        {
+            Directory.CreateDirectory(SettingsDirectory);
+            try
+            {
+                File.WriteAllText(temp, value);
+                File.Move(temp, path, true);
+            }
+            finally { File.Delete(temp); }
+        }
+        catch (IOException) { /* keep the preference for this session */ }
+        catch (UnauthorizedAccessException) { /* keep the preference for this session */ }
         return value;
     }
 

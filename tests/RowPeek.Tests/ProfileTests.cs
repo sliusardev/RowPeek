@@ -94,6 +94,25 @@ public class StorageTests
         Assert.Contains("rowpeek-tests-", AppPaths.DataDirectory);
 
     [Fact]
+    public void Settings_remain_usable_when_writes_fail()
+    {
+        string path = Path.Combine(AppPaths.DataDirectory, "search-columns.txt");
+        bool previous = UiSettings.SearchColumns;
+        if (File.Exists(path)) File.Delete(path);
+        Directory.CreateDirectory(path);
+        try
+        {
+            UiSettings.SaveSearchColumns(!previous);
+            Assert.Equal(!previous, UiSettings.SearchColumns);
+        }
+        finally
+        {
+            Directory.Delete(path);
+            UiSettings.SaveSearchColumns(previous);
+        }
+    }
+
+    [Fact]
     public void Settings_normalise_unknown_values()
     {
         UiSettings.SaveTheme("neon");
