@@ -60,7 +60,8 @@ public class ObjectDialogTests
             [new DropTarget("a", new(true, 5)), new DropTarget("b", new(false, 0))], ["a"]);
         Assert.Equal("2", many.Expected);
         Assert.Null(many.option);
-        Assert.Equal(["DELETE FROM \"main\".\"a\"", "DELETE FROM \"main\".\"b\""], many.Statements);
+        Assert.Equal(["BEGIN", "PRAGMA defer_foreign_keys = ON", "DELETE FROM \"main\".\"a\"", "DELETE FROM \"main\".\"b\"", "COMMIT"],
+            many.Statements);
     }
 
     [AvaloniaFact]

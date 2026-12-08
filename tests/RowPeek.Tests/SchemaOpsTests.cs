@@ -93,4 +93,27 @@ public class SchemaOpsTests
         Assert.Equal(1, op.Errors);
         Assert.Equal("1", f.Scalar("SELECT count(*) FROM sqlite_schema WHERE name='audit'"));
     }
+
+    [Fact]
+    public async Task Sqlite_tables_linked_by_foreign_keys_are_emptied_and_dropped_together()
+    {
+        using var f = new Sqlite();
+        f.Exec("""
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id));
+            INSERT INTO parent VALUES (1); INSERT INTO child VALUES (1, 1);
+            """);
+        TableName[] both = [new("main", "parent"), new("main", "child")]; // parent first: the order that fails one by one
+        var op = new OperationLog().Start("clear", "fixture");
+        await SchemaOps.Execute(f.Db, SchemaOps.Truncate(f.Profile, both, false), op, default);
+        Assert.Equal("0", f.Scalar("SELECT count(*) FROM child"));
+        f.Exec("INSERT INTO parent VALUES (1); INSERT INTO child VALUES (1, 1)");
+        // A failure in the middle leaves every table as it was.
+        await Assert.ThrowsAnyAsync<Exception>(() => SchemaOps.Execute(f.Db,
+            SchemaOps.Truncate(f.Profile, [both[0], new("main", "missing")], false), op, default));
+        Assert.Equal("1", f.Scalar("SELECT count(*) FROM parent"));
+        await SchemaOps.Execute(f.Db, SchemaOps.DropTables(f.Profile, both, false), op, default);
+        Assert.Equal("0", f.Scalar("SELECT count(*) FROM sqlite_schema WHERE name IN ('parent', 'child')"));
+    }
 }

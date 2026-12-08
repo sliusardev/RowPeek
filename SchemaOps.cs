@@ -55,9 +55,11 @@ internal static class SchemaOps
         $"DROP TABLE {Name(p, t)}" + (cascade && p.Engine == Engine.PostgreSQL ? " CASCADE" : "");
 
     public const string MySqlKeysOff = "SET FOREIGN_KEY_CHECKS = 0", MySqlKeysOn = "SET FOREIGN_KEY_CHECKS = 1";
+    private const string SqliteBegin = "BEGIN", SqliteDeferKeys = "PRAGMA defer_foreign_keys = ON", SqliteCommit = "COMMIT";
 
     /// Several tables at once, so foreign keys between them do not get in the way: PostgreSQL lists them in one
-    /// statement; MySQL turns foreign key checks off around them (Execute turns them back on after a failure).
+    /// statement; MySQL turns foreign key checks off around them (Execute turns them back on after a failure);
+    /// SQLite defers the checks to the end of one transaction (Execute rolls it back after a failure).
     public static IReadOnlyList<string> DropTables(Profile p, IReadOnlyList<TableName> tables, bool cascade) =>
         Together(p, tables, t => DropTable(p, t, cascade),
             () => "DROP TABLE " + string.Join(", ", tables.Select(t => Name(p, t))) + (cascade ? " CASCADE" : ""));
@@ -72,7 +74,7 @@ internal static class SchemaOps
         {
             Engine.PostgreSQL => [all()],
             Engine.MySQL => [MySqlKeysOff, .. tables.Select(one), MySqlKeysOn],
-            _ => tables.Select(one).ToList()
+            _ => [SqliteBegin, SqliteDeferKeys, .. tables.Select(one), SqliteCommit]
         };
 
     public static string Truncate(Profile p, TableName t, bool restartIdentity) => p.Engine switch
@@ -120,6 +122,19 @@ internal static class SchemaOps
     public static async Task Execute(DbConnection db, IReadOnlyList<string> statements, LogOperation op, CancellationToken token)
     {
         try { await ExecuteAll(db, statements, op, token); }
+        catch when (statements.Count > 0 && statements[0] == SqliteBegin)
+        {
+            // Never leave the connection inside an open transaction.
+            try
+            {
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = "ROLLBACK";
+                await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+                op.Statement("ROLLBACK", TimeSpan.Zero, null);
+            }
+            catch { /* the original failure is the one to report */ }
+            throw;
+        }
         catch when (statements.Count > 0 && statements[0] == MySqlKeysOff)
         {
             // Never leave the session with foreign key checks off.
