@@ -71,7 +71,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [x] **16. Paging is unstable for tables without a primary key** — `DataPage.cs:273-277`.
   - **Problem:** With no sort column there is no `ORDER BY`, so on PostgreSQL rows can repeat or be skipped between pages.
   - **Fix:** Order by `ctid` (PostgreSQL), `rowid` (SQLite) or all columns.
-- [ ] **17. A page's CSV export does not match the database** — `DataPage.cs:549-550`.
+- [x] **17. A page's CSV export does not match the database** — `DataPage.cs:549-550`.
   - **Problem:** It writes unsaved edits and rows marked for deletion.
   - **Fix:** Export the original values and skip deleted rows.
 - [x] **18. The SSH tunnel has no keep-alive** — `SshTunnel.cs:215`.

@@ -556,17 +556,23 @@ internal sealed class DataPage : DockPanel
         await work(async _ => await WriteCsv(file));
     }
 
-    private async Task WriteCsv(IStorageFile file)
+    internal string PageCsv()
     {
         static string Escape(string? v) => v == null ? "" :
             v.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
         var text = new StringBuilder();
         text.AppendLine(string.Join(",", columns.Select(Escape)));
-        foreach (var row in rows.Where(r => !r.Inserted))
-            text.AppendLine(string.Join(",", row.Cells.Select(c => Escape(c.Original is DBNull ? null : c.Value))));
+        foreach (var row in rows.Where(r => !r.Inserted && !r.Deleted))
+            text.AppendLine(string.Join(",", row.Cells.Select((c, i) => Escape(c.Original is DBNull ? null : formats[i](c.Original)))));
+        return text.ToString();
+    }
+
+    private async Task WriteCsv(IStorageFile file)
+    {
+        string text = PageCsv();
         await using (var stream = await file.OpenWriteAsync())
         await using (var writer = new StreamWriter(stream, new UTF8Encoding(true)))
-            await writer.WriteAsync(text.ToString());
+            await writer.WriteAsync(text);
         notice = (Lang.T("Exported: {0}", file.Name), "Text.Success");
         UpdateState();
     }

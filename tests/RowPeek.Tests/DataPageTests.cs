@@ -23,6 +23,23 @@ public class DataPageTests
     }
 
     [AvaloniaFact]
+    public async Task Csv_uses_original_values_and_skips_staged_deletions()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        var rows = page.Rows();
+        int title = page.Column("title");
+        string original = rows[0][title].Display;
+        string deleted = rows[1][title].Display;
+        rows[0][title].Set("unsubmitted");
+        rows[1].Deleted = true;
+        string csv = page.PageCsv();
+        Assert.Contains(original, csv);
+        Assert.DoesNotContain("unsubmitted", csv);
+        Assert.DoesNotContain(deleted, csv);
+    }
+
+    [AvaloniaFact]
     public async Task Shows_page_position_and_total_rows()
     {
         using var db = new Sqlite(); using var ui = new Ui();
