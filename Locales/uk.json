@@ -337,5 +337,20 @@
   "{0} does not accept the value {1}.": "{0} не приймає значення {1}.",
   "Write {0} as key=value.": "Запишіть «{0}» як ключ=значення.",
   "{0} is marked read-only in RowPeek, so SQL that changes it is not run: {1}": "{0} позначено в RowPeek як лише для читання, тому SQL, що її змінює, не виконано: {1}",
-  "SQL that changes data is not run in this database; reading works as usual.": "SQL, що змінює дані, у цій базі не виконується; читати можна як зазвичай."
+  "SQL that changes data is not run in this database; reading works as usual.": "SQL, що змінює дані, у цій базі не виконується; читати можна як зазвичай.",
+  "Query history": "Історія запитів",
+  "Search queries": "Пошук у запитах",
+  "Insert into console": "Вставити в консоль",
+  "Close": "Закрити",
+  "Clear history…": "Очистити історію…",
+  "Clear history": "Очистити історію",
+  "All connections": "Усі підключення",
+  "Remove all {0:N0} queries from the history of every connection?": "Видалити всі запити ({0:N0}) з історії всіх підключень?",
+  "{0:N0} queries": "Запитів: {0:N0}",
+  "No queries yet. SQL you run in a console appears here.": "Запитів ще немає. Тут з'явиться SQL, який ви виконаєте в консолі.",
+  "No queries match the search.": "Жоден запит не відповідає пошуку.",
+  "Adds the query to the end of the console and selects it (Enter)": "Додає запит у кінець консолі й виділяє його (Enter)",
+  "Adds the query to the console and runs it (Ctrl+Enter)": "Додає запит у консоль і виконує його (Ctrl+Enter)",
+  "{0:0.0} s": "{0:0.0} с",
+  "{0} ms": "{0} мс"
 }

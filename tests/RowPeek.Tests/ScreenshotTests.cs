@@ -77,7 +77,7 @@ public class ScreenshotTests
         await window.Connect(s);
         // Shown as a MySQL server with several databases, opened from fit360.users; fit360 is marked read-only.
         var page = new ConsolePage(s.Profile with { Engine = Engine.MySQL, ReadOnlySchemas = ["fit360"] },s.Database!, new TableName("fit360", "users"), _ => Task.CompletedTask,
-            null, "SELECT * FROM users;", ["blog", "fit360", "shop"]);
+            null, "SELECT * FROM users;", ["blog", "fit360", "shop"], history: QueryHistoryTests.Fresh());
         window.tabs.Items.Add(new TabItem { Header = "console_1", Content = page });
         window.tabs.SelectedIndex = window.tabs.Items.Count - 1;
         Dispatcher.UIThread.RunJobs();
@@ -276,6 +276,8 @@ public class ScreenshotTests
         Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export");
         Shoot(Dialogs.ConfirmWindow(Lang.T("Disconnect"), "Close the connection to shop-production? Unsaved changes in 2 tabs will be lost.", "Disconnect", true), dir, "confirm");
         Shoot(Dialogs.PasswordWindow(ssh, "Access denied for user 'root'@'localhost' (using password: NO)"), dir, "password");
+        var history = SampleHistory(mysql, pg);
+        Shoot(new HistoryWindow(history, mysql), dir, "history");
         // Ukrainian labels are longer: they must still fit beside their fields.
         string language = Lang.Current;
         Lang.Save("uk");
@@ -286,8 +288,29 @@ public class ScreenshotTests
             ShootAdvanced(pg, dir, "profile-advanced-uk");
             Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export-uk");
             Shoot(new ImportDialog(mysql, ["blog", "shop"], "shop", tables).Window, dir, "import-uk");
+            var all = new HistoryWindow(history, mysql);
+            all.connection.SelectedIndex = 0;
+            Shoot(all, dir, "history-all-uk");
         }
         finally { Lang.Save(language); }
+    }
+
+    /// A few days of console runs on two connections, one of them failed and one stopped.
+    private static QueryHistory SampleHistory(Profile mysql, Profile pg)
+    {
+        var history = QueryHistoryTests.Fresh();
+        var now = DateTimeOffset.Now;
+        void Add(Profile p, string? db, string sql, int minutesAgo, long ms, long? rows, QueryOutcome outcome = QueryOutcome.Succeeded, string? error = null) =>
+            history.Add(new QueryRecord(now.AddMinutes(-minutesAgo), p.Id, p.Name, db, sql, ms, rows, outcome, error));
+        Add(pg, "public", "SELECT date_trunc('day', created_at) AS day, count(*) FROM orders GROUP BY 1 ORDER BY 1 DESC", 60 * 30, 412, 30);
+        Add(mysql, "shop", "UPDATE customers SET email = lower(email) WHERE email <> lower(email)", 60 * 26, 38, 17);
+        Add(mysql, "shop", "SELECT * FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE status = 'pending')", 95, 1840, 100,
+            QueryOutcome.Cancelled);
+        Add(pg, "public", "SELECT pg_size_pretty(pg_total_relation_size('events'))", 40, 6, 1);
+        Add(mysql, "shop", "SELECT c.name, SUM(o.total) AS spent\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nGROUP BY c.name\nORDER BY spent DESC\nLIMIT 20", 12, 74, 20);
+        Add(mysql, "shop", "SELECT * FROM order_item", 3, 2, null, QueryOutcome.Failed, "Table 'shop.order_item' doesn't exist");
+        Add(mysql, "shop", "SELECT id, status, total FROM orders ORDER BY created_at DESC", 1, 9, 100);
+        return history;
     }
 
     /// The connection dialog scrolled to its Advanced part, with one driver parameter the driver does not know.

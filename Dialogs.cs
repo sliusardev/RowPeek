@@ -31,17 +31,8 @@ internal static class Dialogs
         window.ShowInTaskbar = false;
         window.MaxHeight = 820;
         window.Res(Window.BackgroundProperty, "Bg.Panel").Res(Window.ForegroundProperty, "Text.Primary");
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var action in actions) buttons.Children.Add(action);
-        var bar = new DockPanel { LastChildFill = false };
-        DockPanel.SetDock(buttons, Dock.Right);
-        bar.Children.Add(buttons);
-        if (leading != null) { DockPanel.SetDock(leading, Dock.Left); bar.Children.Add(leading); }
-        var footer = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 12), Child = bar }
-            .Res(Border.BackgroundProperty, "Bg.Footer").Res(Border.BorderBrushProperty, "Border.Divider");
         var root = new DockPanel();
-        DockPanel.SetDock(footer, Dock.Bottom);
-        root.Children.Add(footer);
+        root.Children.Add(Footer(leading, actions));
         root.Children.Add(new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
@@ -55,6 +46,21 @@ internal static class Dialogs
             if (window.Screens.ScreenFromWindow(window) is { } screen)
                 window.MaxHeight = Math.Min(window.MaxHeight, screen.WorkingArea.Height / screen.Scaling - 48);
         };
+    }
+
+    /// The dialog footer, docked to the bottom: leading controls on its left, the actions on its right.
+    internal static Border Footer(Control? leading, params Button[] actions)
+    {
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (var action in actions) buttons.Children.Add(action);
+        var bar = new DockPanel { LastChildFill = false };
+        DockPanel.SetDock(buttons, Dock.Right);
+        bar.Children.Add(buttons);
+        if (leading != null) { DockPanel.SetDock(leading, Dock.Left); bar.Children.Add(leading); }
+        var footer = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 12), Child = bar }
+            .Res(Border.BackgroundProperty, "Bg.Footer").Res(Border.BorderBrushProperty, "Border.Divider");
+        DockPanel.SetDock(footer, Dock.Bottom);
+        return footer;
     }
 
     /// A label above its field, kept close to it; groups of these are spaced further apart by their parent.

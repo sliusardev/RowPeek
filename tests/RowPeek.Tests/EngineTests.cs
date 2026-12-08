@@ -1148,4 +1148,29 @@ public class EngineTests
         await ui.Click(run);
         Assert.Null(ui.Failure);
     }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task The_console_history_keeps_the_database_and_runs_there_again(string engine)
+    {
+        using var s = Stock(engine); using var ui = new Ui();
+        var history = QueryHistoryTests.Fresh();
+        var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, schemas: ["other", Scratch], schema: Scratch, history: history);
+        ui.Window.Content = page; await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        editor.Text = "SELECT COUNT(*) AS n FROM stock";
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        var r = Assert.Single(history.Load());
+        Assert.Equal(Scratch, r.Database);
+        Assert.Equal(s.Profile.Id, r.ConnectionId);
+        Assert.Equal(1, r.Rows);
+
+        page.database.SelectedItem = "other";
+        await page.UseHistory(new HistoryChoice(r, true));
+        await ui.Idle();
+        Assert.Null(ui.Failure);
+        Assert.Equal(Scratch, page.Database);
+        Assert.Equal(2, history.Load().Count);
+    }
 }

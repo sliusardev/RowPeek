@@ -133,7 +133,7 @@ internal sealed class ConsolePage : Grid
     internal string? Database => database.SelectedItem as string;
 
     public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null,
-        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null)
+        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null)
     {
         this.profile = profile;
         this.db = db;
@@ -141,6 +141,9 @@ internal sealed class ConsolePage : Grid
         RowDefinitions = new RowDefinitions("Auto,*,Auto,*");
         var execute = ButtonIcons.Tool("Run SQL", ButtonIcons.Run);
         execute.Classes.Add("run");
+        var showHistory = ButtonIcons.Tool("Query history", ButtonIcons.History);
+        showHistory.Classes.Add("history");
+        showHistory.IsVisible = history != null;
         // Where unqualified names resolve: a database picker (MySQL, PostgreSQL), or the connection for SQLite.
         Control target;
         if (profile.Engine != Engine.SQLite && schemas is { Count: > 0 })
@@ -172,24 +175,11 @@ internal sealed class ConsolePage : Grid
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { execute, ButtonIcons.Separator(), target, lockedBadge } };
+            Children = { execute, showHistory, ButtonIcons.Separator(), target, lockedBadge } };
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
-        var editor = new TextEditor { Text = text ?? "SELECT 1 AS result;", ShowLineNumbers = true, FontSize = 14,
+        var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
-        editor.Res(TextEditor.BackgroundProperty, "Bg.Editor").Res(TextEditor.ForegroundProperty, "Text.Primary")
-            .Res(TextEditor.LineNumbersForegroundProperty, "Text.Muted");
-        using (var syntax = typeof(ConsolePage).Assembly.GetManifestResourceStream("RowPeek.Sql.xshd")!)
-        using (var xml = XmlReader.Create(syntax))
-            editor.SyntaxHighlighting = HighlightingLoader.Load(xml, HighlightingManager.Instance);
-        void ApplySyntaxColors()
-        {
-            foreach (var name in new[] { "Keyword", "Literal", "Numeric", "Comment" })
-                if (editor.SyntaxHighlighting.GetNamedColor(name) is { } color)
-                    color.Foreground = new SimpleHighlightingBrush(AppTheme.ColorOf(this, "Syntax." + name));
-            editor.TextArea.TextView.Redraw();
-        }
-        AttachedToVisualTree += (_, _) => ApplySyntaxColors();
-        ActualThemeVariantChanged += (_, _) => ApplySyntaxColors();
+        UseSqlColors(editor);
         editor.TextArea.TextEntered += (_, e) =>
         {
             if (string.IsNullOrEmpty(e.Text)) return;
@@ -229,7 +219,11 @@ internal sealed class ConsolePage : Grid
         {
             string sql = string.IsNullOrEmpty(editor.SelectedText) ? editor.Text : editor.SelectedText;
             var op = log?.Start(Lang.T("SQL console"), profile.Name);
+            var started = DateTimeOffset.Now;
+            string? at = Database;
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            void Remember(QueryOutcome outcome, long? rows, string? error = null) =>
+                history?.Add(new QueryRecord(started, profile.Id, profile.Name, at, sql, clock.ElapsedMilliseconds, rows, outcome, error));
             // The connection's query timeout stops a run the same way the Stop button does.
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
             if (profile.QueryTimeout > 0) limit.CancelAfter(TimeSpan.FromSeconds(profile.QueryTimeout));
@@ -286,6 +280,7 @@ internal sealed class ConsolePage : Grid
                 if (shown == null) results.Clear();
                 await FollowCurrentDatabase(token); // a USE in the script moves the picker along
                 op?.Statement(sql, clock.Elapsed, shown?.Count ?? changed);
+                Remember(QueryOutcome.Succeeded, shown?.Count ?? changed);
                 op?.Finish(OperationState.Succeeded, shown == null ? Lang.T("Affected rows: {0}", changed) : Lang.T("Rows shown: {0}", shown.Value.Count));
                 message.Bind(TextBlock.TextProperty, Lang.Live(() =>
                 {
@@ -303,15 +298,45 @@ internal sealed class ConsolePage : Grid
                     string timedOut = Lang.T("The query was stopped after {0} s, the query timeout of this connection.", profile.QueryTimeout);
                     op?.Error(timedOut, sql);
                     op?.Finish(OperationState.Failed, timedOut);
+                    Remember(QueryOutcome.Failed, null, timedOut);
                     throw new TimeoutException(timedOut, ex);
                 }
                 bool cancelled = stop.IsCancellationRequested || ex is OperationCanceledException;
                 if (!cancelled) op?.Error(ex.Message, sql);
                 op?.Finish(cancelled ? OperationState.Cancelled : OperationState.Failed, cancelled ? Lang.T("Cancelled") : ex.Message);
+                Remember(cancelled ? QueryOutcome.Cancelled : QueryOutcome.Failed, null, cancelled ? null : ex.Message);
                 throw;
             }
         });
         execute.Click += async (_, _) => await Execute();
+        // A run from the history goes to the end of the console, selected, so Run executes just it; the console's
+        // own text stays (Ctrl+Z takes the insert back). The run's database is picked again on the same connection.
+        UseHistory = async choice =>
+        {
+            var r = choice.Record;
+            if (r.ConnectionId == profile.Id && r.Database is { } d && database.ItemsSource is IReadOnlyList<string> names && names.Contains(d))
+                database.SelectedItem = d;
+            string body = r.Sql.Trim();
+            var doc = editor.Document;
+            if (string.IsNullOrWhiteSpace(doc.Text) || doc.Text == StarterSql) doc.Text = body;
+            else doc.Insert(doc.TextLength, (doc.Text.EndsWith('\n') ? "\n" : "\n\n") + body);
+            int start = doc.TextLength - body.Length;
+            editor.Select(start, body.Length);
+            editor.TextArea.Caret.Offset = doc.TextLength;
+            editor.ScrollTo(doc.GetLineByOffset(start).LineNumber, 1);
+            editor.Focus();
+            if (choice.Run) await Execute();
+        };
+        showHistory.Click += async (_, _) =>
+        {
+            if (history == null || TopLevel.GetTopLevel(this) is not Window owner) return;
+            OpenHistory = new HistoryWindow(history, profile);
+            try
+            {
+                if (await OpenHistory.ShowDialog<HistoryChoice?>(owner) is { } choice) await UseHistory(choice);
+            }
+            finally { OpenHistory = null; }
+        };
         AddHandler(KeyDownEvent, async (_, e) =>
         {
             if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
@@ -319,6 +344,32 @@ internal sealed class ConsolePage : Grid
         }, RoutingStrategies.Tunnel);
         left.Children.Add(message);
     }
+
+    /// SQL highlighting in the theme's colours, for the console and any other SQL view.
+    internal static void UseSqlColors(TextEditor editor)
+    {
+        editor.Res(TextEditor.BackgroundProperty, "Bg.Editor").Res(TextEditor.ForegroundProperty, "Text.Primary")
+            .Res(TextEditor.LineNumbersForegroundProperty, "Text.Muted");
+        using (var syntax = typeof(ConsolePage).Assembly.GetManifestResourceStream("RowPeek.Sql.xshd")!)
+        using (var xml = XmlReader.Create(syntax))
+            editor.SyntaxHighlighting = HighlightingLoader.Load(xml, HighlightingManager.Instance);
+        void Apply()
+        {
+            foreach (var name in new[] { "Keyword", "Literal", "Numeric", "Comment" })
+                if (editor.SyntaxHighlighting.GetNamedColor(name) is { } color)
+                    color.Foreground = new SimpleHighlightingBrush(AppTheme.ColorOf(editor, "Syntax." + name));
+            editor.TextArea.TextView.Redraw();
+        }
+        editor.AttachedToVisualTree += (_, _) => Apply();
+        editor.ActualThemeVariantChanged += (_, _) => Apply();
+    }
+
+    /// What a new, empty console starts with.
+    internal const string StarterSql = "SELECT 1 AS result;";
+    /// Puts a run from the history into this console (and runs it when asked).
+    internal Func<HistoryChoice, Task> UseHistory { get; }
+    /// The history window while it is open, for tests.
+    internal HistoryWindow? OpenHistory { get; private set; }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
