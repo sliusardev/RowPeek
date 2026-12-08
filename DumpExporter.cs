@@ -41,7 +41,7 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
     public async Task<IReadOnlyList<string>> Run(string target, ExportOptions o, CancellationToken token)
     {
         options = o;
-        var written = new List<string>();
+        var files = new List<(string Temp, string Target)>();
         Output? open = null;
         clock.Restart();
         reported = TimeSpan.Zero;
@@ -50,20 +50,22 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
         tablesTotal = o.Tables.Count;
         try
         {
-            await Export(target, written, out_ => open = out_, token);
+            await Export(target, files, out_ => open = out_, token);
+            token.ThrowIfCancellationRequested();
+            foreach (var file in files) File.Move(file.Temp, file.Target, overwrite: true);
         }
         catch
         {
             try { open?.Dispose(); } catch { /* the original error is the one to report */ }
-            foreach (string file in written)
-                try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            foreach (var file in files)
+                try { File.Delete(file.Temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             throw;
         }
         op.Report(1, Lang.T("{0:N0} tables · {1:N0} rows · {2}", tablesDone, rows, Size(closedBytes)));
-        return written;
+        return files.Select(f => f.Target).ToList();
     }
 
-    private async Task Export(string target, List<string> written, Action<Output?> opened, CancellationToken token)
+    private async Task Export(string target, List<(string Temp, string Target)> files, Action<Output?> opened, CancellationToken token)
     {
         var comparer = SchemaOps.SchemaComparer(engine);
         if (engine == Engine.SQLite)
@@ -101,10 +103,11 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
 
         Output Open(string path)
         {
-            written.Add(path);
-            var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16);
+            string temp = Path.Combine(Path.GetDirectoryName(path) ?? "", Guid.NewGuid().ToString("N") + ".tmp");
+            var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16);
+            files.Add((temp, path));
             Stream stream = o.Compress ? new GZipStream(file, CompressionLevel.Fastest) : file;
-            var output = new Output(path, file, new StreamWriter(stream, new UTF8Encoding(false), 1 << 20) { NewLine = "\n" });
+            var output = new Output(temp, file, new StreamWriter(stream, new UTF8Encoding(false), 1 << 20) { NewLine = "\n" });
             currentFile = file;
             opened(output);
             Prologue(output.Writer);

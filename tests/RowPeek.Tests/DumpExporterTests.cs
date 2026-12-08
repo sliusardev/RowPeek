@@ -206,6 +206,18 @@ public class DumpExporterTests : IDisposable
     }
 
     [Fact]
+    public async Task Stop_preserves_an_existing_export()
+    {
+        string file = Path.Combine(dir, "existing.sql");
+        File.WriteAllText(file, "previous export");
+        using var cts = new CancellationTokenSource();
+        var exporter = new DumpExporter(source, db, Op()) { AfterRow = n => cts.Cancel() };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => exporter.Run(file, new ExportOptions(All), cts.Token));
+        Assert.Equal("previous export", File.ReadAllText(file));
+        Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+    }
+
+    [Fact]
     public async Task Stop_deletes_partial_files()
     {
         string file = Path.Combine(dir, "stop.sql");

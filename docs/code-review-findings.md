@@ -61,7 +61,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [x] **12. The 30-second command timeout cuts off long console and grid commands** — `Profile.cs:67,88`.
   - **Problem:** A console `CREATE INDEX` or a large `UPDATE` is killed after 30 s.
   - **Fix:** Use `CommandTimeout = 0` on console commands and rely on Stop.
-- [ ] **13. Cancelling an export over an existing file destroys the old file** — `DumpExporter.cs:252,205-206`.
+- [x] **13. Cancelling an export over an existing file destroys the old file** — `DumpExporter.cs:252,205-206`.
   - **Fix:** Write to a `.tmp` file and move it into place on success.
 - [ ] **14. After disconnecting, pooled connections to the closed tunnel port stay open** — `MainWindow.cs:866-871,883-889`.
   - **Fix:** Call `ClearPool` before `CloseTunnel`.
