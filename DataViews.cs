@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
@@ -20,7 +21,8 @@ using NpgsqlTypes;
 namespace RowPeek;
 
 /// One result set read for the console grid.
-internal sealed record ResultSet(string[] Names, bool[] Numeric, List<string?[]> Rows, bool More);
+/// Rows hold the grid's text; Values the values as read (null for NULL), which exports write.
+internal sealed record ResultSet(string[] Names, bool[] Numeric, List<string?[]> Rows, bool More, List<object?[]> Values, Func<object, string>[] Formats);
 
 internal sealed class ResultGrid : DataGrid
 {
@@ -38,7 +40,39 @@ internal sealed class ResultGrid : DataGrid
         SelectionMode = DataGridSelectionMode.Extended;
         BorderThickness = new Thickness(0);
         FontFamily = DataPage.Mono;
+        ClipboardCopyMode = DataGridClipboardCopyMode.None;
         ApplyDensity();
+        var copy = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Copy"), InputGesture = new KeyGesture(Key.C, KeyModifiers.Control) };
+        var withHeaders = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Copy with headers") };
+        var markdown = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Copy as Markdown") };
+        copy.Click += async (_, _) => await Copy(SelectedText(false));
+        withHeaders.Click += async (_, _) => await Copy(SelectedText(true));
+        markdown.Click += async (_, _) => await Copy(SelectedMarkdown());
+        ContextMenu = new ContextMenu { Items = { copy, withHeaders, markdown } };
+        ContextMenu.Opening += (_, _) => { foreach (var item in new[] { copy, withHeaders, markdown }) item.IsEnabled = SelectedItems.Count > 0; };
+        KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; await Copy(SelectedText(false)); }
+        };
+    }
+
+    /// The result set on show; copying reads its rows.
+    internal ResultSet? Shown { get; private set; }
+
+    private List<string?[]> SelectedRows() => Shown == null ? [] :
+        SelectedItems.OfType<string?[]>().Select(r => (Row: r, Index: Shown.Rows.IndexOf(r))).Where(x => x.Index >= 0)
+            .OrderBy(x => x.Index).Select(x => x.Row).ToList();
+
+    /// The selected rows as TSV for Excel, in grid order; null when nothing is selected.
+    internal string? SelectedText(bool headers) =>
+        SelectedRows() is { Count: > 0 } rows ? ResultExport.Tsv(Shown!.Names, rows, headers) : null;
+
+    internal string? SelectedMarkdown() =>
+        SelectedRows() is { Count: > 0 } rows ? ResultExport.Markdown(Shown!.Names, rows) : null;
+
+    private async Task Copy(string? text)
+    {
+        if (text != null && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
     }
 
     public void ApplyDensity()
@@ -59,26 +93,35 @@ internal sealed class ResultGrid : DataGrid
     {
         Columns.Clear();
         ItemsSource = null;
+        Shown = null;
     }
 
-    /// The first 100 rows of the reader's current result set, as text; touches no control, so it may run off the UI thread.
-    public static async Task<ResultSet> Read(DbDataReader reader, CancellationToken token)
+    /// The first rows of the reader's current result set (100 for the grid); touches no control, so it may run off the UI thread.
+    /// Without display only the values are kept, for an export of the whole result.
+    public static async Task<ResultSet> Read(DbDataReader reader, CancellationToken token, int limit = 100, bool display = true)
     {
         var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
         var formats = Enumerable.Range(0, names.Length).Select(i => TableSql.FormatterFor(reader.GetDataTypeName(i))).ToArray();
         var numeric = Enumerable.Range(0, names.Length).Select(i => TableSql.IsNumeric(reader.GetFieldType(i))).ToArray();
         var rows = new List<string?[]>();
-        while (rows.Count < 100 && await reader.ReadAsync(token))
-            rows.Add(Enumerable.Range(0, names.Length).Select(i => reader.IsDBNull(i) ? null : formats[i](TableSql.ReadCell(reader, i))).ToArray());
-        bool more = rows.Count == 100 && await reader.ReadAsync(token);
-        return new ResultSet(names, numeric, rows, more);
+        var values = new List<object?[]>();
+        while (values.Count < limit && await reader.ReadAsync(token))
+        {
+            var row = new object?[names.Length];
+            for (int i = 0; i < row.Length; i++) row[i] = reader.IsDBNull(i) ? null : TableSql.ReadCell(reader, i);
+            values.Add(row);
+            if (display) rows.Add(row.Select((v, i) => v == null ? null : formats[i](v)).ToArray());
+        }
+        bool more = values.Count == limit && await reader.ReadAsync(token);
+        return new ResultSet(names, numeric, rows, more, values, formats);
     }
 
     public async Task<(int Count, bool More)> Display(DbDataReader reader, CancellationToken token) => Show(await Read(reader, token));
 
     public (int Count, bool More) Show(ResultSet set)
     {
-        var (names, numeric, rows, more) = set;
+        var (names, numeric, rows, more, _, _) = set;
+        Shown = set;
         Columns.Clear();
         for (int i = 0; i < names.Length; i++)
         {
@@ -144,6 +187,9 @@ internal sealed class ConsolePage : Grid
         var showHistory = ButtonIcons.Tool("Query history", ButtonIcons.History);
         showHistory.Classes.Add("history");
         showHistory.IsVisible = history != null;
+        var export = ButtonIcons.Tool("Export result", ButtonIcons.Export);
+        export.Classes.Add("export");
+        export.IsEnabled = false;
         // Where unqualified names resolve: a database picker (MySQL, PostgreSQL), or the connection for SQLite.
         Control target;
         if (profile.Engine != Engine.SQLite && schemas is { Count: > 0 })
@@ -175,7 +221,7 @@ internal sealed class ConsolePage : Grid
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { execute, showHistory, ButtonIcons.Separator(), target, lockedBadge } };
+            Children = { execute, showHistory, export, ButtonIcons.Separator(), target, lockedBadge } };
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
@@ -206,7 +252,6 @@ internal sealed class ConsolePage : Grid
         split.Res(GridSplitter.BackgroundProperty, "Border.Divider");
         SetRow(split, 2);
         Children.Add(split);
-        var results = new ResultGrid();
         results.NumberRows(() => 0);
         void ApplyDensity() => results.ApplyDensity();
         AttachedToVisualTree += (_, _) => { UiSettings.Changed += ApplyDensity; ApplyDensity(); };
@@ -252,16 +297,7 @@ internal sealed class ConsolePage : Grid
                     await use.ExecuteNonQueryAsync(token);
                 }
                 using var cmd = db.CreateCommand();
-                cmd.CommandText = sql;
-                if (profile.Engine == Engine.MySQL && sql.Contains("DELIMITER", StringComparison.OrdinalIgnoreCase))
-                {
-                    using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(sql));
-                    using var script = new SqlScriptReader(stream, Engine.MySQL);
-                    var batch = new System.Text.StringBuilder();
-                    while (await script.NextAsync(token) is { } statement)
-                        batch.Append(statement.Text).AppendLine(";");
-                    cmd.CommandText = batch.ToString();
-                }
+                cmd.CommandText = await CommandText(profile, sql, token);
                 // Show the last result set that returns columns; statements without columns only add to the affected count.
                 var (last, sets, changed) = await DbWork.Run(db, async () =>
                 {
@@ -280,6 +316,8 @@ internal sealed class ConsolePage : Grid
                 token.ThrowIfCancellationRequested();
                 (int Count, bool More)? shown = last == null ? null : results.Show(last);
                 if (shown == null) results.Clear();
+                lastRun = shown == null ? null : (sql, Database);
+                export.IsEnabled = shown != null;
                 await FollowCurrentDatabase(token); // a USE in the script moves the picker along
                 op?.Statement(sql, clock.Elapsed, shown?.Count ?? changed);
                 Remember(QueryOutcome.Succeeded, shown?.Count ?? changed);
@@ -345,6 +383,111 @@ internal sealed class ConsolePage : Grid
             { e.Handled = true; await Execute(); }
         }, RoutingStrategies.Tunnel);
         left.Children.Add(message);
+        export.Click += (_, _) =>
+        {
+            var menu = new ContextMenu { Placement = Avalonia.Controls.PlacementMode.BottomEdgeAlignedLeft };
+            foreach (var (format, label) in new[] { (ExportFormat.Csv, "CSV"), (ExportFormat.Json, "JSON"), (ExportFormat.Insert, "SQL INSERT") })
+            {
+                var item = new MenuItem { Header = label };
+                item.Click += async (_, _) => await Export(format);
+                menu.Items.Add(item);
+            }
+            menu.Open(export);
+        };
+
+        async Task Export(ExportFormat format)
+        {
+            if (lastRun is not { } run || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
+            IStorageFile? file;
+            try
+            {
+                file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = Lang.T("Export result"), SuggestedFileName = ResultExport.FileName(run.Sql, profile, format),
+                    DefaultExtension = ResultExport.Extension(format),
+                    FileTypeChoices = [new FilePickerFileType(format == ExportFormat.Insert ? "SQL" : format.ToString().ToUpperInvariant())
+                        { Patterns = ["*." + ResultExport.Extension(format)] }]
+                });
+            }
+            catch (Exception ex) { await work(_ => Task.FromException(ex)); return; }
+            if (file == null) return;
+            await work(async token =>
+            {
+                if (await ExportText(format, token) is not { } done) return;
+                await using (var stream = await file.OpenWriteAsync())
+                await using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(format == ExportFormat.Csv))) // a BOM lets Excel read UTF-8 CSV
+                    await writer.WriteAsync(done.Text);
+                ShowExported(file.Name, done);
+            });
+        }
+        void ShowExported(string name, ExportDone done)
+        {
+            message.Bind(TextBlock.TextProperty, Lang.Live(() => Lang.T("Exported: {0}", name) + " · " + Lang.T("rows: {0}", done.Rows)
+                + (done.Whole ? "" : Lang.T(" · only the rows shown: the SQL changes data, so it was not run again"))));
+        }
+        Exported = ShowExported;
+    }
+
+    internal readonly ResultGrid results = new();
+    /// The SQL and database of the result on show, which an export runs again to get every row.
+    private (string Sql, string? Database)? lastRun;
+    /// Tells the status line about a finished export; for tests.
+    internal Action<string, ExportDone>? Exported { get; private set; }
+
+    internal sealed record ExportDone(string Text, int Rows, bool Whole);
+
+    /// The result on show in a format. A result cut at 100 rows is read again whole when its SQL only reads;
+    /// SQL that changes data is not run twice, so then only the rows shown are written.
+    internal async Task<ExportDone?> ExportText(ExportFormat format, CancellationToken token)
+    {
+        if (results.Shown is not { } set || lastRun is not { } run) return null;
+        bool whole = !set.More;
+        if (set.More && !await Changes(profile, run.Sql, token))
+        {
+            if (run.Database is { } chosen)
+            {
+                using var use = db.CreateCommand();
+                use.CommandText = UseStatement(profile, chosen);
+                await DbWork.Run(db, () => use.ExecuteNonQueryAsync(token), token);
+            }
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = await CommandText(profile, run.Sql, token);
+            var all = await DbWork.Run(db, async () =>
+            {
+                using var reader = await cmd.ExecuteReaderAsync(token);
+                ResultSet? found = null;
+                do
+                {
+                    if (reader.FieldCount > 0) found = await ResultGrid.Read(reader, token, int.MaxValue, display: false);
+                } while (await reader.NextResultAsync(token));
+                return found;
+            }, token);
+            if (all != null) { set = all; whole = true; }
+        }
+        return new ExportDone(ResultExport.Write(format, set, profile, run.Sql), set.Values.Count, whole);
+    }
+
+    /// Whether any statement of the SQL may change data, by ConsoleGuard's judgement.
+    private static async Task<bool> Changes(Profile profile, string sql, CancellationToken token)
+    {
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(sql));
+        using var script = new SqlScriptReader(stream, profile.Engine);
+        while (await script.NextAsync(token) is { } statement)
+            if (statement.Kind == SqlStatementKind.Copy
+                || statement.Kind == SqlStatementKind.Sql && ConsoleGuard.Changes(statement.Text, profile.Engine)) return true;
+        return false;
+    }
+
+    /// The command text the console runs: MySQL DELIMITER blocks become one batch of statements.
+    private static async Task<string> CommandText(Profile profile, string sql, CancellationToken token)
+    {
+        if (profile.Engine != Engine.MySQL || !sql.Contains("DELIMITER", StringComparison.OrdinalIgnoreCase)) return sql;
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(sql));
+        using var script = new SqlScriptReader(stream, Engine.MySQL);
+        var batch = new System.Text.StringBuilder();
+        while (await script.NextAsync(token) is { } statement)
+            batch.Append(statement.Text).AppendLine(";");
+        return batch.ToString();
     }
 
     /// SQL highlighting in the theme's colours, for the console and any other SQL view.

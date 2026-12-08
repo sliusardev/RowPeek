@@ -354,5 +354,11 @@
   "{0:0.0} s": "{0:0.0} с",
   "{0} ms": "{0} мс",
   "Do not keep query history": "Не зберігати історію запитів",
-  "Console SQL of this connection is not written to the query history, for production data or SQL with passwords.": "SQL з консолі цього підключення не записується в історію запитів; для продакшн-даних або SQL з паролями."
+  "Console SQL of this connection is not written to the query history, for production data or SQL with passwords.": "SQL з консолі цього підключення не записується в історію запитів; для продакшн-даних або SQL з паролями.",
+  "Export result": "Експортувати результат",
+  "rows: {0}": "рядків: {0}",
+  " · only the rows shown: the SQL changes data, so it was not run again": " · лише показані рядки: SQL змінює дані, тому не запускався вдруге",
+  "Copy": "Копіювати",
+  "Copy with headers": "Копіювати із заголовками",
+  "Copy as Markdown": "Копіювати як Markdown"
 }

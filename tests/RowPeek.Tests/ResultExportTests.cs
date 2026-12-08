@@ -1,0 +1,151 @@
+using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using RowPeek;
+using Xunit;
+
+namespace RowPeek.Tests;
+
+public class ResultExportTests
+{
+    private static readonly Profile My = new(Guid.NewGuid(), "my", Engine.MySQL, "localhost", 3306, "u", "db", false);
+    private static readonly Profile Pg = new(Guid.NewGuid(), "pg", Engine.PostgreSQL, "localhost", 5432, "u", "db", false);
+
+    private static ResultSet Set(string[] names, bool[] numeric, params object?[][] rows) =>
+        new(names, numeric, [], false, rows.ToList(), names.Select(_ => (Func<object, string>)TableSql.Format).ToArray());
+
+    private static readonly ResultSet Sample = Set(["id", "name", "price", "ok", "data"], [true, false, true, false, false],
+        [1, "Alpha, \"A\"", 2.5m, true, new byte[] { 1, 0xAB }],
+        [2L, "рядок\nдва", "12.50", false, null],
+        [3, null, double.NaN, null, null]);
+
+    [Fact]
+    public void Csv_quotes_commas_quotes_and_line_breaks_and_writes_binary_as_hex()
+    {
+        string csv = ResultExport.Write(ExportFormat.Csv, Sample, My, "SELECT * FROM goods");
+        Assert.Equal("id,name,price,ok,data\r\n1,\"Alpha, \"\"A\"\"\",2.5,true,0x01AB\r\n2,\"рядок\nдва\",12.50,false,\r\n3,,NaN,,\r\n", csv);
+    }
+
+    [Fact]
+    public void Json_keeps_numbers_booleans_and_nulls_and_cyrillic_as_is()
+    {
+        string text = ResultExport.Write(ExportFormat.Json, Sample, My, "SELECT 1");
+        Assert.Contains("рядок", text);
+        var rows = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(3, rows.GetArrayLength());
+        Assert.Equal(1, rows[0].GetProperty("id").GetInt32());
+        Assert.Equal(2.5m, rows[0].GetProperty("price").GetDecimal());
+        Assert.True(rows[0].GetProperty("ok").GetBoolean());
+        Assert.Equal("0x01AB", rows[0].GetProperty("data").GetString());
+        Assert.Equal(12.50m, rows[1].GetProperty("price").GetDecimal()); // DECIMAL read as text stays a number
+        Assert.Equal(JsonValueKind.Null, rows[2].GetProperty("name").ValueKind);
+        Assert.Equal("NaN", rows[2].GetProperty("price").GetString());
+    }
+
+    [Fact]
+    public void Insert_targets_the_first_from_table_and_writes_literals_of_the_engine()
+    {
+        string my = ResultExport.Write(ExportFormat.Insert, Sample, My, "SELECT * FROM `shop`.`goods` g JOIN other o");
+        Assert.StartsWith("INSERT INTO `shop`.`goods` (`id`, `name`, `price`, `ok`, `data`) VALUES (1, 'Alpha, \"A\"', 2.5, 1, 0x01AB);", my);
+        Assert.Contains("VALUES (2, 'рядок\\nдва', 12.50, 0, NULL);", my);
+        Assert.Contains("VALUES (3, NULL, NULL, NULL, NULL);", my);
+
+        string pg = ResultExport.Write(ExportFormat.Insert, Sample, Pg, "select 1");
+        Assert.StartsWith("INSERT INTO \"query_result\" (\"id\", ", pg);
+        Assert.Contains("'\\x01AB'::bytea", pg);
+        Assert.Contains("TRUE", pg);
+        Assert.Contains("'NaN'", pg);
+        Assert.Equal("goods.sql", ResultExport.FileName("SELECT * FROM shop.goods", My, ExportFormat.Insert));
+        Assert.Equal("query_result.csv", ResultExport.FileName("SELECT 1 FROM dual", My, ExportFormat.Csv));
+    }
+
+    [Fact]
+    public void Tsv_and_markdown_for_copied_rows()
+    {
+        string?[][] rows = [["1", "a\tb", null], ["2", "x|y\nz", ""]];
+        Assert.Equal("1\t\"a\tb\"\t\r\n2\t\"x|y\nz\"\t\r\n", ResultExport.Tsv(["n", "s", "e"], rows, false));
+        Assert.StartsWith("n\ts\te\r\n1\t", ResultExport.Tsv(["n", "s", "e"], rows, true));
+        string md = ResultExport.Markdown(["n", "s", "e"], rows);
+        var lines = md.Split(Environment.NewLine);
+        Assert.Equal("| n | s | e |", lines[0]);
+        Assert.Equal("| --- | --- | --- |", lines[1]);
+        Assert.Equal("| 1 | a\tb | NULL |", lines[2]);
+        Assert.Equal("| 2 | x\\|y<br>z |  |", lines[3]);
+    }
+
+    private static (ConsolePage Page, TextEditor Editor, Button Run) Open(Ui ui, Sqlite db)
+    {
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work);
+        ui.Window.Content = page;
+        ui.Window.UpdateLayout();
+        return (page, page.GetVisualDescendants().OfType<TextEditor>().Single(),
+            page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+    }
+
+    private const string Numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150) SELECT i, 'row ' || i AS label FROM n";
+
+    [AvaloniaFact]
+    public async Task Export_runs_a_reading_query_again_for_every_row()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var (page, editor, run) = Open(ui, db);
+        var export = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("export"));
+        Assert.False(export.IsEnabled);
+        editor.Text = Numbers;
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        Assert.True(export.IsEnabled);
+        Assert.Equal(100, page.results.Shown!.Rows.Count);
+
+        var done = (await page.ExportText(ExportFormat.Csv, default))!;
+        Assert.True(done.Whole);
+        Assert.Equal(150, done.Rows);
+        Assert.EndsWith("150,row 150\r\n", done.Text);
+
+        // The INSERT export targets the query's FROM table (here the CTE) and loads into a table of that name.
+        db.Exec("CREATE TABLE n(i INTEGER, label TEXT)");
+        var insert = (await page.ExportText(ExportFormat.Insert, default))!;
+        editor.Text = insert.Text;
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        editor.Text = "SELECT COUNT(*), SUM(i) FROM main.n";
+        await ui.Click(run);
+        Assert.Equal("150|11325", string.Join("|", page.results.Shown!.Rows[0]));
+    }
+
+    [AvaloniaFact]
+    public async Task Export_does_not_run_sql_that_changes_data_twice()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var (page, editor, run) = Open(ui, db);
+        editor.Text = "INSERT INTO audit VALUES('again');\n" + Numbers;
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        var done = (await page.ExportText(ExportFormat.Json, default))!;
+        Assert.False(done.Whole);
+        Assert.Equal(100, done.Rows);
+        Assert.Equal(100, JsonDocument.Parse(done.Text).RootElement.GetArrayLength());
+        editor.Text = "SELECT COUNT(*) FROM audit WHERE message = 'again'";
+        await ui.Click(run);
+        Assert.Equal("1", page.results.Shown!.Rows[0][0]);
+        page.Exported!("x.json", done);
+    }
+
+    [AvaloniaFact]
+    public async Task Copies_selected_rows_in_grid_order()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var (page, editor, run) = Open(ui, db);
+        editor.Text = "SELECT site, title FROM stock ORDER BY site";
+        await ui.Click(run);
+        var grid = page.results;
+        Assert.Null(grid.SelectedText(false));
+        grid.SelectedItems.Add(grid.Shown!.Rows[2]);
+        grid.SelectedItems.Add(grid.Shown.Rows[0]);
+        Assert.Equal("1\tAlpha\r\n3\tCharlie\r\n", grid.SelectedText(false));
+        Assert.Equal("site\ttitle\r\n1\tAlpha\r\n3\tCharlie\r\n", grid.SelectedText(true));
+        Assert.StartsWith("| site | title |", grid.SelectedMarkdown());
+    }
+}

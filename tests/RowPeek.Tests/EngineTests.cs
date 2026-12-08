@@ -1173,4 +1173,29 @@ public class EngineTests
         Assert.Equal(Scratch, page.Database);
         Assert.Equal(2, history.Load().Count);
     }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Console_insert_export_loads_back_into_a_copy_of_the_table(string engine)
+    {
+        using var s = Stock(engine); using var ui = new Ui();
+        s.Exec($"INSERT INTO {s.Table("stock")}(site,sku,title,active,created) VALUES (4,1,NULL,{(s.MySql ? "0" : "FALSE")},NULL)");
+        var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, schemas: [Scratch], schema: Scratch);
+        ui.Window.Content = page; await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        editor.Text = "SELECT * FROM stock ORDER BY site";
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        string before = string.Join(";", page.results.Shown!.Rows.Select(r => string.Join("|", r)));
+        var insert = (await page.ExportText(ExportFormat.Insert, default))!;
+        Assert.Equal(4, insert.Rows);
+
+        s.Exec($"CREATE TABLE {s.Table("stock_copy")} AS SELECT * FROM {s.Table("stock")} WHERE 1 = 0");
+        editor.Text = insert.Text.Replace("INSERT INTO stock ", "INSERT INTO stock_copy ");
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        editor.Text = "SELECT * FROM stock_copy ORDER BY site";
+        await ui.Click(run);
+        Assert.Equal(before, string.Join(";", page.results.Shown!.Rows.Select(r => string.Join("|", r))));
+    }
 }

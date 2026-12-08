@@ -589,13 +589,8 @@ internal sealed class DataPage : DockPanel
 
     internal string PageCsv()
     {
-        static string Escape(string? v) => v == null ? "" :
-            v.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
-        var text = new StringBuilder();
-        text.AppendLine(string.Join(",", columns.Select(Escape)));
-        foreach (var row in rows.Where(r => !r.Inserted && !r.Deleted))
-            text.AppendLine(string.Join(",", row.Cells.Select((c, i) => Escape(c.Original is DBNull ? null : formats[i](c.Original)))));
-        return text.ToString();
+        return ResultExport.Csv(columns, rows.Where(r => !r.Inserted && !r.Deleted)
+            .Select(row => row.Cells.Select((c, i) => c.Original is DBNull ? null : formats[i](c.Original)).ToArray()));
     }
 
     private async Task WriteCsv(IStorageFile file)
