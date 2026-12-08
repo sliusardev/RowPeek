@@ -89,8 +89,14 @@ public class SecretsTests
         var d = new ProfileDialog(Shop(true));
         Assert.True(d.savePassword.IsEnabled);
         Assert.True(d.savePassword.IsChecked);
-        d.savePassword.IsChecked = false;
+        Assert.True(d.saveSshPassword.IsChecked);
+        // Both boxes stand for the one setting: clearing the SSH one clears the other too.
+        d.saveSshPassword.IsChecked = false;
+        Assert.False(d.savePassword.IsChecked);
         Assert.False(d.Read(true)!.SavePassword);
+        d.savePassword.IsChecked = true;
+        Assert.True(d.saveSshPassword.IsChecked);
+        Assert.True(d.Read(true)!.SavePassword);
         d.Close();
 
         var store = Secrets.Store;
@@ -99,6 +105,7 @@ public class SecretsTests
         {
             var none = new ProfileDialog(Shop(true));
             Assert.False(none.savePassword.IsEnabled);
+            Assert.False(none.saveSshPassword.IsEnabled);
             Assert.False(none.Read(true)!.SavePassword);
             none.Close();
         }

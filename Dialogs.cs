@@ -95,9 +95,10 @@ internal static class Dialogs
         string who = ssh && profile.Ssh is { } t ? $"SSH · {t.User}@{t.Host}:{t.Port}" : Lang.T("{0} · {1}@{2}", profile.Name, profile.User, profile.Endpoint);
         var save = new CheckBox
         {
-            Content = Secrets.Store is { } store ? Lang.T("Save in {0}", store.Name) : "", IsVisible = Secrets.Store != null,
+            Content = Lang.T("Remember"), IsVisible = Secrets.Store != null,
             IsChecked = Secrets.Store != null && profile.SavePassword, Padding = new Thickness(8, 0, 0, 0), MinHeight = 22, Margin = new Thickness(0, 2, 0, 0)
         };
+        if (Secrets.Store is { } store) ToolTip.SetTip(save, Lang.T("The passwords of this connection, SSH included, are kept in {0}.", store.Name));
         var body = new StackPanel
         {
             Spacing = 8,

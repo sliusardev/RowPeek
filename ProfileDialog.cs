@@ -13,7 +13,7 @@ internal sealed class ProfileDialog : Window
         : path;
 
     internal readonly CheckBox readOnly;
-    internal readonly CheckBox useSsh, savePassword;
+    internal readonly CheckBox useSsh, savePassword, saveSshPassword;
     internal readonly TextBox sshHost, sshPort, sshUser, sshKey, sshPassword;
     internal readonly Button forgetKey;
     /// The profile the fields describe, or null (with a message) when one is invalid; true requires a name.
@@ -59,10 +59,32 @@ internal sealed class ProfileDialog : Window
         var host = Input(original?.Host ?? "127.0.0.1");
         var port = Input((original?.Port ?? 3306).ToString());
         network.Children.Add(Pair(Dialogs.Labeled(Lang.T("Host"), host), Dialogs.Labeled(Lang.T("Port"), port), 96));
+        // "Remember" sits under each password: passwords live in the operating system's store, never in RowPeek's own
+        // files. One setting covers both passwords of the connection, so the two boxes move together.
+        var store = Secrets.Store;
+        CheckBox Remember()
+        {
+            var box = Option(Lang.T("Remember"), store != null && (original?.SavePassword ?? false));
+            box.IsEnabled = store != null;
+            box.HorizontalAlignment = HorizontalAlignment.Left;
+            ToolTip.SetShowOnDisabled(box, true);
+            ToolTip.SetTip(box, store != null
+                ? Lang.T("The passwords of this connection, SSH included, are kept in {0}.", store.Name)
+                : Lang.T("No password store was found on this system, so passwords are kept for this session only."));
+            return box;
+        }
+        savePassword = Remember();
+        saveSshPassword = Remember();
+        savePassword.IsCheckedChanged += (_, _) => saveSshPassword.IsChecked = savePassword.IsChecked;
+        saveSshPassword.IsCheckedChanged += (_, _) => savePassword.IsChecked = saveSshPassword.IsChecked;
         var user = Input(original?.User ?? "root");
         var password = Input(original?.Password ?? "");
         password.PasswordChar = '●';
-        network.Children.Add(Pair(Dialogs.Labeled(Lang.T("User"), user), Dialogs.Labeled(Lang.T("Password"), password), 190));
+        var userField = Dialogs.Labeled(Lang.T("User"), user);
+        userField.VerticalAlignment = VerticalAlignment.Top;
+        var passwordField = Dialogs.Labeled(Lang.T("Password"), password);
+        passwordField.Children.Add(savePassword);
+        network.Children.Add(Pair(userField, passwordField, 190));
         var database = Input(original?.Database ?? "");
         network.Children.Add(Dialogs.Labeled(Lang.T("Database"), database));
 
@@ -78,16 +100,6 @@ internal sealed class ProfileDialog : Window
         remote.IsCheckedChanged += (_, _) => SyncVerify();
         options.Children.Add(remote);
         options.Children.Add(verify);
-
-        // Passwords live in the operating system's store, never in RowPeek's own files.
-        var store = Secrets.Store;
-        savePassword = Option(store != null ? Lang.T("Save passwords in {0}", store.Name) : Lang.T("Save passwords"),
-            store != null && (original?.SavePassword ?? false));
-        savePassword.IsEnabled = store != null;
-        options.Children.Add(store != null ? savePassword : new StackPanel
-        {
-            Spacing = 4, Children = { savePassword, Hint(Lang.T("No password store was found on this system, so passwords are kept for this session only."), 28) }
-        });
 
         // SSH tunnel: the host and port above are then reached from the SSH server (often 127.0.0.1).
         var ssh = original?.Ssh;
@@ -111,7 +123,9 @@ internal sealed class ProfileDialog : Window
         };
         sshPassword = Input(original?.SshPassword ?? "");
         sshPassword.PasswordChar = '●';
-        sshPanel.Children.Add(Dialogs.Labeled(Lang.T("SSH password or key passphrase"), sshPassword));
+        var sshPasswordField = Dialogs.Labeled(Lang.T("SSH password or key passphrase"), sshPassword);
+        sshPasswordField.Children.Add(saveSshPassword);
+        sshPanel.Children.Add(sshPasswordField);
         fingerprint = ssh?.Fingerprint;
         var hostKey = new TextBlock { FontSize = 12, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Classes = { "muted" }, VerticalAlignment = VerticalAlignment.Center };
         forgetKey = new Button { Content = Lang.T("Forget"), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
