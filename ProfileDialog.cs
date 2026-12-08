@@ -13,6 +13,7 @@ internal sealed class ProfileDialog : Window
         : path;
 
     internal readonly CheckBox readOnly;
+    internal readonly ComboBox color;
     internal readonly CheckBox useSsh, savePassword, saveSshPassword;
     internal readonly TextBox sshHost, sshPort, sshUser, sshKey, sshPassword;
     internal readonly Button forgetKey;
@@ -176,6 +177,17 @@ internal sealed class ProfileDialog : Window
             database.Text = mysql ? "" : "postgres";
             password.Text = "";
         };
+        // A label colour, such as red for production, marks the connection in the tree, the title bar and its tabs.
+        color = new ComboBox
+        {
+            ItemsSource = Enum.GetValues<ConnectionColor>(), SelectedItem = original?.Color ?? ConnectionColor.None, Width = 170,
+            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<ConnectionColor>((c, _) => ConnectionColors.Choice(c))
+        };
+        var colorHint = Hint(Lang.T("Marks the connection in the explorer, the title bar and its tabs; red for production, for example."));
+        colorHint.VerticalAlignment = VerticalAlignment.Center;
+        colorHint.Margin = new Thickness(12, 0, 0, 0);
+        DockPanel.SetDock(color, Dock.Left);
+        body.Children.Add(Dialogs.Labeled(Lang.T("Color"), new DockPanel { Children = { color, colorHint } }));
         readOnly = Option(Lang.T("Read-only connection"), original?.ReadOnly ?? false);
         body.Children.Add(new StackPanel
         {
@@ -209,7 +221,8 @@ internal sealed class ProfileDialog : Window
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
                 kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false, readOnly.IsChecked == true,
-                original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && (store != null ? savePassword.IsChecked == true : original?.SavePassword ?? false)) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
+                original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && (store != null ? savePassword.IsChecked == true : original?.SavePassword ?? false),
+                (ConnectionColor)(color.SelectedItem ?? ConnectionColor.None)) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
         }
         Read = ReadProfile;
         var test = new Button { Content = Lang.T("Test connection") };

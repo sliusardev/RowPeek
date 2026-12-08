@@ -311,5 +311,15 @@
   "Windows Credential Manager": "диспетчері облікових даних Windows",
   "macOS Keychain": "зв'язці ключів macOS",
   "Secret Service": "Secret Service",
-  "Keychain error {0}.": "Помилка зв'язки ключів {0}."
+  "Keychain error {0}.": "Помилка зв'язки ключів {0}.",
+  "Color": "Колір",
+  "No color": "Без кольору",
+  "Red": "Червоний",
+  "Orange": "Помаранчевий",
+  "Yellow": "Жовтий",
+  "Green": "Зелений",
+  "Blue": "Синій",
+  "Purple": "Фіолетовий",
+  "Gray": "Сірий",
+  "Marks the connection in the explorer, the title bar and its tabs; red for production, for example.": "Позначає підключення в дереві, заголовку вікна і його вкладках; наприклад, червоний для продакшну."
 }

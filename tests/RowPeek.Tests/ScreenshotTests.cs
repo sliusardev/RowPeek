@@ -19,8 +19,8 @@ public class ScreenshotTests
         Directory.CreateDirectory(dir);
         var window = new MainWindow { Width = 1600, Height = 900 };
         window.Show();
-        var s = window.AddSession(MainWindowTests.FileDatabase("localhost"));
-        window.AddSession(new Profile(Guid.NewGuid(), "prod-replica", Engine.PostgreSQL, "10.0.4.12", 5432, "postgres", "crm", true));
+        var s = window.AddSession(MainWindowTests.FileDatabase("localhost") with { Color = ConnectionColor.Green });
+        window.AddSession(new Profile(Guid.NewGuid(), "prod-replica", Engine.PostgreSQL, "10.0.4.12", 5432, "postgres", "crm", true, Color: ConnectionColor.Red));
         window.AddSession(new Profile(Guid.NewGuid(), "legacy-shop", Engine.MySQL, "127.0.0.1", 3306, "root", "shop", false));
         await window.Connect(s);
         await window.OpenTable(s, new TableName("main", "posts"));
@@ -258,7 +258,7 @@ public class ScreenshotTests
         var mysql = new Profile(Guid.NewGuid(), "local", Engine.MySQL, "127.0.0.1", 3306, "root", "", false);
         var pg = new Profile(Guid.NewGuid(), "analytics", Engine.PostgreSQL, "10.0.4.12", 5432, "postgres", "crm", true);
         var sqlite = new Profile(Guid.NewGuid(), "notes", Engine.SQLite, "", 0, "", @"D:\data\notes.sqlite", false);
-        var ssh = mysql with { Name = "shop-production", Ssh = new SshSettings("bastion.example.com", 22, "deploy", null, "SHA256:q3vX0d1mZp7c4Yk2Hn8sW5tR6uJ9aB0eF1gL2iO3pQ4") };
+        var ssh = mysql with { Name = "shop-production", Color = ConnectionColor.Red, Ssh = new SshSettings("bastion.example.com", 22, "deploy", null, "SHA256:q3vX0d1mZp7c4Yk2Hn8sW5tR6uJ9aB0eF1gL2iO3pQ4") };
         Shoot(new ProfileDialog(null), dir, "profile-new");
         Shoot(new ProfileDialog(mysql), dir, "profile-mysql");
         Shoot(new ProfileDialog(ssh), dir, "profile-ssh");

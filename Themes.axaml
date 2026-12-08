@@ -45,6 +45,20 @@
    <SolidColorBrush x:Key="Engine.SQLite" Color="#7EC3C9"/>
    <SolidColorBrush x:Key="Status.Connected" Color="#5FB865"/>
    <SolidColorBrush x:Key="Status.Idle" Color="#6F737A"/>
+   <SolidColorBrush x:Key="Connection.Red" Color="#E5534B"/>
+   <SolidColorBrush x:Key="Connection.Red.Tint" Color="#4A2B2C"/>
+   <SolidColorBrush x:Key="Connection.Orange" Color="#E0823D"/>
+   <SolidColorBrush x:Key="Connection.Orange.Tint" Color="#4A3423"/>
+   <SolidColorBrush x:Key="Connection.Yellow" Color="#D9B53A"/>
+   <SolidColorBrush x:Key="Connection.Yellow.Tint" Color="#453D22"/>
+   <SolidColorBrush x:Key="Connection.Green" Color="#5FB865"/>
+   <SolidColorBrush x:Key="Connection.Green.Tint" Color="#26402A"/>
+   <SolidColorBrush x:Key="Connection.Blue" Color="#4C8DF0"/>
+   <SolidColorBrush x:Key="Connection.Blue.Tint" Color="#23364F"/>
+   <SolidColorBrush x:Key="Connection.Purple" Color="#A77BE0"/>
+   <SolidColorBrush x:Key="Connection.Purple.Tint" Color="#3A2E4D"/>
+   <SolidColorBrush x:Key="Connection.Gray" Color="#8C9099"/>
+   <SolidColorBrush x:Key="Connection.Gray.Tint" Color="#3A3C40"/>
    <SolidColorBrush x:Key="Cell.Modified" Color="#2B3A56"/>
    <SolidColorBrush x:Key="Row.Inserted" Color="#273C2B"/>
    <SolidColorBrush x:Key="Row.Deleted" Color="#472A2C"/>
@@ -92,6 +106,20 @@
    <SolidColorBrush x:Key="Engine.SQLite" Color="#2F8A93"/>
    <SolidColorBrush x:Key="Status.Connected" Color="#3E8F45"/>
    <SolidColorBrush x:Key="Status.Idle" Color="#A8ABB3"/>
+   <SolidColorBrush x:Key="Connection.Red" Color="#D63A3A"/>
+   <SolidColorBrush x:Key="Connection.Red.Tint" Color="#FBE1E1"/>
+   <SolidColorBrush x:Key="Connection.Orange" Color="#D9701E"/>
+   <SolidColorBrush x:Key="Connection.Orange.Tint" Color="#FCE8D6"/>
+   <SolidColorBrush x:Key="Connection.Yellow" Color="#C29A0A"/>
+   <SolidColorBrush x:Key="Connection.Yellow.Tint" Color="#FBF1CC"/>
+   <SolidColorBrush x:Key="Connection.Green" Color="#3E8F45"/>
+   <SolidColorBrush x:Key="Connection.Green.Tint" Color="#DFF1E0"/>
+   <SolidColorBrush x:Key="Connection.Blue" Color="#2F6FE0"/>
+   <SolidColorBrush x:Key="Connection.Blue.Tint" Color="#DCE7FD"/>
+   <SolidColorBrush x:Key="Connection.Purple" Color="#8A55C9"/>
+   <SolidColorBrush x:Key="Connection.Purple.Tint" Color="#EDE2FA"/>
+   <SolidColorBrush x:Key="Connection.Gray" Color="#7D818C"/>
+   <SolidColorBrush x:Key="Connection.Gray.Tint" Color="#E9EAED"/>
    <SolidColorBrush x:Key="Cell.Modified" Color="#DCE6FB"/>
    <SolidColorBrush x:Key="Row.Inserted" Color="#E2F2E3"/>
    <SolidColorBrush x:Key="Row.Deleted" Color="#FBE3E3"/>

@@ -8,13 +8,17 @@ namespace RowPeek;
 
 internal enum Engine { MySQL, PostgreSQL, SQLite }
 
+/// A label colour for a connection (red for production, say), shown in the tree, the title bar and its tabs.
+[JsonConverter(typeof(JsonStringEnumConverter<ConnectionColor>))]
+internal enum ConnectionColor { None, Red, Orange, Yellow, Green, Blue, Purple, Gray }
+
 /// An SSH server the database is reached through. <paramref name="Fingerprint"/> is the server's host key (SHA-256),
 /// remembered on the first connection and checked on every later one.
 internal sealed record SshSettings(string Host, int Port, string User, string? KeyFile, string? Fingerprint = null);
 
 internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host, int Port, string User, string Database, bool Remote,
     bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null, SshSettings? Ssh = null,
-    bool SavePassword = false)
+    bool SavePassword = false, ConnectionColor Color = ConnectionColor.None)
 {
     /// The SSH password or private key passphrase; kept in the system store only when <see cref="SavePassword"/> is set.
     [JsonIgnore] public string SshPassword { get; set; } = "";

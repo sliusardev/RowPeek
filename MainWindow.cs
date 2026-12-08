@@ -626,7 +626,11 @@ internal sealed partial class MainWindow : Window
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Background = Brushes.Transparent };
         icon.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(icon, Dock.Left);
-        var line = new DockPanel { Children = { icon } };
+        var line = new DockPanel();
+        var mark = ConnectionColors.Slot(p.Color);
+        DockPanel.SetDock(mark, Dock.Left);
+        line.Children.Add(mark);
+        line.Children.Add(icon);
         if (p.ReadOnly) line.Children.Add(LockGlyph());
         line.Children.Add(text);
         row.Children.Add(line); // the text trims before the button
@@ -1190,6 +1194,8 @@ internal sealed partial class MainWindow : Window
         text.Inlines!.Add(new Run(title));
         text.Inlines.Add(new Run($" [@{s.Profile.Name}]").Res(TextElement.ForegroundProperty, "Text.Secondary"));
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 7 };
+        // The connection's colour sits before the icon, so tabs of a production database stand out.
+        icon = new StackPanel { Orientation = Orientation.Horizontal, Children = { ConnectionColors.Slot(s.Profile.Color), icon } };
         header.Children.Add(icon);
         Grid.SetColumn(text, 1); header.Children.Add(text);
         Grid.SetColumn(close, 2); header.Children.Add(close);
@@ -1234,6 +1240,10 @@ internal sealed partial class MainWindow : Window
         hintPanel.IsVisible = tabs.ItemCount == 0;
         hint.Bind(TextBlock.TextProperty, Lang.Label(open ? "Open a table or an SQL console." : "Create or open a connection."));
         workspaceTitle.Text = s?.Profile.Name ?? "RowPeek";
+        var color = s?.Profile.Color ?? ConnectionColor.None;
+        workspaceMark.IsVisible = color != ConnectionColor.None;
+        if (ConnectionColors.Key(color) is { } colorKey) { workspaceMark.Res(Border.BackgroundProperty, colorKey); ToolTip.SetTip(workspaceMark, ConnectionColors.Name(color)); }
+        titleBar.Res(Border.BackgroundProperty, ConnectionColors.TitleBackground(color));
         sessionChevron.IsVisible = sessionSwitch.IsEnabled = sessions.Count > 0 || s != null;
         string? version = null;
         try { version = s?.Database?.ServerVersion; } catch (Exception) { /* a closing connection has none */ }
