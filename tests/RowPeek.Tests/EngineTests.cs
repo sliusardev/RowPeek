@@ -1119,4 +1119,33 @@ public class EngineTests
         await Assert.ThrowsAnyAsync<Exception>(() => p.Open(db, CancellationToken.None));
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), $"took {clock.Elapsed}");
     }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task The_console_refuses_changes_to_a_database_marked_read_only(string engine)
+    {
+        using var s = Stock(engine); using var ui = new Ui();
+        var marked = s.Profile.WithSchemaReadOnly(Scratch, true);
+        marked.Password = s.Profile.Password;
+        var page = new ConsolePage(marked, s.Db, null, ui.Work, schemas: ["other", Scratch], schema: Scratch);
+        ui.Window.Content = page; await ui.Idle();
+        Assert.Contains(page.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == Lang.T("Read-only") && t.IsVisible);
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().Single();
+        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        string before = s.Scalar($"SELECT COUNT(*) FROM {s.Table("stock")}");
+
+        foreach (var sql in new[] { "DELETE FROM stock", $"DELETE FROM {s.Table("stock")}", "SELECT 1; UPDATE stock SET note = 'x'" })
+        {
+            ui.Failure = null;
+            editor.Text = sql;
+            await ui.Click(run);
+            Assert.IsType<InvalidOperationException>(ui.Failure);
+        }
+        Assert.Equal(before, s.Scalar($"SELECT COUNT(*) FROM {s.Table("stock")}"));
+        Assert.Equal("0", s.Scalar($"SELECT COUNT(*) FROM {s.Table("stock")} WHERE note = 'x'"));
+
+        ui.Failure = null;
+        editor.Text = "SELECT COUNT(*) AS n FROM stock";
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+    }
 }

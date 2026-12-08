@@ -119,7 +119,7 @@ internal static partial class DumpSql
     public static string Retarget(SqlStatement s, DumpTarget t, string qualifiedName) =>
         string.Concat(s.Text.AsSpan(0, t.Start), qualifiedName, s.Text.AsSpan(t.Start + t.Length));
 
-    private static string? Identifier(string text, ref int i, Engine engine)
+    internal static string? Identifier(string text, ref int i, Engine engine)
     {
         if (i >= text.Length) return null;
         char close = text[i] switch { '`' => '`', '"' => '"', '[' => ']', _ => '\0' };

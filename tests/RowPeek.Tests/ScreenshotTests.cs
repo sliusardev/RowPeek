@@ -75,8 +75,8 @@ public class ScreenshotTests
         window.Show();
         var s = window.AddSession(MainWindowTests.FileDatabase("local"));
         await window.Connect(s);
-        // Shown as a MySQL server with several databases, opened from fit360.users.
-        var page = new ConsolePage(s.Profile with { Engine = Engine.MySQL }, s.Database!, new TableName("fit360", "users"), _ => Task.CompletedTask,
+        // Shown as a MySQL server with several databases, opened from fit360.users; fit360 is marked read-only.
+        var page = new ConsolePage(s.Profile with { Engine = Engine.MySQL, ReadOnlySchemas = ["fit360"] },s.Database!, new TableName("fit360", "users"), _ => Task.CompletedTask,
             null, "SELECT * FROM users;", ["blog", "fit360", "shop"]);
         window.tabs.Items.Add(new TabItem { Header = "console_1", Content = page });
         window.tabs.SelectedIndex = window.tabs.Items.Count - 1;

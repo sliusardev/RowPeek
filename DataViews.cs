@@ -159,12 +159,20 @@ internal sealed class ConsolePage : Grid
         else
             target = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(8, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis, [!TextBlock.TextProperty] = Lang.Live(() => Lang.T("SQL target: connection {0}", profile.Name)) };
+        // Warns before running: SQL that changes data is refused in a read-only database.
+        var lockedBadge = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(8, 0, 0, 0) };
+        lockedBadge.Res(TextBlock.ForegroundProperty, "Text.Warning");
+        lockedBadge.Bind(TextBlock.TextProperty, Lang.Label("Read-only"));
+        lockedBadge.Bind(ToolTip.TipProperty, Lang.Label("SQL that changes data is not run in this database; reading works as usual."));
+        void ShowLock() => lockedBadge.IsVisible = profile.ReadOnly || (Database ?? ConsoleGuard.DefaultSchema(profile)) is { } at && profile.IsReadOnly(at);
+        ShowLock();
+        database.SelectionChanged += (_, _) => ShowLock();
         var message = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(10, 0) };
         completionStatus.Bind(TextBlock.TextProperty, Lang.Label("SQL hints: Ctrl+Space"));
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { execute, ButtonIcons.Separator(), target } };
+            Children = { execute, ButtonIcons.Separator(), target, lockedBadge } };
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
         var editor = new TextEditor { Text = text ?? "SELECT 1 AS result;", ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
@@ -230,6 +238,9 @@ internal sealed class ConsolePage : Grid
             {
                 if (profile.ReadOnly && Profile.SwitchesReadOnly(sql))
                     throw new InvalidOperationException(Lang.T("This connection is read-only; SQL that switches it to read write is not run."));
+                if (await ConsoleGuard.ReadOnlyTarget(profile, sql, Database, token) is { } locked)
+                    throw new InvalidOperationException(Lang.T("{0} is marked read-only in RowPeek, so SQL that changes it is not run: {1}",
+                        locked.Schema, LogOperation.OneLine(locked.Statement, 200)));
                 if (profile.ReadOnlyReset is { } reset)
                 {
                     using var again = db.CreateCommand();
