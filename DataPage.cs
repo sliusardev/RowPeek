@@ -230,7 +230,9 @@ internal sealed class DataPage : DockPanel
         var childrenItem = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Referencing rows") };
         var linkSeparator = new Separator();
         grid.ContextMenu = new ContextMenu { Items = { parentItem, childrenItem, linkSeparator, setNull, setEmpty, new Separator(), deleteItem } };
-        grid.ContextRequested += (_, e) =>
+        // Tunnel, and handled too: the menu opens in the bubble phase and marks the event handled, so a plain
+        // ContextRequested handler would run after it opened (or not at all) and leave its items stale.
+        grid.AddHandler(ContextRequestedEvent, (_, e) =>
         {
             if (e.Source is Visual source && source.FindAncestorOfType<DataGridCell>(true) is { } cell
                 && cell.DataContext is TableRow row && cell.Content is CellView { Index: var i })
@@ -261,7 +263,7 @@ internal sealed class DataPage : DockPanel
                 childrenItem.Items.Add(item);
             }
             linkSeparator.IsVisible = parentItem.IsVisible || childrenItem.IsVisible;
-        };
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
     }
 
     /// Applies the typed WHERE and ORDER BY (Enter in either box) and returns to the first page.

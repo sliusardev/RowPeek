@@ -117,6 +117,26 @@ public class ForeignLinkTests
     }
 
     [AvaloniaFact]
+    public async Task Context_menu_names_the_target_table_before_it_opens()
+    {
+        var (window, s) = await Connected();
+        try
+        {
+            await window.OpenTable(s, new TableName("main", "orders"));
+            var orders = Selected(window);
+            Select(orders, orders.Rows()[1], "user_id");
+            orders.Grid().RaiseEvent(new ContextRequestedEventArgs());
+            Dispatcher.UIThread.RunJobs();
+            var items = orders.Grid().ContextMenu!.Items.OfType<MenuItem>().ToList();
+            Assert.Equal("Go to row in Users", items[0].Header);
+            Assert.True(items[0].IsVisible && items[0].IsEnabled);
+            Assert.True(items[1].IsVisible);
+            Assert.Equal(["lines (order_id)"], items[1].Items.OfType<MenuItem>().Select(i => i.Header));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task Self_reference_filters_the_same_tab_and_header_shows_the_target()
     {
         var (window, s) = await Connected();
