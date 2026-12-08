@@ -58,7 +58,7 @@ Next step: fix these findings one at a time, adding a test for each and checking
 - [ ] **11. One value can stop the whole page loading** — `DataPage.cs:285`, `DataViews.cs:68`.
   - **Problem:** `numeric 'NaN'`, numbers over 28 digits and MySQL `DECIMAL(65,30)` throw on `GetValue`.
   - **Fix:** Catch the error per cell and fall back to the provider's text.
-- [ ] **12. The 30-second command timeout cuts off long console and grid commands** — `Profile.cs:67,88`.
+- [x] **12. The 30-second command timeout cuts off long console and grid commands** — `Profile.cs:67,88`.
   - **Problem:** A console `CREATE INDEX` or a large `UPDATE` is killed after 30 s.
   - **Fix:** Use `CommandTimeout = 0` on console commands and rely on Stop.
 - [ ] **13. Cancelling an export over an existing file destroys the old file** — `DumpExporter.cs:252,205-206`.

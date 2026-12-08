@@ -9,6 +9,17 @@ namespace RowPeek.Tests;
 
 public class ConsolePageTests
 {
+    [Theory]
+    [InlineData("MySQL")]
+    [InlineData("PostgreSQL")]
+    public void Interactive_commands_can_run_until_stopped(string engine)
+    {
+        var profile = new Profile(Guid.NewGuid(), "db", Enum.Parse<Engine>(engine), "localhost", 1, "user", "db", false);
+        using var db = profile.CreateConnection();
+        using var command = db.CreateCommand();
+        Assert.Equal(0, command.CommandTimeout);
+    }
+
     private static (ConsolePage Page, TextEditor Editor, Button Run, DataGrid Results) Open(Ui ui, Sqlite db)
     {
         var page = new ConsolePage(db.Profile, db.Db, null, ui.Work);

@@ -73,7 +73,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
                 TreatTinyAsBoolean = false,
                 GuidFormat = MySqlGuidFormat.None
             };
-            if (bulk) options.DefaultCommandTimeout = 0;
+            options.DefaultCommandTimeout = 0;
             // Through a tunnel the server is reached as 127.0.0.1, so its certificate can be checked but not its name.
             if (Remote) options.SslMode = !VerifyServer ? MySqlSslMode.Required : TunnelPort != null ? MySqlSslMode.VerifyCA : MySqlSslMode.VerifyFull;
             return new MySqlConnection(options.ConnectionString);
@@ -83,7 +83,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         {
             Host = TunnelPort != null ? "127.0.0.1" : Host, Port = TunnelPort ?? Port, Username = User, Database = Database, Timeout = 5
         };
-        if (bulk) pg.CommandTimeout = 0;
+        pg.CommandTimeout = 0;
         if (ReadOnly) pg.Options = "-c default_transaction_read_only=on";
         if (Remote) pg.SslMode = !VerifyServer ? SslMode.Require : TunnelPort != null ? SslMode.VerifyCA : SslMode.VerifyFull;
         if (Password.Length > 0)
