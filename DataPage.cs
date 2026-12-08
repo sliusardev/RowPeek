@@ -394,6 +394,7 @@ internal sealed class DataPage : DockPanel
     internal string FilterLiteral(object value, int index) => value switch
     {
         bool b => b ? "TRUE" : "FALSE",
+        float f => ((double)f).ToString("R", System.Globalization.CultureInfo.InvariantCulture),
         _ when TableSql.IsNumeric(value.GetType()) => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)!,
         _ => "'" + formats[index](value).Replace("'", "''") + "'"
     };
@@ -491,7 +492,8 @@ internal sealed class DataPage : DockPanel
         string column = profile.Quote(columns[index]);
         if (profile.Engine == Engine.PostgreSQL && sqlTypes[index] is "json" or "xml" or "point")
             return column + "::text = " + TableSql.Parameter(cmd, formats[index](original)).ParameterName;
-        return column + " = " + TableSql.Parameter(cmd, original).ParameterName;
+        // A server widens a single-precision column to double before comparing; compare with the same widened value.
+        return column + " = " + TableSql.Parameter(cmd, original is float f ? (double)f : original).ParameterName;
     }
 
     private async Task Save(CancellationToken token)

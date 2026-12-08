@@ -118,6 +118,24 @@ public class EngineTests
         Assert.Equal("[1]|<b/>|(2,3)", s.Scalar($"SELECT j::text || '|' || x::text || '|' || pt::text FROM {t}"));
     }
 
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Single_precision_columns_can_be_edited_and_filtered(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string t = s.Table("measures");
+        string type = engine == "mysql" ? "FLOAT" : "real";
+        s.Exec($"CREATE TABLE {t}(id INT PRIMARY KEY, f {type}, note VARCHAR(10)); INSERT INTO {t} VALUES (1, 0.1, 'a'), (2, 0.2, 'b')");
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "measures");
+        int f = page.Column("f");
+        page.where.Text = "f = " + page.FilterLiteral(page.Rows()[0][f].Original, f);
+        await page.ApplyFilters(); await ui.Idle();
+        var row = Assert.Single(page.Rows());
+        row[f].Set("0.5");
+        await ui.Click(page.save);
+        Assert.Null(ui.Failure);
+        Assert.Equal("0.5", s.Scalar($"SELECT f FROM {t} WHERE id = 1"));
+    }
+
     private static Server Stock(string engine)
     {
         var s = new Server(engine);
