@@ -108,7 +108,7 @@ public class ResultExportTests
         db.Exec("CREATE TABLE n(i INTEGER, label TEXT)");
         var insert = (await page.ExportText(ExportFormat.Insert, default))!;
         editor.Text = insert.Text;
-        await ui.Click(run);
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll")));
         Assert.Null(ui.Failure);
         editor.Text = "SELECT COUNT(*), SUM(i) FROM main.n";
         await ui.Click(run);
@@ -121,7 +121,7 @@ public class ResultExportTests
         using var db = new Sqlite(); using var ui = new Ui();
         var (page, editor, run) = Open(ui, db);
         editor.Text = "INSERT INTO audit VALUES('again');\n" + Numbers;
-        await ui.Click(run);
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll")));
         Assert.Null(ui.Failure);
         var done = (await page.ExportText(ExportFormat.Json, default))!;
         Assert.False(done.Whole);

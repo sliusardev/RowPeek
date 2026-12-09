@@ -7,14 +7,34 @@ namespace RowPeek;
 internal enum SqlStatementKind { Sql, Copy, Meta }
 
 /// One statement of a script: text without the delimiter and comments, the line it starts on, and its kind.
-internal sealed record SqlStatement(string Text, long Line, SqlStatementKind Kind = SqlStatementKind.Sql);
+internal sealed record SqlStatement(string Text, long Line, SqlStatementKind Kind = SqlStatementKind.Sql,
+    long Start = 0, long End = 0, int CustomDelimiterLength = 0);
 
 /// Splits an SQL script into statements while streaming it; only the current statement is held in memory.
-internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool leaveOpen = false) : IDisposable
+internal sealed partial class SqlScriptReader : IDisposable
 {
     private const int BufferSize = 1 << 20, Lookahead = 128;
-    private readonly TextReader reader = new StreamReader(stream, new UTF8Encoding(false), true, BufferSize, leaveOpen);
-    private readonly char[] buf = new char[BufferSize];
+    private readonly TextReader reader;
+    private readonly Engine engine;
+    private readonly char[] buf;
+    private readonly bool includeDirectives;
+    private long bufferStart;
+    private long Offset => bufferStart + pos;
+
+    public SqlScriptReader(Stream stream, Engine engine, bool leaveOpen = false)
+    {
+        this.engine = engine;
+        reader = new StreamReader(stream, new UTF8Encoding(false), true, BufferSize, leaveOpen);
+        buf = new char[BufferSize];
+    }
+
+    internal SqlScriptReader(string text, Engine engine)
+    {
+        this.engine = engine;
+        includeDirectives = true;
+        reader = new StringReader(text);
+        buf = new char[Math.Clamp(text.Length, Lookahead, BufferSize)];
+    }
     private int pos, len;
     private bool eof, copying, lineStart = true;
     private string delimiter = ";";
@@ -43,25 +63,29 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
         var sb = new StringBuilder();
         bool code = false;
         long start = Line;
-        void Mark() { if (!code) { code = true; start = Line; } }
+        long firstOffset = Offset;
+        void Mark() { if (!code) { code = true; start = Line; firstOffset = Offset; } }
 
         while (await Fill(token))
         {
             char c = buf[pos];
+            if (Offset == 0 && c == '\uFEFF') { pos++; continue; }
             if (lineStart && !code)
             {
                 if (engine == Engine.MySQL && MatchesWord("DELIMITER"))
                 {
+                    long directive = Offset, lineNumber = Line;
                     string line = (await ReadLine(token))!.Trim();
                     string arg = line.Length > 9 ? line[9..].Trim() : "";
                     if (arg.Length > 0) delimiter = arg;
                     sb.Clear();
+                    if (includeDirectives) return new(line, lineNumber, SqlStatementKind.Meta, directive, Offset);
                     continue;
                 }
                 if (engine == Engine.PostgreSQL && c == '\\')
                 {
-                    long at = Line;
-                    return new SqlStatement((await ReadLine(token))!.Trim(), at, SqlStatementKind.Meta);
+                    long at = Line, directive = Offset;
+                    return new SqlStatement((await ReadLine(token))!.Trim(), at, SqlStatementKind.Meta, directive, Offset);
                 }
             }
             if (Matches(delimiter) && !(engine == Engine.SQLite && code && InsideTrigger(sb)))
@@ -70,13 +94,14 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
                 lineStart = false;
                 if (!code) { sb.Clear(); continue; }
                 string text = Text(sb);
+                long end = Offset;
                 if (engine == Engine.PostgreSQL && CopyFromStdin().IsMatch(text))
                 {
                     await ReadLine(token); // the rest of the COPY line; data starts on the next one
                     copying = true;
-                    return new SqlStatement(text, start, SqlStatementKind.Copy);
+                    return new SqlStatement(text, start, SqlStatementKind.Copy, firstOffset, end);
                 }
-                return new SqlStatement(text, start);
+                return new SqlStatement(text, start, SqlStatementKind.Sql, firstOffset, end, delimiter == ";" ? 0 : delimiter.Length);
             }
             switch (c)
             {
@@ -108,7 +133,7 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
                         await Until(sb, "*/", token);
                         // MariaDB's sandbox line has no ';' and must not swallow the next statement.
                         if (first && StartsWith(sb, Sandbox) && await RestOfLineBlank(sb, token))
-                            return new SqlStatement(Text(sb), start, SqlStatementKind.Meta);
+                            return new SqlStatement(Text(sb), start, SqlStatementKind.Meta, firstOffset, Offset);
                         continue;
                     }
                     await SkipBlockComment(token);
@@ -123,7 +148,7 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
             if (!char.IsWhiteSpace(c)) Mark();
             Take(code ? sb : null); // whitespace before the first code char is not kept
         }
-        return code ? new SqlStatement(Text(sb), start) : null;
+        return code ? new SqlStatement(Text(sb), start, SqlStatementKind.Sql, firstOffset, Offset) : null;
     }
 
     public async Task<string?> NextCopyLineAsync(CancellationToken token)
@@ -141,6 +166,7 @@ internal sealed partial class SqlScriptReader(Stream stream, Engine engine, bool
         token.ThrowIfCancellationRequested();
         if (pos > 0)
         {
+            bufferStart += pos;
             Array.Copy(buf, pos, buf, 0, len - pos);
             len -= pos;
             pos = 0;

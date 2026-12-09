@@ -1,4 +1,7 @@
 {
+  "Run all (Ctrl+Shift+Enter)": "Виконати все (Ctrl+Shift+Enter)",
+  "Run statement at cursor or selection (Ctrl+Enter)": "Виконати інструкцію під курсором або виділене (Ctrl+Enter)",
+  "Place the cursor on a statement or select the SQL to run.": "Поставте курсор на інструкцію або виділіть SQL, який треба виконати.",
   "Row form": "Форма рядка",
   "Open row in form": "Відкрити рядок у формі",
   "Row {0} of {1}": "Рядок {0} з {1}",

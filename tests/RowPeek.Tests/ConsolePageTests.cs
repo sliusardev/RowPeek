@@ -9,6 +9,41 @@ namespace RowPeek.Tests;
 
 public class ConsolePageTests
 {
+    [AvaloniaFact]
+    public async Task Keyboard_runs_the_caret_statement_or_script_and_warns_before_logging()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var log = new OperationLog(); var history = QueryHistoryTests.Fresh();
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, log, history: history);
+        ui.Window.Content = page;
+        await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
+        editor.Text = "UPDATE stock SET title='changed';\nSELECT 2 AS second;\n\n";
+        async Task Press(bool all = false)
+        {
+            editor.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+                Key = Avalonia.Input.Key.Enter, KeyModifiers = Avalonia.Input.KeyModifiers.Control |
+                    (all ? Avalonia.Input.KeyModifiers.Shift : Avalonia.Input.KeyModifiers.None) });
+            await ui.Idle();
+        }
+        editor.CaretOffset = editor.Text.Length;
+        await Press();
+        Assert.Empty(log.Operations); Assert.Empty(history.Load());
+        Assert.Contains(page.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == Lang.T("Place the cursor on a statement or select the SQL to run."));
+        int caret = editor.Text.IndexOf("second", StringComparison.Ordinal);
+        editor.CaretOffset = caret;
+        await Press();
+        Assert.Equal("SELECT 2 AS second;", Assert.Single(history.Load()).Sql);
+        Assert.Equal("SELECT 2 AS second;", Assert.Single(log.Operations).Entries().Single().Text);
+        Assert.Equal(caret, editor.CaretOffset);
+        Assert.Empty(editor.SelectedText);
+        Assert.Equal("Alpha", db.Scalar("SELECT title FROM stock WHERE site=1"));
+        editor.Select(editor.Text.IndexOf("SELECT", StringComparison.Ordinal), "SELECT 2 AS second;".Length);
+        await Press(all: true);
+        Assert.Equal("changed", db.Scalar("SELECT title FROM stock WHERE site=1"));
+        Assert.Equal("SELECT 2 AS second;", editor.SelectedText);
+    }
+
     [Theory]
     [InlineData("MySQL")]
     [InlineData("PostgreSQL")]
@@ -34,10 +69,10 @@ public class ConsolePageTests
     public async Task Shows_the_last_result_set_with_columns()
     {
         using var db = new Sqlite(); using var ui = new Ui();
-        var (_, editor, run, results) = Open(ui, db);
+        var (page, editor, _, results) = Open(ui, db);
         await ui.Idle();
         editor.Text = "SELECT 1 AS a; SELECT 'x' AS b, NULL AS c;";
-        await ui.Click(run);
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll")));
         Assert.Null(ui.Failure);
         Assert.Equal(["b", "c"], results.Columns.Select(c => ((TextBlock)c.Header!).Text));
         Assert.Contains(results.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "<null>" && t.Classes.Contains("placeholder"));

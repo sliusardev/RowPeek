@@ -26,6 +26,22 @@ public class EngineTests
 {
     private const string Scratch = "rowpeek_check";
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Console_runs_the_routine_under_the_caret(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string routine = s.Table("caret_routine");
+        string sql = s.MySql ? $"DELIMITER ;;\nCREATE PROCEDURE {routine}() BEGIN SELECT 32; END;;\nDELIMITER ;"
+            : $"CREATE FUNCTION {routine}() RETURNS integer AS $$ BEGIN RETURN 32; END; $$ LANGUAGE plpgsql;";
+        var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, text: "SELECT 1;\n" + sql);
+        ui.Window.Content = page; await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
+        editor.CaretOffset = editor.Text.IndexOf("32", StringComparison.Ordinal);
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        Assert.Null(ui.Failure);
+        Assert.Equal("32", s.Scalar(s.MySql ? $"CALL {routine}()" : $"SELECT {routine}()"));
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Row_form_stages_and_saves_text(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();
@@ -308,7 +324,7 @@ public class EngineTests
         var console = new ConsolePage(p, db, null, ui.Work, text: unlock + ";\n" + update);
         ui.Window.Content = console;
         await ui.Idle();
-        var run = console.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        var run = console.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll"));
         await ui.Click(run);
         Assert.NotNull(ui.Failure);
         // Even when the session was made writable some other way, the next run starts read-only again.
@@ -411,7 +427,7 @@ public class EngineTests
         var page = new ConsolePage(s.Profile, s.Db, null, ui.Work);
         ui.Window.Content = page; await ui.Idle();
         var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
-        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll"));
         var results = page.GetVisualDescendants().OfType<DataGrid>().Single();
         if (s.MySql)
         {
@@ -1176,7 +1192,7 @@ public class EngineTests
         ui.Window.Content = page; await ui.Idle();
         Assert.Contains(page.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == Lang.T("Read-only") && t.IsVisible);
         var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
-        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll"));
         string before = s.Scalar($"SELECT COUNT(*) FROM {s.Table("stock")}");
 
         foreach (var sql in new[] { "DELETE FROM stock", $"DELETE FROM {s.Table("stock")}", "SELECT 1; UPDATE stock SET note = 'x'" })
@@ -1238,7 +1254,7 @@ public class EngineTests
 
         s.Exec($"CREATE TABLE {s.Table("stock_copy")} AS SELECT * FROM {s.Table("stock")} WHERE 1 = 0");
         editor.Text = insert.Text.Replace("INSERT INTO stock ", "INSERT INTO stock_copy ");
-        await ui.Click(run);
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll")));
         Assert.Null(ui.Failure);
         editor.Text = "SELECT * FROM stock_copy ORDER BY site";
         await ui.Click(run);

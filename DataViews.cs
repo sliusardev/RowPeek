@@ -183,8 +183,10 @@ internal sealed class ConsolePage : Grid
         this.db = db;
         this.work = work;
         RowDefinitions = new RowDefinitions("Auto,*,Auto,*");
-        var execute = ButtonIcons.Tool("Run SQL", ButtonIcons.Run);
+        var execute = ButtonIcons.Tool("Run statement at cursor or selection (Ctrl+Enter)", ButtonIcons.Run);
         execute.Classes.Add("run");
+        var executeAll = ButtonIcons.Tool("Run all (Ctrl+Shift+Enter)", ButtonIcons.RunAll);
+        executeAll.Classes.Add("runAll");
         var showHistory = ButtonIcons.Tool("Query history", ButtonIcons.History);
         showHistory.Classes.Add("history");
         showHistory.IsVisible = history != null;
@@ -222,7 +224,7 @@ internal sealed class ConsolePage : Grid
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { execute, showHistory, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
+            Children = { execute, executeAll, showHistory, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
@@ -272,9 +274,31 @@ internal sealed class ConsolePage : Grid
         }, RoutingStrategies.Tunnel);
         foreach (var keyword in SqlKeywords) completions.Add(keyword);
         _ = LoadDbCompletions();
-        Task Execute() => work(async stop =>
+        var highlight = new RunHighlight(editor);
+        Task Execute(bool all = false) => work(async stop =>
         {
-            string sql = string.IsNullOrEmpty(editor.SelectedText) ? editor.Text : editor.SelectedText;
+            string sql;
+            bool single = false;
+            if (all) { sql = editor.Text; highlight.Show(0, sql.Length); }
+            else if (editor.SelectionLength > 0)
+            {
+                sql = editor.SelectedText;
+                highlight.Show(editor.SelectionStart, editor.SelectionLength);
+            }
+            else
+            {
+                string source = editor.Text;
+                if (SqlCaret.StatementAt(source, editor.CaretOffset, profile.Engine) is not { } range)
+                {
+                    message.Bind(TextBlock.TextProperty, Lang.Label("Place the cursor on a statement or select the SQL to run."));
+                    message.Res(TextBlock.ForegroundProperty, "Text.Warning");
+                    return;
+                }
+                single = true;
+                sql = range.Sql(source);
+                highlight.Show(range.Start, range.End - range.Start);
+            }
+            message.Res(TextBlock.ForegroundProperty, "Text.Primary");
             var op = log?.Start(Lang.T("SQL console"), profile.Name);
             var started = DateTimeOffset.Now;
             string? at = Database;
@@ -309,7 +333,7 @@ internal sealed class ConsolePage : Grid
                     await use.ExecuteNonQueryAsync(token);
                 }
                 using var cmd = db.CreateCommand();
-                cmd.CommandText = await CommandText(profile, sql, token);
+                cmd.CommandText = single ? sql : await CommandText(profile, sql, token);
                 // Show the last result set that returns columns; statements without columns only add to the affected count.
                 var (last, sets, changed) = await DbWork.Run(db, async () =>
                 {
@@ -362,6 +386,7 @@ internal sealed class ConsolePage : Grid
             }
         });
         execute.Click += async (_, _) => await Execute();
+        executeAll.Click += async (_, _) => await Execute(all: true);
         // A run from the history goes to the end of the console, selected, so Run executes just it; the console's
         // own text stays (Ctrl+Z takes the insert back). The run's database is picked again on the same connection.
         UseHistory = async choice =>
@@ -392,8 +417,8 @@ internal sealed class ConsolePage : Grid
         };
         AddHandler(KeyDownEvent, async (_, e) =>
         {
-            if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta)
-            { e.Handled = true; await Execute(); }
+            if (e.Key == Key.Enter && (e.KeyModifiers & ~KeyModifiers.Shift) is KeyModifiers.Control or KeyModifiers.Meta)
+            { e.Handled = true; await Execute(e.KeyModifiers.HasFlag(KeyModifiers.Shift)); }
         }, RoutingStrategies.Tunnel);
         left.Children.Add(message);
         export.Click += (_, _) =>

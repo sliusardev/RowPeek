@@ -37,6 +37,7 @@ internal static class ButtonIcons
     public const string Filter = "M3,5 H21 L14,13 V18 L10,20 V13 Z";
     public const string Refresh = "M20,9 A8,8 0 1 0 20,16 M20,3 V9 H14";
     public const string Run = "M7,4 L20,12 7,20 Z";
+    public const string RunAll = "M3,5 L12,12 3,19 Z M13,5 L22,12 13,19 Z";
     /// A clock with a counter-clockwise arrow: the history of runs.
     public const string History = "M3,12 A9,9 0 1 0 6,5.3 M3,3 V8 H8 M12,7 V12 L15.5,14";
     public const string Terminal ="M4,6 L10,12 4,18 M12,18 H20";

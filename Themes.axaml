@@ -14,6 +14,7 @@
    <SolidColorBrush x:Key="Bg.Window" Color="#1E1F22"/>
    <SolidColorBrush x:Key="Bg.Panel" Color="#2B2D30"/>
    <SolidColorBrush x:Key="Bg.Editor" Color="#1E1F22"/>
+   <SolidColorBrush x:Key="Editor.RunHighlight" Color="#34455D"/>
    <SolidColorBrush x:Key="Bg.Footer" Color="#26282B"/>
    <SolidColorBrush x:Key="Bg.Hover" Color="#393B40"/>
    <SolidColorBrush x:Key="Bg.Selected" Color="#2E436E"/>
@@ -75,6 +76,7 @@
    <SolidColorBrush x:Key="Bg.Window" Color="#FFFFFF"/>
    <SolidColorBrush x:Key="Bg.Panel" Color="#F7F8FA"/>
    <SolidColorBrush x:Key="Bg.Editor" Color="#FFFFFF"/>
+   <SolidColorBrush x:Key="Editor.RunHighlight" Color="#D7E5FC"/>
    <SolidColorBrush x:Key="Bg.Footer" Color="#F2F3F5"/>
    <SolidColorBrush x:Key="Bg.Hover" Color="#E8EAED"/>
    <SolidColorBrush x:Key="Bg.Selected" Color="#D5E1FF"/>
