@@ -9,6 +9,28 @@ namespace RowPeek.Tests;
 public class DataPageTests
 {
     [AvaloniaFact]
+    public async Task Saving_through_a_logged_operation_records_each_statement_and_the_result()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var op = new OperationLog().Start("save", "t");
+        var page = new DataPage(db.Profile, db.Db, new TableName("main", "stock"), ui.Work, saveWork: job => ui.Work(t => job(op, t)))
+            { ConfirmChanges = (_, _) => Task.FromResult(true) };
+        ui.Window.Content = page;
+        await page.Load(0, default);
+        await ui.Idle();
+        page.Rows()[0][2].Set("O'Brien");
+        page.Rows()[1].Deleted = true;
+        await page.Submit();
+        await ui.Idle();
+        Assert.Null(ui.Failure);
+        var statements = op.Entries().Where(e => e.Kind == LogKind.Statement).Select(e => e.Text).ToArray();
+        Assert.Equal(2, statements.Length);
+        Assert.StartsWith("DELETE FROM \"main\".\"stock\"", statements[0]);
+        Assert.StartsWith("UPDATE \"main\".\"stock\" SET \"title\" = 'O''Brien'", statements[1]);
+        Assert.Equal(Lang.T("Changes applied: {0}", 2), op.Summary);
+    }
+
+    [AvaloniaFact]
     public async Task Preview_cancel_keeps_changes_and_copied_sql_matches_apply()
     {
         using var db = new Sqlite(); using var copy = new Sqlite(); using var ui = new Ui();

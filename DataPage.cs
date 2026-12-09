@@ -42,7 +42,7 @@ internal sealed class DataPage : DockPanel
     private readonly DbConnection db;
     private readonly TableName table;
     private readonly Func<Func<CancellationToken, Task>, Task> work;
-    private readonly Func<Func<CancellationToken, Task>, Task> saveWork;
+    private readonly Func<Func<LogOperation?, CancellationToken, Task>, Task> saveWork;
     private ObservableCollection<TableRow> rows = [];
     private string[] columns = [];
     private Type[] types = [];
@@ -89,14 +89,14 @@ internal sealed class DataPage : DockPanel
 
     public DataPage(Profile profile, DbConnection db, TableName table, Func<Func<CancellationToken, Task>, Task> work,
         Action? openConsole = null, Func<TableName, string, Task>? openRows = null,
-        Func<Func<CancellationToken, Task>, Task>? saveWork = null)
+        Func<Func<LogOperation?, CancellationToken, Task>, Task>? saveWork = null)
     {
         this.profile = profile;
         this.openRows = openRows;
         this.db = db;
         this.table = table;
         this.work = work;
-        this.saveWork = saveWork ?? work;
+        this.saveWork = saveWork ?? (job => work(token => job(null, token)));
         ConfirmChanges = (summary, sql) => TopLevel.GetTopLevel(this) is Window owner
             ? SqlPreviewDialog.Show(owner, Lang.T("Review changes"), summary, sql) : Task.FromResult(false);
         void ApplyDensity()
@@ -716,13 +716,14 @@ internal sealed class DataPage : DockPanel
         await saveWork(Save);
     }
 
-    private async Task Save(CancellationToken token)
+    /// Applies the staged changes; with a log operation, every executed statement is recorded in the Log panel.
+    private async Task Save(LogOperation? op, CancellationToken token)
     {
         if (!Writable || !HasChanges) return;
         int applied = rows.Count(r => r.Changed);
         var selected = showForm.IsChecked == true ? grid.SelectedItem as TableRow : null;
         var selectedKey = selected is { Deleted: false } ? keyIndices.Select(i => selected[i].Value).ToArray() : null;
-        await DbWork.Run(db, () => Write(token), token);
+        await DbWork.Run(db, () => Write(op, token), token);
         // Committed: drop the staged rows before reloading so a failed reload cannot leave stale edits on screen.
         rows = [];
         grid.ItemsSource = rows;
@@ -731,11 +732,12 @@ internal sealed class DataPage : DockPanel
         if (selectedKey != null)
             grid.SelectedItem = rows.FirstOrDefault(r => keyIndices.Select(i => r[i].Value).SequenceEqual(selectedKey));
         notice = (Lang.T("Changes applied: {0}", applied), "Text.Success");
+        op?.Report(null, notice.Value.Text);
         UpdateState();
     }
 
     /// The database half of Save; touches no control, so on SQLite it runs off the UI thread.
-    private async Task Write(CancellationToken token)
+    private async Task Write(LogOperation? op, CancellationToken token)
     {
         // Check every changed row first, so a conflict is reported before anything is written
         // (this is the only protection on storage engines without transactions).
@@ -747,12 +749,17 @@ internal sealed class DataPage : DockPanel
                 throw new InvalidOperationException(Lang.T("A row changed in the database. No changes were saved."));
         }
         using var transaction = await db.BeginTransactionAsync(token);
+        // The literal plan lists the same statements in the same order; it is only the readable text for the log.
+        var logged = op == null ? null : changes.Plan(rows, literals: true).Select(s => s.Sql).ToList();
+        int index = 0;
         foreach (var statement in changes.Plan(rows))
         {
             using var cmd = statement.Command(db);
             cmd.Transaction = transaction;
+            var started = System.Diagnostics.Stopwatch.StartNew();
             if (await cmd.ExecuteNonQueryAsync(token) != 1)
                 throw new InvalidOperationException(Lang.T("A row changed in the database. No changes were saved."));
+            op?.Statement(logged![index++], started.Elapsed, 1);
         }
         await transaction.CommitAsync(token);
     }

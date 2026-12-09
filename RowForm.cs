@@ -139,8 +139,11 @@ internal sealed class RowForm : DockPanel
             input.AcceptsReturn = baseline.Length > 80 || baseline.Contains('\n');
             input.TextWrapping = input.AcceptsReturn ? TextWrapping.Wrap : TextWrapping.NoWrap;
             field.Opacity = row.Deleted ? 0.7 : 1;
-            string tone = row.Deleted ? "Row.Deleted" : row.Inserted ? "Row.Inserted" : cell.Dirty ? "Cell.Modified" : "Bg.Editor";
+            // A field that cannot be edited sits flat on the panel with dimmer text, so it reads as fixed before anyone types.
+            string tone = row.Deleted ? "Row.Deleted" : row.Inserted ? "Row.Inserted" : cell.Dirty ? "Cell.Modified"
+                : input.IsReadOnly ? "Bg.Panel" : "Bg.Editor";
             input.Res(TextBox.BackgroundProperty, tone);
+            input.Res(TextBox.ForegroundProperty, input.IsReadOnly && !row.Deleted ? "Text.Secondary" : "Text.Primary");
         }
         void Save() { if (!input.IsReadOnly && input.Text != baseline) cell.Set(input.Text ?? ""); }
         input.GotFocus += (_, _) => { commit = Save; pending = () => !input.IsReadOnly && input.Text != baseline; };

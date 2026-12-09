@@ -131,6 +131,7 @@
   "No transactions · changes cannot be rolled back": "Без транзакцій · зміни не можна відкотити",
   "This table's storage engine has no transactions. Conflicts are checked before writing, but a failure in the middle cannot be undone.": "Рушій зберігання цієї таблиці не підтримує транзакцій. Конфлікти перевіряються до запису, але збій посередині не можна скасувати.",
   "Submit changes (Ctrl+S)": "Застосувати зміни (Ctrl+S)",
+  "Save changes: {0}": "Збереження змін: {0}",
   "Submit ({0})": "Застосувати ({0})",
   "{0}–{1} of {2:N0}": "{0}–{1} з {2:N0}",
   "Total rows matching the filter: {0:N0}": "Усього рядків за фільтром: {0:N0}",

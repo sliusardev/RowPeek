@@ -1124,7 +1124,7 @@ internal sealed partial class MainWindow : Window
         await Work(s, async token =>
         {
             var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenTable(s, t, w),
-                job => Run(s, Lang.T("Submit changes (Ctrl+S)"), (_, token) => job(token)))
+                job => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job))
                 { Locked = s.Profile.IsReadOnly(name.Schema) };
             var tab = AddTab(s, name, page);
             page.IsEnabled = false;
