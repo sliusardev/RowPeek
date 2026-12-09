@@ -1,0 +1,113 @@
+# 14. Повний експорт таблиці й результату в CSV/JSON
+
+Розмір: M · Залежності: немає
+
+## Навіщо
+
+Зараз кнопка «CSV» на сторінці таблиці пише лише поточну сторінку (100 рядків), а експорт результату консолі перечитує все **в пам'ять** (`ConsolePage.ExportText` → `ResultGrid.Read(..., int.MaxValue)` → рядок `ResultExport.Write`). Таблиця на мільйони рядків або не експортується, або з'їдає пам'ять.
+
+## Поведінка
+
+### Сторінка таблиці
+
+1. Кнопка «CSV» стає кнопкою **«Export»** з меню:
+   - «Current page as CSV» — як зараз (рядки сторінки, без staged-видалених).
+   - «All rows…» — відкриває діалог експорту (нижче). У підказці пункту — кількість рядків з урахуванням фільтра, якщо вона вже відома («All rows (12 345)…»).
+2. «All rows» експортує **усі рядки таблиці з поточними `WHERE` і `ORDER BY`** сторінки (те, що користувач зараз бачить, але без пагінації). Незбережені правки не враховуються (у діалозі підпис: «Unsaved changes are not exported.», якщо вони є).
+
+### Консоль
+
+3. Кнопка «Export result» лишає меню CSV / JSON / SQL INSERT, але кожен пункт відкриває той самий діалог, а запис іде потоком.
+4. Правило повторного запуску не змінюється: результат перечитується повністю, лише якщо SQL лише читає (`ConsoleGuard`); інакше пишуться показані рядки й рядок стану про це каже (як зараз).
+
+### Діалог «Export {table / result}»
+
+Компактний (~520 px):
+- Format: CSV / JSON / SQL INSERT (для таблиці теж).
+- CSV: Delimiter (`,` за замовчуванням, `;`, Tab, `|`), Header row (так), NULL as (порожньо за замовчуванням; поле), Quote all fields (ні), Encoding: UTF-8 with BOM (за замовчуванням, для Excel) / UTF-8.
+- JSON: Array of objects (за замовчуванням) / JSON Lines (по об'єкту на рядок).
+- SQL INSERT: Rows per INSERT (1 за замовчуванням, до 1 000); таблиця-ціль (для таблиці — вона сама, для консолі — як зараз `ResultExport.TargetTable`).
+- Compress (.gz) — вимкнено.
+- Файл: «Choose file…» відкриває `SaveFilePickerAsync` з назвою `table.csv`/`.json`/`.sql`(+`.gz`).
+- Параметри запам'ятовуються до закриття застосунку.
+
+### Виконання
+
+- Таблиця: фоном через `MainWindow.RunJob` на окремому з'єднанні (сесія не `Busy`); консоль: так само, якщо SQL лише читає; інакше — показані рядки з пам'яті, синхронно.
+- Журнал: операція «Export {name} to {file}», прогрес «N rows» не частіше ніж раз на 250 мс, «Стоп». Скасування чи помилка видаляє недописаний файл.
+- Підсумок зеленим «Exported N rows to {file}»; у консолі — як зараз у рядку стану.
+
+## Технічний дизайн
+
+### Потоковий запис
+
+Перероби `ResultExport` так, щоб в основі був потоковий писар, а нинішні функції `Csv`/`Json`/`Insert`/`Write` стали тонкими обгортками (наявні тести `ResultExportTests` мають пройти без змін):
+
+```csharp
+internal sealed record CsvOptions(char Delimiter = ',', bool Header = true, string NullText = "", bool QuoteAll = false);
+internal sealed record ExportSettings(ExportFormat Format, CsvOptions Csv, bool JsonLines, int RowsPerInsert, string? InsertTable);
+
+internal sealed class ResultWriter : IAsyncDisposable
+{
+    public ResultWriter(TextWriter output, ExportSettings settings, Profile profile);
+    public Task Begin(string[] names, bool[] numeric, Func<object, string>[] formats);
+    public Task Row(object?[] values);   // raw values as ReadCell gives them
+    public Task End();
+}
+```
+
+- Значення беруться так само, як зараз у `ResultExport`: `Texts` (NULL, hex для `byte[]`, `Formats[i]`), `Number` для JSON і чисел в `INSERT`, `SqlLiteral.Format` для `INSERT`. Перенеси ці функції в писар, не дублюй.
+- `INSERT` з кількома рядками — `InsertBatch` з `SqlLiteral.cs` (межа рядків і ~1 МБ на команду).
+- JSON: `Utf8JsonWriter` поверх `Stream`, `Flush` кожні ~1 000 рядків.
+- CSV-екранування: поле з роздільником, `"`, `\n`, `\r` — у лапках; `QuoteAll` — завжди.
+
+### Джерело рядків
+
+- `TableExport.Rows(DbConnection db, Profile p, TableName t, string where, string? orderBy, bool desc, CancellationToken)` — `IAsyncEnumerable<object?[]>` разом з назвами/типами/форматерами. SQL будуй тим самим кодом, що й `DataPage.Query` (`TableSql.Predicate` для `WHERE`, той самий `ORDER BY`, ті самі форматери з `TableSql.FormatterFor`), лише без `LIMIT/OFFSET`. Найпростіше: винеси з `DataPage.Query` функцію, що будує `SELECT … FROM … WHERE … ORDER BY` в `DbCommand`, і клич її з обох місць.
+- Читай `ExecuteReaderAsync(CommandBehavior.SequentialAccess)` і `TableSql.ReadCell` для кожної клітинки, як сторінка.
+- PostgreSQL: великий результат Npgsql читає потоком сам; MySQL — MySqlConnector теж потоком за замовчуванням. Таймаут команди 0 (з'єднання `bulk: true`).
+- Консоль: `ConsolePage.ExportText` замінюється на потокову версію, що повторює `UseStatement` + `CommandText` і пише в `ResultWriter` останній набір із колонками (як зараз «останній набір результатів»). Для SQL, що змінює дані, — `ResultWriter` по рядках `results.Shown.Values`.
+
+### Діалог
+
+Новий `ResultExportDialog.cs` (або клас у `DumpDialogs.cs` поруч з `ExportDialog`) з `internal` полями для тестів.
+
+## Тести
+
+- `ResultExportTests`: наявні тести без змін; нові — CSV з `;`, без заголовка, `NullText = "NULL"`, `QuoteAll`; JSON Lines; `INSERT` по 3 рядки; потоковість (100 000 рядків через `ResultWriter` у `StreamWriter` у файл — пам'ять процесу не росте понад ~50 МБ).
+- `DataPageTests` (SQLite): «All rows» з фільтром і сортуванням дає рівно ті рядки в тому порядку; незбережені правки не потрапляють; скасування видаляє файл.
+- `ConsolePageTests`: експорт результату, обрізаного на 100 рядках, пише всі рядки потоком; SQL, що змінює дані, — лише показані.
+- `EngineTests` (live): 50 000 рядків таблиці MySQL і PostgreSQL з NULL, числами, датами, `bytea`/`BLOB`, кирилицею в CSV і JSON; перевір кількість рядків і кілька значень.
+- `ScreenshotTests`: діалог у двох темах.
+
+## Переклади
+
+| English | Українська |
+|---|---|
+| Export | Експорт |
+| Current page as CSV | Поточна сторінка в CSV |
+| All rows… | Усі рядки… |
+| All rows ({0})… | Усі рядки ({0})… |
+| Export {0} | Експорт {0} |
+| Format | Формат |
+| Header row | Рядок заголовків |
+| NULL as | NULL як |
+| Quote all fields | Брати в лапки всі поля |
+| UTF-8 with BOM | UTF-8 з BOM |
+| Array of objects | Масив об'єктів |
+| JSON Lines | JSON Lines |
+| Rows per INSERT | Рядків в INSERT |
+| Compress (.gz) | Стиснути (.gz) |
+| Unsaved changes are not exported. | Незбережені зміни не експортуються. |
+| Export {0} to {1} | Експорт {0} у {1} |
+| Exported {0} rows to {1} | Експортовано рядків: {0} у {1} |
+
+(Перевір наявні ключі — частина є з пункту 6.)
+
+## Готово, коли
+
+Таблиця будь-якого розміру з фільтром і сортуванням і повний результат запиту пишуться у файл потоком з прогресом і «Стоп» на всіх рушіях; пам'ять не залежить від кількості рядків.
+
+## Поза межами
+
+Excel `.xlsx`, Markdown/HTML як формати файлу (Markdown є для копіювання), експорт кількох таблиць у CSV одним махом.

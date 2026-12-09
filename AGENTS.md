@@ -1,0 +1,70 @@
+# AGENTS.md — як працювати в RowPeek
+
+Цей файл для AI-агентів (Codex, Claude Code та інших), які продовжують розробку. Спершу прочитай його, потім [`docs/specs/README.md`](docs/specs/README.md).
+
+## Що це
+
+RowPeek — десктопний клієнт баз даних на C# (.NET 10) і Avalonia 11.3 для PostgreSQL, MySQL (і MariaDB/Percona) та SQLite, у стилі DataGrip. Загальна специфікація й поточний стан функцій — у [`SPEC.md`](SPEC.md). Детальні спеки наступних задач — у [`docs/specs/`](docs/specs/).
+
+## Порядок роботи
+
+1. Бери **перший незроблений пункт** з таблиці в `docs/specs/README.md`, по одному. Не берися за кілька пунктів одночасно.
+2. Прочитай його спеку повністю, потім код, який вона згадує. Спека описує намір і рекомендовану будову; якщо код уже інший, ніж у спеці, правильний код, а не спека. Тоді відійди від спеки і коротко запиши це в розділі «Відхилення» наприкінці файлу спеки.
+3. Спершу тести (xUnit + Avalonia.Headless), потім код. Тести мають покривати всі три рушії: SQLite працює завжди, MySQL і PostgreSQL — live-тестами `EngineTests` з `ROWPEEK_ENGINES=1`.
+4. Перевір вигляд у темній і світлій темах: додай новий екран чи діалог у `ScreenshotTests` (PNG пишуться в `TestResults/screens`) і подивись на картинки.
+5. Коли пункт зроблено й усі тести зелені:
+   - познач його `[x]` у `SPEC.md` (розділ «Наступні задачі») і допиши туди 1–3 речення про те, як воно працює, у стилі сусідніх пунктів;
+   - познач «Готово» в таблиці `docs/specs/README.md`;
+   - зроби коміт на `master` (гілки й PR не потрібні).
+6. Повідомлення коміту англійською, у стилі історії (`feat: …`, `fix: …`, `docs: …`), одним рядком про суть.
+
+## Команди
+
+```bash
+dotnet build                                   # збірка застосунку
+dotnet test tests/RowPeek.Tests                # усі тести без живих серверів (SQLite, UI, теми, переклади, скриншоти)
+ROWPEEK_ENGINES=1 dotnet test tests/RowPeek.Tests   # + живі MySQL і PostgreSQL
+dotnet test tests/RowPeek.Tests --filter "FullyQualifiedName~DataPageTests"   # один клас
+```
+
+Live-тести за замовчуванням ходять на `root@127.0.0.1:3306` (MySQL) і `postgres@127.0.0.1:5432` (PostgreSQL) без пароля; змінні `ROWPEEK_MYSQL_HOST/PORT/USER/PASSWORD`, `ROWPEEK_PG_HOST/PORT/USER/PASSWORD/DATABASE`. Тести створюють і видаляють базу `rowpeek_check`. Якщо серверів немає, все одно запусти звичайні тести і скажи в підсумку, що live-тести не запускались.
+
+На Windows оболонка за замовчуванням — PowerShell 5.1: `&&` не працює, змінну задавай як `$env:ROWPEEK_ENGINES=1; dotnet test tests/RowPeek.Tests`.
+
+## Правила коду (їх перевіряють тести)
+
+- **Кольори лише через семантичні ключі теми** з `Themes.axaml` (словники Dark і Light з однаковими ключами): `control.Res(Property, "Text.Success")` у коді, `{DynamicResource …}` в AXAML. Жодних `Brush.Parse`, `Color.Parse`, `"#RRGGBB"` у коді (`GuardTests`). Новий ключ додавай в обидва словники (тест повноти тем).
+- **Усі рядки інтерфейсу англійською в коді** через `Lang.T("…")`, `Lang.Label("…")` (для прив'язок, що оновлюються при зміні мови), `ButtonIcons.Tool("tooltip", icon)`, `{local:Tr '…'}` в AXAML. Кожен такий рядок мусить мати переклад у `Locales/uk.json` з тими самими `{0}`-плейсхолдерами (тест повноти перекладу). Рядки, що йдуть у файли (SQL, CSV, дампи), не перекладаються.
+- Успіх — `Text.Success` (зелений), помилка — `Text.Error`, попередження — `Text.Warning`.
+- Відмінності рушіїв живуть у класах без UI (`TableSql`, `SchemaOps`, `SqlLiteral`, `DumpStructure`, `ConsoleGuard`…), а не в контролах.
+- Значення даних у SQL — лише параметрами (`TableSql.Parameter`); назви — лише через `Profile.Quote`. Вільний текст користувача в `WHERE` проходить через `TableSql.Predicate`.
+- Операції з базою на сесії йдуть через `work(...)`/`MainWindow.Work` (черга одного підключення); довгі фонові операції (імпорт, експорт) — через `MainWindow.RunJob` на окремому з'єднанні `Profile.CreateConnection(bulk: true)` із записом у `LogOperation`.
+- На SQLite код бази запускається через `DbWork.Run`, щоб не блокувати UI-потік.
+- Налаштування інтерфейсу — `UiSettings` (по файлу на налаштування в теці даних). Дані користувача (історія, збережені запити тощо) — файли в `AppPaths.DataDirectory`; у тестах це ізольована тека (`ROWPEEK_DATA_DIR`).
+- Паролі ніколи не пишуться у файли RowPeek: лише в системне сховище через `Secrets` (ключі `RowPeek/<id профілю>/<вид>`).
+- Діалоги будуються через `Dialogs.Shell` / `Dialogs.Frame` / `Dialogs.Footer` / `Dialogs.Action`: прокручуване тіло з полями 20 px, футер з кнопками завжди видно (допоміжні ліворуч, основні праворуч), висота не більша за екран. Довгі списки й SQL обмежуй висотою зі скролом.
+- Вигляд — строгий, як DataGrip/JetBrains New UI: пласкі панелі, тонкі роздільники, без карток і заокруглень; панелі інструментів з іконками `ButtonIcons` і підказками.
+- Коментарі в коді англійською, коротко і лише там, де «чому» неочевидне.
+
+## Карта коду
+
+| Файл | Що там |
+|---|---|
+| `MainWindow.cs` (+ `.Search.cs`, `.Structure.cs`, `.axaml`) | головне вікно: сесії (`Session`), дерево Провідника, контекстні меню, вкладки документів (`AddTab`, `CloseTab`), `Work`, `RunJob`, сторінка налаштувань |
+| `DataPage.cs` | сторінка таблиці: сітка, пагінація, `WHERE`/`ORDER BY`, staged-редагування, `Save`/`Write`, FK-навігація |
+| `TableSql.cs` | SQL сторінки таблиці: параметри, ключі, парсер фільтра, читання/форматування клітинок; `TableRow`/`TableCell` — модель редагування |
+| `DataViews.cs` | `ResultGrid` (сітка результатів), `ConsolePage` (SQL-консоль), автодоповнення |
+| `ValuePanel.cs` | бокова панель значення клітинки |
+| `ConsoleGuard.cs` | чи змінює SQL дані; захист read-only баз у консолі |
+| `SqlScriptReader.cs` | потоковий розбір SQL на інструкції (рядки, коментарі, `$tag$`, `DELIMITER`, COPY) |
+| `ResultExport.cs` | CSV/JSON/INSERT/TSV/Markdown з набору результатів |
+| `SqlLiteral.cs` | SQL-літерали рушіїв, пакети `INSERT` |
+| `DumpImporter.cs`, `DumpExporter.cs`, `DumpStructure.cs`, `DumpSql.cs`, `DumpDialogs.cs` | імпорт/експорт SQL-дампів |
+| `SchemaOps.cs`, `ObjectDialogs.cs` | створення/видалення схем, видалення/очищення таблиць |
+| `TableStructure.cs` | колонки, ключі, індекси таблиці з каталогу |
+| `ForeignLinks.cs` | зовнішні ключі для навігації |
+| `Profile.cs`, `ProfileStore.cs`, `ProfileDialog.cs`, `DriverParameters.cs`, `Secrets.cs`, `SshTunnel.cs` | профілі підключень, рядки підключення, паролі, SSH |
+| `OperationLog.cs`, `LogPanel.cs` | журнал операцій |
+| `QueryHistory.cs`, `HistoryWindow.cs` | історія запитів консолі |
+| `UiSettings.cs`, `AppTheme.cs`, `Themes.axaml`, `AppStyles.axaml`, `ButtonIcons.cs`, `Lang.cs`, `Locales/uk.json` | налаштування, теми, стилі, іконки, переклади |
+| `tests/RowPeek.Tests/` | тести; `TestSetup.cs` — ізольована тека даних, хост для сторінок у headless-вікні; `EngineTests.cs` — live-тести рушіїв |
