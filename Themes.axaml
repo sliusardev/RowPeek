@@ -30,6 +30,10 @@
    <SolidColorBrush x:Key="Text.Muted" Color="#6F737A"/>
    <SolidColorBrush x:Key="Text.Warning" Color="#E5C07B"/>
    <SolidColorBrush x:Key="Text.Error" Color="#F75464"/>
+   <SolidColorBrush x:Key="Env.Production" Color="#F75464"/>
+   <SolidColorBrush x:Key="Env.Staging" Color="#E0823D"/>
+   <SolidColorBrush x:Key="Env.Development" Color="#4C8DF0"/>
+   <SolidColorBrush x:Key="Env.Local" Color="#6F737A"/>
    <SolidColorBrush x:Key="Text.Success" Color="#6AAB73"/>
    <SolidColorBrush x:Key="Text.OnAccent" Color="#FFFFFF"/>
    <SolidColorBrush x:Key="Accent" Color="#3574F0"/>
@@ -93,6 +97,10 @@
    <SolidColorBrush x:Key="Text.Muted" Color="#8C8F99"/>
    <SolidColorBrush x:Key="Text.Warning" Color="#A86F00"/>
    <SolidColorBrush x:Key="Text.Error" Color="#D52D3A"/>
+   <SolidColorBrush x:Key="Env.Production" Color="#D52D3A"/>
+   <SolidColorBrush x:Key="Env.Staging" Color="#D9701E"/>
+   <SolidColorBrush x:Key="Env.Development" Color="#2F6FE0"/>
+   <SolidColorBrush x:Key="Env.Local" Color="#8C8F99"/>
    <SolidColorBrush x:Key="Text.Success" Color="#2E7D32"/>
    <SolidColorBrush x:Key="Text.OnAccent" Color="#FFFFFF"/>
    <SolidColorBrush x:Key="Accent" Color="#3574F0"/>

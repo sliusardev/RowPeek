@@ -9,6 +9,22 @@ namespace RowPeek;
 /// and a tint over the title bar. The colours are palette keys, so each theme has its own shade.
 internal static class ConnectionColors
 {
+    public static Control? TierBadge(DeploymentTier tier)
+    {
+        if (tier == DeploymentTier.None) return null;
+        string key = $"Env.{tier}";
+        var text = new TextBlock { FontSize = 10, Text = tier switch {
+            DeploymentTier.Production => "PROD", DeploymentTier.Staging => "STAGE", DeploymentTier.Development => "DEV", _ => "LOCAL" } };
+        return new Border { BorderThickness = new Thickness(1), Padding = new Thickness(3, 0), Margin = new Thickness(5, 0),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Child = text.Res(TextBlock.ForegroundProperty, key) }.Res(Border.BorderBrushProperty, key);
+    }
+
+    internal static void AddBanner(StackPanel body, Profile? profile, string? schema)
+    {
+        if (profile?.Tier is DeploymentTier.Staging or DeploymentTier.Production)
+            body.Children.Insert(0, new TextBlock { Text = SafeModeGate.Banner(profile, schema) }.Res(TextBlock.ForegroundProperty, $"Env.{profile.Tier}"));
+    }
+
     /// The palette key of the colour, or null for no colour.
     public static string? Key(ConnectionColor color) => color == ConnectionColor.None ? null : $"Connection.{color}";
 

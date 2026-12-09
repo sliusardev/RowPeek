@@ -106,7 +106,9 @@ internal sealed class DataPage : DockPanel
         this.work = work;
         this.saveWork = saveWork ?? (job => work(token => job(null, token)));
         ConfirmChanges = (summary, sql) => TopLevel.GetTopLevel(this) is Window owner
-            ? SqlPreviewDialog.Show(owner, Lang.T("Review changes"), summary, sql) : Task.FromResult(false);
+            ? SqlPreviewDialog.Show(owner, Lang.T("Review changes"), summary, sql, danger: profile.EffectiveSafety != SafeMode.Off,
+                warning: profile.EffectiveSafety == SafeMode.Off ? null : SafeModeGate.Banner(profile, table.Schema),
+                enterConfirms: profile.EffectiveSafety == SafeMode.Off) : Task.FromResult(false);
         void ApplyDensity()
         {
             grid.ApplyDensity();
@@ -693,7 +695,7 @@ internal sealed class DataPage : DockPanel
         grid.CommitEdit();
         value.Commit();
         if (!Writable || !HasChanges) return;
-        if (UiSettings.PreviewChanges)
+        if (UiSettings.PreviewChanges || profile.EffectiveSafety != SafeMode.Off)
         {
             ReviewSql preview;
             try { preview = Changes().Preview(rows); }

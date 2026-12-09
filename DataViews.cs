@@ -176,10 +176,15 @@ internal sealed class ConsolePage : Grid
     internal readonly ComboBox database = new() { MinWidth = 150, MaxWidth = 260, VerticalAlignment = VerticalAlignment.Center, Classes = { "toolbarCombo" } };
     internal string? Database => database.SelectedItem as string;
 
+    internal Func<SafeModeRequest, Task<bool>> ConfirmRun { get; set; }
+
     public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null,
         string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null)
     {
         this.profile = profile;
+        ConfirmRun = r => TopLevel.GetTopLevel(this) is Window owner
+            ? SqlPreviewDialog.Show(owner, Lang.T("Run on {0}?", profile.Name), r.Summary, new ReviewSql(r.Sql, null),
+                "Run", true, r.Banner, false, r.Warning) : Task.FromResult(false);
         this.db = db;
         this.work = work;
         RowDefinitions = new RowDefinitions("Auto,*,Auto,*");
@@ -227,6 +232,7 @@ internal sealed class ConsolePage : Grid
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
             Children = { execute, executeAll, format, showHistory, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
+        if (ConnectionColors.TierBadge(profile.Tier) is { } badge) left.Children.Add(badge);
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
@@ -327,7 +333,7 @@ internal sealed class ConsolePage : Grid
                 highlight.Show(range.Start, range.End - range.Start);
             }
             message.Res(TextBlock.ForegroundProperty, "Text.Primary");
-            var op = log?.Start(Lang.T("SQL console"), profile.Name);
+
             var started = DateTimeOffset.Now;
             string? at = Database;
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -335,6 +341,14 @@ internal sealed class ConsolePage : Grid
             {
                 if (!profile.NoHistory) history?.Add(new QueryRecord(started, profile.Id, profile.Name, at, sql, clock.ElapsedMilliseconds, rows, outcome, error));
             }
+            if (SafeModeGate.Check(profile, sql, at) is { } request && !await ConfirmRun(request))
+            {
+                string reason = Lang.T("Not confirmed (safe mode).");
+                Remember(QueryOutcome.Cancelled, null, reason);
+                message.Text = reason;
+                return;
+            }
+            var op = log?.Start(Lang.T("SQL console"), profile.Name);
             // The connection's query timeout stops a run the same way the Stop button does.
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
             if (profile.QueryTimeout > 0) limit.CancelAfter(TimeSpan.FromSeconds(profile.QueryTimeout));

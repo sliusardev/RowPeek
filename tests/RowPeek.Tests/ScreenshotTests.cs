@@ -341,6 +341,18 @@ public class ScreenshotTests
         var ssh = mysql with { Name = "shop-production", Color = ConnectionColor.Red, Ssh = new SshSettings("bastion.example.com", 22, "deploy", null, "SHA256:q3vX0d1mZp7c4Yk2Hn8sW5tR6uJ9aB0eF1gL2iO3pQ4") };
         Shoot(new ProfileDialog(null), dir, "profile-new");
         Shoot(new ProfileDialog(mysql), dir, "profile-mysql");
+        Shoot(new ProfileDialog(sqlite with { Tier = DeploymentTier.Production }), dir, "profile-production");
+        var production = mysql with { Tier = DeploymentTier.Production };
+        var guarded = SafeModeGate.Check(production, "SELECT 1; DELETE FROM orders", "shop")!;
+        Shoot(SqlPreviewDialog.Create(Lang.T("Run on {0}?", production.Name), guarded.Summary, new(guarded.Sql, null),
+            "Run", true, guarded.Banner, false, guarded.Warning), dir, "safe-run");
+        var badges = new MainWindow();
+        var prodSession = badges.AddSession(production);
+        badges.AddSession(pg with { Tier = DeploymentTier.Staging });
+        badges.current = prodSession;
+        badges.UpdateChrome();
+        Shoot(badges, dir, "environments");
+        badges.Close();
         Shoot(new ProfileDialog(ssh), dir, "profile-ssh");
         Shoot(new ProfileDialog(sqlite), dir, "profile-sqlite");
         ShootAdvanced(pg, dir, "profile-advanced");

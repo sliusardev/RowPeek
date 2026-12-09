@@ -47,7 +47,7 @@ internal sealed class CsvImportDialog
         return row;
     }
 
-    public CsvImportDialog(TableName table, IReadOnlyList<ColumnInfo> columns)
+    public CsvImportDialog(TableName table, IReadOnlyList<ColumnInfo> columns, Profile? profile = null)
     {
         this.columns = columns;
         Window = new Window { Title = Lang.T("Import CSV into {0}", $"{table.Schema}.{table.Table}"), Width = 900 };
@@ -65,6 +65,7 @@ internal sealed class CsvImportDialog
             Line(empty, Dialogs.Labeled(Lang.T("Treat as NULL text"), nullText), trim),
             Line(Dialogs.Labeled(Lang.T("Transaction"), mode), Dialogs.Labeled(Lang.T("Rows per batch"), batch), skipErrors)
         }};
+        ConnectionColors.AddBanner(body, profile, table.Schema);
         Dialogs.Frame(Window, body, summary, cancel, ok);
         Window.Opened += (_, _) =>
         {

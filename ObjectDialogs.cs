@@ -24,6 +24,7 @@ internal sealed class SchemaDialog
     {
         profile = p;
         var body = new StackPanel { Spacing = 12 };
+        ConnectionColors.AddBanner(body, p, null);
         body.Children.Add(Dialogs.Labeled(Lang.T(p.Engine == Engine.SQLite ? "Schema alias" : p.Engine == Engine.MySQL ? "Database name" : "Schema name"), name));
         if (p.Engine == Engine.MySQL)
         {
@@ -115,6 +116,7 @@ internal sealed class DropDialog
         profile = p; this.kind = kind; this.schema = schema; this.tables = tables;
         Expected = kind == DropKind.DropSchema ? schema! : tables.Count == 1 ? (qualify ? $"{tables[0].Schema}.{tables[0].Table}" : tables[0].Table) : tables.Count.ToString();
         var body = new StackPanel { Spacing = 10 };
+        ConnectionColors.AddBanner(body, p, schema ?? tables.FirstOrDefault()?.Schema);
         string question = kind switch
         {
             DropKind.DropSchema => Lang.T("Drop schema {0} and everything in it?", schema!),

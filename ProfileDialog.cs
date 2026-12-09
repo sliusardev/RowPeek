@@ -187,11 +187,36 @@ internal sealed class ProfileDialog : Window
             ItemsSource = Enum.GetValues<ConnectionColor>(), SelectedItem = original?.Color ?? ConnectionColor.None, Width = 170,
             ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<ConnectionColor>((c, _) => ConnectionColors.Choice(c))
         };
+        var tier = new ComboBox { ItemsSource = Enum.GetValues<DeploymentTier>().Select(t => Lang.T(t.ToString())).ToArray(),
+            SelectedIndex = (int)(original?.Tier ?? DeploymentTier.None), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var safety = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        SafeMode? explicitSafety = original?.Safety;
+        void SyncSafety()
+        {
+            var selected = explicitSafety;
+            string[] labels = [Lang.T("Off"), Lang.T("Confirm changes"), Lang.T("Confirm every query")];
+            safety.ItemsSource = new[] { Lang.T("Automatic ({0})", labels[(int)Profile.DefaultSafety((DeploymentTier)tier.SelectedIndex)]) }.Concat(labels).ToArray();
+            safety.SelectedIndex = selected == null ? 0 : (int)selected + 1;
+        }
+        SyncSafety();
+        safety.SelectionChanged += (_, _) => explicitSafety = safety.SelectedIndex <= 0 ? null : (SafeMode)(safety.SelectedIndex - 1);
         var colorHint = Hint(Lang.T("Marks the connection in the explorer, the title bar and its tabs; red for production, for example."));
         colorHint.VerticalAlignment = VerticalAlignment.Center;
         colorHint.Margin = new Thickness(12, 0, 0, 0);
         DockPanel.SetDock(color, Dock.Left);
         body.Children.Add(Dialogs.Labeled(Lang.T("Color"), new DockPanel { Children = { color, colorHint } }));
+        body.Children.Add(Pair(Dialogs.Labeled(Lang.T("Environment"), tier), Dialogs.Labeled(Lang.T("Safe mode"), safety), 230));
+        var red = new Button { Content = Lang.T("Use red") };
+        var tip = new DockPanel();
+        DockPanel.SetDock(red, Dock.Right);
+        tip.Children.Add(red);
+        tip.Children.Add(Hint(Lang.T("Tip: give production connections a colour, e.g. red.")));
+        body.Children.Add(tip);
+        void ShowTip() => tip.IsVisible = (DeploymentTier)tier.SelectedIndex == DeploymentTier.Production && color.SelectedItem is ConnectionColor.None;
+        red.Click += (_, _) => color.SelectedItem = ConnectionColor.Red;
+        color.SelectionChanged += (_, _) => ShowTip();
+        tier.SelectionChanged += (_, _) => { SyncSafety(); ShowTip(); };
+        ShowTip();
         readOnly = Option(Lang.T("Read-only connection"), original?.ReadOnly ?? false);
         body.Children.Add(new StackPanel
         {
@@ -296,7 +321,7 @@ internal sealed class ProfileDialog : Window
                 kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false, readOnly.IsChecked == true,
                 original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && (store != null ? savePassword.IsChecked == true : original?.SavePassword ?? false),
                 (ConnectionColor)(color.SelectedItem ?? ConnectionColor.None), connectSeconds, querySeconds,
-                driverValues.Count > 0 ? driverValues : null, noHistory.IsChecked == true) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
+                driverValues.Count > 0 ? driverValues : null, noHistory.IsChecked == true, (DeploymentTier)tier.SelectedIndex, explicitSafety) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
         }
         Read = ReadProfile;
         var test = new Button { Content = Lang.T("Test connection") };

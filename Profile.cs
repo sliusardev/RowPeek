@@ -20,10 +20,12 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
     bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null, SshSettings? Ssh = null,
     bool SavePassword = false, ConnectionColor Color = ConnectionColor.None,
     int ConnectTimeout = Profile.DefaultConnectTimeout, int QueryTimeout = 0, IReadOnlyDictionary<string, string>? DriverParameters = null,
-    bool NoHistory = false)
+    bool NoHistory = false, DeploymentTier Tier = DeploymentTier.None, SafeMode? Safety = null)
 {
     /// Seconds to wait for the server (and the SSH server) to answer before giving up.
     public const int DefaultConnectTimeout = 15;
+    [JsonIgnore] public SafeMode EffectiveSafety => Safety ?? DefaultSafety(Tier);
+    internal static SafeMode DefaultSafety(DeploymentTier tier) => tier == DeploymentTier.Production ? SafeMode.ConfirmChanges : SafeMode.Off;
 
     /// The SSH password or private key passphrase; kept in the system store only when <see cref="SavePassword"/> is set.
     [JsonIgnore] public string SshPassword { get; set; } = "";

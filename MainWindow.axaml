@@ -180,6 +180,7 @@
       <StackPanel Orientation="Horizontal" Spacing="6">
        <Border Name="workspaceMark" Width="3" Height="14" CornerRadius="1.5" VerticalAlignment="Center" IsVisible="False"/>
        <TextBlock Name="workspaceTitle" Text="RowPeek" FontWeight="SemiBold" VerticalAlignment="Center"/>
+       <ContentControl Name="workspaceTier"/>
        <PathIcon Name="sessionChevron" Width="9" Height="9" Foreground="{DynamicResource Text.Secondary}" Data="M6,9 L12,15 18,9" VerticalAlignment="Center"/>
       </StackPanel>
      </Button>

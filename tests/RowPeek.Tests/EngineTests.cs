@@ -26,6 +26,25 @@ public class EngineTests
 {
     private const string Scratch = "rowpeek_check";
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Production_write_requires_confirmation_before_execution(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string table = s.Table("guarded");
+        s.Exec($"CREATE TABLE {table}(n INT); INSERT INTO {table} VALUES (1)");
+        bool allow = false;
+        var page = new ConsolePage(s.Profile with { Tier = DeploymentTier.Production }, s.Db, null, ui.Work,
+            text: $"DELETE FROM {table}") { ConfirmRun = _ => Task.FromResult(allow) };
+        ui.Window.Content = page;
+        await ui.Idle();
+        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"));
+        await ui.Click(run);
+        Assert.Equal("1", s.Scalar($"SELECT COUNT(*) FROM {table}"));
+        allow = true;
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        Assert.Equal("0", s.Scalar($"SELECT COUNT(*) FROM {table}"));
+    }
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Console_runs_the_routine_under_the_caret(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();

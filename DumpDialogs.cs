@@ -40,6 +40,7 @@ internal sealed class ImportDialog
         profile = p;
         this.tables = tables;
         var body = new StackPanel { Spacing = 12 };
+        ConnectionColors.AddBanner(body, p, selected);
         var row = new DockPanel();
         browse.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(browse, Dock.Right);

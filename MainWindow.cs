@@ -649,7 +649,13 @@ internal sealed partial class MainWindow : Window
         line.Children.Add(mark);
         line.Children.Add(icon);
         if (p.ReadOnly) line.Children.Add(LockGlyph());
-        line.Children.Add(text);
+        if (ConnectionColors.TierBadge(p.Tier) is { } badge)
+        {
+            DockPanel.SetDock(text, Dock.Left);
+            line.Children.Add(text);
+            line.Children.Add(badge);
+        }
+        else line.Children.Add(text);
         row.Children.Add(line); // the text trims before the button
         Grid.SetColumn(action, 1);
         row.Children.Add(action);
@@ -1046,7 +1052,7 @@ internal sealed partial class MainWindow : Window
         TableStructure? structure = null;
         await Work(s, async token => structure = await DbWork.Run(sessionDb, () => TableStructure.Load(sessionDb, s.Profile, table, token), token));
         if (structure == null) return;
-        var dialog = new CsvImportDialog(table, structure.Columns);
+        var dialog = new CsvImportDialog(table, structure.Columns, s.Profile);
         var request = await (ask?.Invoke(dialog) ?? dialog.Window.ShowDialog<CsvImportRequest?>(this));
         if (request == null || s.Database != sessionDb || Blocked(s, table.Schema)) return;
         bool done = false;
@@ -1290,6 +1296,8 @@ internal sealed partial class MainWindow : Window
         hintPanel.IsVisible = tabs.ItemCount == 0;
         hint.Bind(TextBlock.TextProperty, Lang.Label(open ? "Open a table or an SQL console." : "Create or open a connection."));
         workspaceTitle.Text = s?.Profile.Name ?? "RowPeek";
+        workspaceTier.Content = ConnectionColors.TierBadge(s?.Profile.Tier ?? DeploymentTier.None);
+        workspaceTier.IsVisible = workspaceTier.Content != null;
         var color = s?.Profile.Color ?? ConnectionColor.None;
         workspaceMark.IsVisible = color != ConnectionColor.None;
         if (ConnectionColors.Key(color) is { } colorKey) { workspaceMark.Res(Border.BackgroundProperty, colorKey); ToolTip.SetTip(workspaceMark, ConnectionColors.Name(color)); }
