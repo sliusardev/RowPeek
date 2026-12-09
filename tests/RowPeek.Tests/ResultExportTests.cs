@@ -61,6 +61,73 @@ public class ResultExportTests
         Assert.Equal("query_result.csv", ResultExport.FileName("SELECT 1 FROM dual", My, ExportFormat.Csv));
     }
 
+    private static async Task<string> Written(ExportSettings settings, Profile profile, ResultSet? set = null)
+    {
+        var text = new StringWriter();
+        await ResultExport.Write(settings, set ?? Sample, profile, text);
+        return text.ToString();
+    }
+
+    [Fact]
+    public async Task Csv_options_choose_the_delimiter_header_null_text_and_quoting()
+    {
+        var semicolon = ExportSettings.Of(ExportFormat.Csv) with { Csv = new CsvOptions(';', true, "NULL") };
+        Assert.Equal("id;name;price;ok;data\r\n1;\"Alpha, \"\"A\"\"\";2.5;true;0x01AB\r\n2;\"рядок\nдва\";12.50;false;NULL\r\n3;NULL;NaN;NULL;NULL\r\n",
+            await Written(semicolon, My));
+        var plain = ExportSettings.Of(ExportFormat.Csv) with { Csv = new CsvOptions('\t', false) };
+        Assert.StartsWith("1\t\"Alpha, \"\"A\"\"\"\t2.5", await Written(plain, My));
+        Assert.Contains("a;b", await Written(ExportSettings.Of(ExportFormat.Csv) with { Csv = new CsvOptions(',') }, My, Set(["x"], [false], ["a;b"])));
+        Assert.Contains("\"a;b\"", await Written(ExportSettings.Of(ExportFormat.Csv) with { Csv = new CsvOptions(';') }, My, Set(["x"], [false], ["a;b"])));
+        var all = ExportSettings.Of(ExportFormat.Csv) with { Csv = new CsvOptions(',', true, "", true) };
+        Assert.Equal("\"x\",\"y\"\r\n\"1\",\r\n", await Written(all, My, Set(["x", "y"], [true, false], [1, null])));
+    }
+
+    [Fact]
+    public async Task Json_lines_write_one_object_per_row_and_the_array_style_is_unchanged()
+    {
+        var lines = (await Written(ExportSettings.Of(ExportFormat.Json) with { JsonLines = true }, My)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, lines.Length);
+        Assert.Equal("{\"id\":1,\"name\":\"Alpha, \\\"A\\\"\",\"price\":2.5,\"ok\":true,\"data\":\"0x01AB\"}", lines[0]);
+        Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(lines[2]).RootElement.GetProperty("name").ValueKind);
+        Assert.Equal(ResultExport.Write(ExportFormat.Json, Sample, My, "SELECT 1"), await Written(ExportSettings.Of(ExportFormat.Json), My));
+    }
+
+    [Fact]
+    public async Task Insert_can_group_rows_into_one_statement()
+    {
+        var set = Set(["id", "v"], [true, false], [1, "a"], [2, "b"], [3, "c"], [4, "d"]);
+        string text = await Written(ExportSettings.Of(ExportFormat.Insert) with { RowsPerInsert = 3, InsertTable = "`t`" }, My, set);
+        Assert.Equal("INSERT INTO `t` (`id`, `v`) VALUES\n(1, 'a'),\n(2, 'b'),\n(3, 'c');\nINSERT INTO `t` (`id`, `v`) VALUES\n(4, 'd');\n", text);
+    }
+
+    [Fact]
+    public async Task A_large_result_streams_to_a_file_without_growing_memory()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "rowpeek-stream-" + Guid.NewGuid() + ".csv");
+        try
+        {
+            GC.Collect();
+            long before = GC.GetTotalMemory(true), peak = 0;
+            await using (var file = new StreamWriter(path))
+            {
+                await using var writer = new ResultWriter(file, ExportSettings.Of(ExportFormat.Csv), My);
+                await writer.Begin(["id", "text"], [true, false], [TableSql.Format, TableSql.Format]);
+                for (int i = 0; i < 100_000; i++)
+                {
+                    await writer.Row([i, "row number " + i + new string('x', 40)]);
+                    if (i % 20_000 == 0) peak = Math.Max(peak, GC.GetTotalMemory(true) - before);
+                }
+                await writer.End();
+                Assert.Equal(100_000, writer.Rows);
+            }
+            Assert.True(peak < 50 << 20, $"memory grew by {peak >> 20} MB");
+            var lines = File.ReadLines(path).ToList();
+            Assert.Equal(100_001, lines.Count);
+            Assert.Equal("99999,row number 99999" + new string('x', 40), lines[^1]);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void Tsv_and_markdown_for_copied_rows()
     {
