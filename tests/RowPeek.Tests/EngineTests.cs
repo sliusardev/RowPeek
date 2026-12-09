@@ -64,6 +64,63 @@ public class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Full_export_streams_fifty_thousand_rows_to_csv_and_json(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string t = s.Table("big");
+        s.Exec(s.MySql
+            ? $"CREATE TABLE {t}(id INT PRIMARY KEY, label VARCHAR(100), amount DECIMAL(10,2), born DATE, data BLOB)"
+            : $"CREATE TABLE {t}(id INT PRIMARY KEY, label VARCHAR(100), amount numeric(10,2), born DATE, data bytea)");
+        const string digits = "(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+        string born = s.MySql ? "DATE_ADD('2020-01-01', INTERVAL i % 365 DAY)" : "DATE '2020-01-01' + CAST(i % 365 AS INT)";
+        string data = s.MySql ? "UNHEX('00FF10')" : "decode('00FF10', 'hex')";
+        s.Exec($"INSERT INTO {t} SELECT i, CASE WHEN i % 7 = 0 THEN NULL ELSE CONCAT('Рядок ', i) END, i * 1.25, {born}, CASE WHEN i % 5 = 0 THEN NULL ELSE {data} END "
+            + $"FROM (SELECT a.d + b.d * 10 + c.d * 100 + e.d * 1000 + f.d * 10000 + 1 AS i FROM {digits} a, {digits} b, {digits} c, {digits} e, {digits} f) x WHERE i <= 50000");
+        Assert.Equal("50000", s.Scalar($"SELECT COUNT(*) FROM {t}"));
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "big");
+        string csvFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rowpeek-big-" + Guid.NewGuid() + ".csv");
+        string jsonFile = System.IO.Path.ChangeExtension(csvFile, ".json");
+        try
+        {
+            page.AskExport = d => { d.path.Text = csvFile; return Task.FromResult(d.Request); };
+            await page.ExportAll();
+            await ui.Idle();
+            Assert.Null(ui.Failure);
+            var lines = File.ReadAllLines(csvFile);
+            Assert.Equal(50001, lines.Length);
+            Assert.Equal("id,label,amount,born,data", lines[0]);
+            Assert.StartsWith("1,Рядок 1,1.25,", lines[1]);
+            Assert.EndsWith(",0x00FF10", lines[1]);
+            Assert.StartsWith("7,,8.75,", lines[7]); // NULL label
+            Assert.EndsWith(",", lines[5]);            // NULL data
+            Assert.StartsWith("50000,Рядок 50000,62500.00,", lines[^1]);
+
+            page.AskExport = d => { d.format.SelectedIndex = (int)ExportFormat.Json; d.path.Text = jsonFile; return Task.FromResult(d.Request); };
+            await page.ExportAll();
+            await ui.Idle();
+            Assert.Null(ui.Failure);
+            var rows = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(jsonFile)).RootElement;
+            Assert.Equal(50000, rows.GetArrayLength());
+            Assert.Equal("Рядок 1", rows[0].GetProperty("label").GetString());
+            Assert.Equal(1.25m, rows[0].GetProperty("amount").GetDecimal());
+            Assert.Equal("0x00FF10", rows[0].GetProperty("data").GetString());
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, rows[6].GetProperty("label").ValueKind);
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, rows[4].GetProperty("data").ValueKind);
+
+            // a console result cut at 100 rows is read again whole, and as a stream
+            var console = new ConsolePage(s.Profile, s.Db, null, ui.Work, schemas: [Scratch], schema: Scratch);
+            ui.Window.Content = console; await ui.Idle();
+            console.GetVisualDescendants().OfType<TextEditor>().First().Text = "SELECT id, label FROM big ORDER BY id";
+            await ui.Click(console.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+            Assert.Null(ui.Failure);
+            Assert.True(console.results.Shown!.More);
+            string text = await console.ExportTo(ui, ExportFormat.Csv);
+            Assert.Equal(50001, text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);
+        }
+        finally { File.Delete(csvFile); File.Delete(jsonFile); }
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Row_form_stages_and_saves_text(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();
@@ -1271,11 +1328,11 @@ public class EngineTests
         await ui.Click(run);
         Assert.Null(ui.Failure);
         string before = string.Join(";", page.results.Shown!.Rows.Select(r => string.Join("|", r)));
-        var insert = (await page.ExportText(ExportFormat.Insert, default))!;
-        Assert.Equal(4, insert.Rows);
+        string insert = await page.ExportTo(ui, ExportFormat.Insert);
+        Assert.Equal(4, insert.Split("INSERT INTO", StringSplitOptions.RemoveEmptyEntries).Length);
 
         s.Exec($"CREATE TABLE {s.Table("stock_copy")} AS SELECT * FROM {s.Table("stock")} WHERE 1 = 0");
-        editor.Text = insert.Text.Replace("INSERT INTO stock ", "INSERT INTO stock_copy ");
+        editor.Text = insert.Replace("INSERT INTO stock ", "INSERT INTO stock_copy ");
         await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll")));
         Assert.Null(ui.Failure);
         editor.Text = "SELECT * FROM stock_copy ORDER BY site";

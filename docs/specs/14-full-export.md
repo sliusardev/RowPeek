@@ -111,3 +111,21 @@ internal sealed class ResultWriter : IAsyncDisposable
 ## Поза межами
 
 Excel `.xlsx`, Markdown/HTML як формати файлу (Markdown є для копіювання), експорт кількох таблиць у CSV одним махом.
+
+## Відхилення
+
+- Читач відкрито без `CommandBehavior.SequentialAccess`: `TableSql.ReadCell` повертається до клітинки (`GetStream` для великого `numeric` у Npgsql), а потоковість забезпечують і так Npgsql, MySqlConnector та SQLite (рядок за рядком). Таймаут команди 0 стоїть.
+- `DataPage.Query` не будує «SELECT» цілком: з нього винесено лише `TableExport.Order` (ключі й запасний порядок) і `TableExport.SelectText` (SELECT … WHERE … ORDER BY без LIMIT), їх викликають сторінка й експорт. Експорт бере застосовані фільтр і сортування сторінки (`filter`/`sort`/`desc`), а не ще не застосований текст у полях.
+- `ConsolePage.ExportText` видалено разом із читанням усього результату в пам'ять. Тести `Export_runs_a_reading_query_again_for_every_row`, `Export_does_not_run_sql_that_changes_data_twice` і живий `Console_insert_export_loads_back_into_a_copy_of_the_table` переписано на експорт у файл через діалог (`AskExport` + допоміжний `ExportTo`); перевірки ті самі: 150 рядків, INSERT завантажується назад, SQL, що змінює дані, не запускається двічі й пише лише показані 100 рядків. `ConsolePage.ExportDone` більше не несе тексту.
+- Файл задається полем шляху в діалозі (кнопка «Choose file…» відкриває `SaveFilePickerAsync` і бере локальний шлях), а не `IStorageFile`: експорт перезаписує файл з нуля, коли в скрипті з'являється пізніший набір результатів, а для цього потрібен шлях. Розширення в полі шляху слідує за форматом і прапорцем `.gz`.
+- Для `INSERT` з `Rows per INSERT = 1` лишається колишній вигляд (`INSERT … VALUES (…);` в один рядок, як у наявних тестах), більше рядків групує `InsertBatch` (`VALUES` з нового рядка, рядки через `,\n`).
+- Скрипт з кількома наборами результатів: файл містить останній набір із колонками, як сітка; ранні набори пишуться й замінюються (файл відкривається наново).
+- JSON скидається в потік за обсягом (~32 КБ), а не кожні 1000 рядків. Прогрес «N rows» у журналі не частіше ніж раз на 250 мс.
+- Ключ «Export» уже мав переклад «Експортувати» (дія діалогів), його лишено і для кнопки сторінки таблиці. Показані з пам'яті рядки (результат без обрізання чи SQL, що змінює дані) пишуться без запису в журнал, статус іде в рядок консолі як раніше.
+- Тести `ConsolePageTests` з переліку спеки лежать у `ResultExportTests` (поруч з наявними тестами експорту консолі); нові тести таблиці — у `FullExportTests`.
+
+## Нотатки для рев'ю
+
+- Нове: `TableExport.cs` (`RowStream`, `Order`, `SelectText`, `Open`), `ExportFile.cs` (`ResultExportRequest`, `ExportSink`, `ExportFile.Run`), `ResultExportDialog.cs`. `ResultExport.cs` переписано: `ResultWriter` (потоковий CSV/JSON/JSON Lines/INSERT), `CsvOptions`, `ExportSettings`; `Write/Csv` лишилися тонкими обгортками, `Insert/Json/Texts` видалено. `DataPage.cs` (кнопка «Export» з меню, `ExportAll`, параметр `runJob`), `DataViews.cs` (`ConsolePage.Export` через діалог і `RunJob`), `MainWindow.cs` передає `RunJob` обом сторінкам.
+- Тести: 555 звичайних пройшли (49 пропущено без live), з `ROWPEEK_ENGINES=1` — 633 (4 SSH пропущено), обидва рушії живі. Нові: `ResultExportTests` (CSV-параметри, JSON Lines, INSERT по кілька рядків, 100 000 рядків у файл без росту пам'яті, BOM, gzip, останній набір скрипту), `FullExportTests` (фільтр + сортування, незбережені правки, JSON Lines і INSERT, Стоп/помилка видаляють файл, таблиця без ключа, діалог), живий `Full_export_streams_fifty_thousand_rows_to_csv_and_json` (50 000 рядків MySQL і PostgreSQL з NULL, DECIMAL, датою, BLOB/bytea, кирилицею в CSV і JSON та повторний запуск обрізаного результату консолі). Знімки діалогу в обох темах і українською (`export-rows*.png`) перевірено.
+- Менш певні місця: тест пам'яті міряє `GC.GetTotalMemory` (грубо, поріг 50 МБ); у тестах без сесії експорт іде на з'єднанні сторінки (не окремому), справжній окремий потік перевірено лише читанням коду `MainWindow.RunJob`; підпис «All rows (N)» у меню бере `total` сторінки (рахується з фільтром на момент читання сторінки).

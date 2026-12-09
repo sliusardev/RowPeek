@@ -1124,7 +1124,7 @@ internal sealed partial class MainWindow : Window
         await Work(s, async token =>
         {
             var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenTable(s, t, w),
-                job => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job))
+                job => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), (title, job) => RunJob(s, title, job))
                 { Locked = s.Profile.IsReadOnly(name.Schema) };
             var tab = AddTab(s, name, page);
             page.IsEnabled = false;
@@ -1146,7 +1146,8 @@ internal sealed partial class MainWindow : Window
             ColumnNode c when c.Session == s => c.Table.Schema,
             _ => null
         };
-        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text, schemas, schema, QueryHistory.Default));
+        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text, schemas, schema, QueryHistory.Default,
+            (title, job) => RunJob(s, title, job)));
     }
 
     /// "Generate DDL": a structure-only export of the tables (and, for a schema, its views and routines) on a job

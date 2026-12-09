@@ -166,15 +166,14 @@ public class ResultExportTests
         Assert.True(export.IsEnabled);
         Assert.Equal(100, page.results.Shown!.Rows.Count);
 
-        var done = (await page.ExportText(ExportFormat.Csv, default))!;
-        Assert.True(done.Whole);
-        Assert.Equal(150, done.Rows);
-        Assert.EndsWith("150,row 150\r\n", done.Text);
+        string csv = await page.ExportTo(ui, ExportFormat.Csv);
+        Assert.EndsWith("150,row 150\r\n", csv);
+        Assert.Equal(151, csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length); // header and every row
+        Assert.DoesNotContain(page.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("only the rows shown") == true);
 
         // The INSERT export targets the query's FROM table (here the CTE) and loads into a table of that name.
         db.Exec("CREATE TABLE n(i INTEGER, label TEXT)");
-        var insert = (await page.ExportText(ExportFormat.Insert, default))!;
-        editor.Text = insert.Text;
+        editor.Text = await page.ExportTo(ui, ExportFormat.Insert);
         await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll")));
         Assert.Null(ui.Failure);
         editor.Text = "SELECT COUNT(*), SUM(i) FROM main.n";
@@ -190,14 +189,67 @@ public class ResultExportTests
         editor.Text = "INSERT INTO audit VALUES('again');\n" + Numbers;
         await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll")));
         Assert.Null(ui.Failure);
-        var done = (await page.ExportText(ExportFormat.Json, default))!;
-        Assert.False(done.Whole);
-        Assert.Equal(100, done.Rows);
-        Assert.Equal(100, JsonDocument.Parse(done.Text).RootElement.GetArrayLength());
+        string json = await page.ExportTo(ui, ExportFormat.Json);
+        Assert.Equal(100, JsonDocument.Parse(json).RootElement.GetArrayLength());
+        Assert.Contains(page.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains(Lang.T(" · only the rows shown: the SQL changes data, so it was not run again")) == true);
         editor.Text = "SELECT COUNT(*) FROM audit WHERE message = 'again'";
         await ui.Click(run);
         Assert.Equal("1", page.results.Shown!.Rows[0][0]);
-        page.Exported!("x.json", done);
+        page.Exported!("x.json", new ConsolePage.ExportDone(100, false));
+    }
+
+    [AvaloniaFact]
+    public async Task A_script_exports_its_last_result_set_with_a_byte_order_mark_and_the_chosen_options()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var (page, editor, _) = Open(ui, db);
+        editor.Text = "SELECT 'first' AS earlier;\n" + Numbers;
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll")));
+        Assert.Null(ui.Failure);
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rowpeek-sets-" + Guid.NewGuid() + ".csv");
+        page.AskExport = d =>
+        {
+            d.delimiter.SelectedIndex = 1;
+            d.header.IsChecked = false;
+            d.path.Text = file;
+            return Task.FromResult(d.Request);
+        };
+        try
+        {
+            await page.ExportResult(ExportFormat.Csv);
+            await ui.Idle();
+            Assert.Null(ui.Failure);
+            byte[] bytes = File.ReadAllBytes(file);
+            Assert.Equal([0xEF, 0xBB, 0xBF], bytes[..3]);
+            var lines = System.Text.Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(150, lines.Length);
+            Assert.Equal("1;row 1", lines[0]);
+            Assert.Equal("150;row 150", lines[^1]);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [AvaloniaFact]
+    public async Task Json_and_sql_exports_have_no_byte_order_mark_and_gzip_compresses()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var (page, editor, run) = Open(ui, db);
+        editor.Text = "SELECT site, title FROM stock ORDER BY site";
+        await ui.Click(run);
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rowpeek-gz-" + Guid.NewGuid() + ".json.gz");
+        page.AskExport = d => { d.compress.IsChecked = true; d.path.Text = file; return Task.FromResult(d.Request); };
+        try
+        {
+            await page.ExportResult(ExportFormat.Json);
+            await ui.Idle();
+            Assert.Null(ui.Failure);
+            using var gz = new System.IO.Compression.GZipStream(File.OpenRead(file), System.IO.Compression.CompressionMode.Decompress);
+            using var text = new StreamReader(gz, new System.Text.UTF8Encoding(false), false);
+            string json = text.ReadToEnd();
+            Assert.StartsWith("[", json);
+            Assert.Equal(3, JsonDocument.Parse(json).RootElement.GetArrayLength());
+        }
+        finally { File.Delete(file); }
     }
 
     [AvaloniaFact]

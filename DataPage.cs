@@ -89,8 +89,11 @@ internal sealed class DataPage : DockPanel
 
     public DataPage(Profile profile, DbConnection db, TableName table, Func<Func<CancellationToken, Task>, Task> work,
         Action? openConsole = null, Func<TableName, string, Task>? openRows = null,
-        Func<Func<LogOperation?, CancellationToken, Task>, Task>? saveWork = null)
+        Func<Func<LogOperation?, CancellationToken, Task>, Task>? saveWork = null,
+        Func<string, Func<LogOperation, DbConnection, CancellationToken, Task>, Task>? runJob = null)
     {
+        // Without a session behind the page, an export runs on the page's own connection.
+        this.runJob = runJob ?? ((title, job) => work(token => job(new LogOperation(title, profile.Name), db, token)));
         this.profile = profile;
         this.openRows = openRows;
         this.db = db;
@@ -109,8 +112,9 @@ internal sealed class DataPage : DockPanel
         DetachedFromVisualTree += (_, _) => UiSettings.Changed -= ApplyDensity;
 
         // Toolbar
-        var exportCsv = new Button { Content = "CSV", Classes = { "tool", "text" } };
-        exportCsv.Bind(ToolTip.TipProperty, Lang.Label("Export page to CSV"));
+        var exportCsv = new Button { Classes = { "tool", "text" } };
+        exportCsv.Bind(ContentControl.ContentProperty, Lang.Label("Export"));
+        exportCsv.Bind(ToolTip.TipProperty, Lang.Label("Export"));
         ButtonIcons.Set(exportCsv, ButtonIcons.Export);
         // Left: what is shown (table, position, total). Right: what can be done with the data.
         var title = new TextBlock
@@ -224,7 +228,7 @@ internal sealed class DataPage : DockPanel
         undo.Click += (_, _) => Revert();
         addRow.Click += (_, _) => AddRow();
         removeRow.Click += (_, _) => DeleteSelected();
-        exportCsv.Click += async (_, _) => await ExportCsv();
+        exportCsv.Click += (_, _) => ShowExportMenu(exportCsv);
         grid.SelectionChanged += (_, _) => { UpdateState(); ShowValue(); ShowForm(); };
         grid.KeyDown += (_, e) =>
         {
@@ -396,27 +400,8 @@ internal sealed class DataPage : DockPanel
             countCmd.CommandText = $"SELECT COUNT(*) FROM {Target}" + (countCondition.Length == 0 ? "" : " WHERE (" + countCondition + ")");
             counted = Convert.ToInt64(await countCmd.ExecuteScalarAsync(token));
         }
-        var order = new List<string>();
-        if (sortBy != null) order.Add(profile.Quote(sortBy) + (descending ? " DESC" : " ASC"));
-        order.AddRange(keys.Where(k => k != sortBy).Select(profile.Quote));
-        if (keys.Length == 0)
-        {
-            if (profile.Engine == Engine.PostgreSQL) order.AddRange(["tableoid", "ctid"]);
-            else
-            {
-                using var schema = db.CreateCommand();
-                schema.CommandText = $"SELECT * FROM {Target} LIMIT 0";
-                using var fields = await schema.ExecuteReaderAsync(token);
-                var namesInTable = Enumerable.Range(0, fields.FieldCount).Select(fields.GetName).ToList();
-                var rowid = profile.Engine == Engine.SQLite
-                    ? new[] { "rowid", "_rowid_", "oid" }.FirstOrDefault(n => !namesInTable.Contains(n, StringComparer.OrdinalIgnoreCase))
-                    : null;
-                if (rowid != null) order.Add(rowid);
-                else order.AddRange(namesInTable.Where(n => n != sortBy).Select(profile.Quote));
-            }
-        }
-        cmd.CommandText = $"SELECT * FROM {Target}" + (condition.Length == 0 ? "" : " WHERE (" + condition + ")")
-            + (order.Count == 0 ? "" : " ORDER BY " + string.Join(", ", order)) + $" LIMIT 101 OFFSET {start}";
+        var order = await TableExport.Order(db, profile, Target, keys!, sortBy, descending, token);
+        cmd.CommandText = TableExport.SelectText(Target, condition, order) + $" LIMIT 101 OFFSET {start}";
         using var reader = await cmd.ExecuteReaderAsync(token);
         var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
         var fieldTypes = Enumerable.Range(0, names.Length).Select(reader.GetFieldType).ToArray();
@@ -762,6 +747,40 @@ internal sealed class DataPage : DockPanel
             op?.Statement(logged![index++], started.Elapsed, 1);
         }
         await transaction.CommitAsync(token);
+    }
+
+    private readonly Func<string, Func<LogOperation, DbConnection, CancellationToken, Task>, Task> runJob;
+    /// Asks what to export and where; replaced in tests, which have no dialog to click.
+    internal Func<ResultExportDialog, Task<ResultExportRequest?>>? AskExport { get; set; }
+
+    private void ShowExportMenu(Control anchor)
+    {
+        var current = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Current page as CSV") };
+        current.Click += async (_, _) => await ExportCsv();
+        var all = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Live(() => total is { } n ? Lang.T("All rows ({0})…", n) : Lang.T("All rows…")) };
+        all.Click += async (_, _) => await ExportAll();
+        new ContextMenu { Placement = Avalonia.Controls.PlacementMode.BottomEdgeAlignedRight, Items = { current, all } }.Open(anchor);
+    }
+
+    /// Every row of the table that the current filter and sort show, streamed to a file on its own connection.
+    internal async Task ExportAll()
+    {
+        string name = table.Table;
+        var dialog = new ResultExportDialog(Lang.T("Export {0}", name), ExportFormat.Csv, name, Target, HasChanges);
+        var request = await (AskExport ?? (d => TopLevel.GetTopLevel(this) is Window owner ? d.Show(owner) : Task.FromResult<ResultExportRequest?>(null)))(dialog);
+        if (request == null) return;
+        // What the page shows now: the applied filter and sort, not text typed but not yet applied.
+        string predicate = filter;
+        var (sortBy, descending) = (sort, desc);
+        long? exported = null;
+        await runJob(Lang.T("Export {0} to {1}", name, Path.GetFileName(request.Path)), async (op, jobDb, token) =>
+        {
+            await using var rows = await TableExport.Open(jobDb, profile, table, predicate, sortBy, descending, token);
+            exported = await ExportFile.Run(op, request, profile, rows, token);
+        });
+        if (exported is not { } count) return;
+        notice = (Lang.T("Exported {0:N0} rows to {1}", count, Path.GetFileName(request.Path)), "Text.Success");
+        UpdateState();
     }
 
     private async Task ExportCsv()

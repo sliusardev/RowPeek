@@ -177,8 +177,11 @@ internal sealed class ConsolePage : Grid
     internal string? Database => database.SelectedItem as string;
 
     public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null,
-        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null)
+        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null,
+        Func<string, Func<LogOperation, DbConnection, CancellationToken, Task>, Task>? runJob = null)
     {
+        // Without a session behind the page, an export runs on the page's own connection.
+        runJob ??= (title, job) => work(token => job(log?.Start(title, profile.Name) ?? new LogOperation(title, profile.Name), db, token));
         this.profile = profile;
         this.db = db;
         this.work = work;
@@ -465,29 +468,56 @@ internal sealed class ConsolePage : Grid
 
         async Task Export(ExportFormat format)
         {
-            if (lastRun is not { } run || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
-            IStorageFile? file;
-            try
+            if (lastRun is not { } run || results.Shown is not { } set) return;
+            var dialog = new ResultExportDialog(Lang.T("Export result"), format,
+                Path.GetFileNameWithoutExtension(ResultExport.FileName(run.Sql, profile, format)), ResultExport.TargetTable(run.Sql, profile));
+            var request = await (AskExport ?? (d => TopLevel.GetTopLevel(this) is Window owner ? d.Show(owner) : Task.FromResult<ResultExportRequest?>(null)))(dialog);
+            if (request == null) return;
+            string name = Path.GetFileName(request.Path);
+            // A result cut at 100 rows is read again whole when its SQL only reads; SQL that changes data is not run twice,
+            // so then only the rows shown are written, from memory.
+            if (!set.More || await Changes(profile, run.Sql, default))
             {
-                file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+                try
                 {
-                    Title = Lang.T("Export result"), SuggestedFileName = ResultExport.FileName(run.Sql, profile, format),
-                    DefaultExtension = ResultExport.Extension(format),
-                    FileTypeChoices = [new FilePickerFileType(format == ExportFormat.Insert ? "SQL" : format.ToString().ToUpperInvariant())
-                        { Patterns = ["*." + ResultExport.Extension(format)] }]
-                });
+                    long written = await ExportFile.Run(null, request, profile, default, async sink =>
+                    {
+                        await sink.Start(set.Names, set.Numeric, set.Formats);
+                        foreach (var row in set.Values) await sink.Row(row);
+                    });
+                    ShowExported(name, new ExportDone(written, !set.More));
+                }
+                catch (Exception ex) { await work(_ => Task.FromException(ex)); }
+                return;
             }
-            catch (Exception ex) { await work(_ => Task.FromException(ex)); return; }
-            if (file == null) return;
-            await work(async token =>
+            long? rows = null;
+            await runJob(Lang.T("Export {0} to {1}", Lang.T("result"), name), async (op, jobDb, token) =>
             {
-                if (await ExportText(format, token) is not { } done) return;
-                await using (var stream = await file.OpenWriteAsync())
-                await using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(format == ExportFormat.Csv))) // a BOM lets Excel read UTF-8 CSV
-                    await writer.WriteAsync(done.Text);
-                ShowExported(file.Name, done);
+                rows = await ExportFile.Run(op, request, profile, token, async sink =>
+                {
+                    if (run.Database is { } chosen)
+                    {
+                        using var use = jobDb.CreateCommand();
+                        use.CommandText = UseStatement(profile, chosen);
+                        await use.ExecuteNonQueryAsync(token);
+                    }
+                    using var cmd = jobDb.CreateCommand();
+                    cmd.CommandTimeout = 0;
+                    cmd.CommandText = await CommandText(profile, run.Sql, token);
+                    await using var reader = await cmd.ExecuteReaderAsync(token);
+                    // The file holds the last result set that returns columns, as the grid does; an earlier one is replaced.
+                    do
+                    {
+                        if (reader.FieldCount == 0) continue;
+                        var stream = new RowStream(null, reader);
+                        await sink.Start(stream.Names, stream.Numeric, stream.Formats);
+                        await foreach (var row in stream.Rows(token)) await sink.Row(row);
+                    } while (await reader.NextResultAsync(token));
+                });
             });
+            if (rows is { } count) ShowExported(name, new ExportDone(count, true));
         }
+        ExportResult = Export;
         void ShowExported(string name, ExportDone done)
         {
             message.Bind(TextBlock.TextProperty, Lang.Live(() => Lang.T("Exported: {0}", name) + " · " + Lang.T("rows: {0}", done.Rows)
@@ -530,38 +560,12 @@ internal sealed class ConsolePage : Grid
     /// Tells the status line about a finished export; for tests.
     internal Action<string, ExportDone>? Exported { get; private set; }
 
-    internal sealed record ExportDone(string Text, int Rows, bool Whole);
+    internal sealed record ExportDone(long Rows, bool Whole);
 
-    /// The result on show in a format. A result cut at 100 rows is read again whole when its SQL only reads;
-    /// SQL that changes data is not run twice, so then only the rows shown are written.
-    internal async Task<ExportDone?> ExportText(ExportFormat format, CancellationToken token)
-    {
-        if (results.Shown is not { } set || lastRun is not { } run) return null;
-        bool whole = !set.More;
-        if (set.More && !await Changes(profile, run.Sql, token))
-        {
-            if (run.Database is { } chosen)
-            {
-                using var use = db.CreateCommand();
-                use.CommandText = UseStatement(profile, chosen);
-                await DbWork.Run(db, () => use.ExecuteNonQueryAsync(token), token);
-            }
-            using var cmd = db.CreateCommand();
-            cmd.CommandText = await CommandText(profile, run.Sql, token);
-            var all = await DbWork.Run(db, async () =>
-            {
-                using var reader = await cmd.ExecuteReaderAsync(token);
-                ResultSet? found = null;
-                do
-                {
-                    if (reader.FieldCount > 0) found = await ResultGrid.Read(reader, token, int.MaxValue, display: false);
-                } while (await reader.NextResultAsync(token));
-                return found;
-            }, token);
-            if (all != null) { set = all; whole = true; }
-        }
-        return new ExportDone(ResultExport.Write(format, set, profile, run.Sql), set.Values.Count, whole);
-    }
+    /// Exports the result on show in a format (asks what and where first); for the menu and tests.
+    internal Func<ExportFormat, Task> ExportResult { get; private set; } = _ => Task.CompletedTask;
+    /// Asks what to export and where; replaced in tests, which have no dialog to click.
+    internal Func<ResultExportDialog, Task<ResultExportRequest?>>? AskExport { get; set; }
 
     /// Whether any statement of the SQL may change data, by ConsoleGuard's judgement.
     private static async Task<bool> Changes(Profile profile, string sql, CancellationToken token)

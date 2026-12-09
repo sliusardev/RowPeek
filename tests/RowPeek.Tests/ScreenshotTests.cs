@@ -353,6 +353,9 @@ public class ScreenshotTests
         Shoot(new SchemaSettingsDialog(mysql, "shop", 12).Window, dir, "schema-settings");
         Shoot(new ImportDialog(mysql, ["blog", "shop"], "shop", tables).Window, dir, "import");
         Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export");
+        Shoot(new ResultExportDialog(Lang.T("Export {0}", "orders"), ExportFormat.Csv, "orders", "`shop`.`orders`", true).Window, dir, "export-rows");
+        var jsonRows = new ResultExportDialog(Lang.T("Export result"), ExportFormat.Insert, "orders", "`shop`.`orders`");
+        Shoot(jsonRows.Window, dir, "export-rows-insert");
         var review = new ReviewSql("UPDATE \"public\".\"stock\" SET \"quantity\" = 12 WHERE \"id\" = 42;", null);
         Shoot(SqlPreviewDialog.Create(Lang.T("Review changes"), "1 update · table public.stock", review), dir, "review");
         Shoot(SqlPreviewDialog.Create(Lang.T("Review changes"), "1 update · table public.stock", review, danger: true, warning: "Production database"), dir, "review-danger");
@@ -369,6 +372,7 @@ public class ScreenshotTests
             Shoot(new ProfileDialog(mysql), dir, "profile-mysql-uk");
             ShootAdvanced(pg, dir, "profile-advanced-uk");
             Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export-uk");
+            Shoot(new ResultExportDialog(Lang.T("Export {0}", "orders"), ExportFormat.Csv, "orders", "`shop`.`orders`", true).Window, dir, "export-rows-uk");
             Shoot(new ImportDialog(mysql, ["blog", "shop"], "shop", tables).Window, dir, "import-uk");
             var all = new HistoryWindow(history, mysql);
             all.connection.SelectedIndex = 0;

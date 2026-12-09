@@ -107,6 +107,24 @@ internal sealed class Ui : IDisposable
 
 internal static class PageExtensions
 {
+    private static string Temp(ExportFormat format) =>
+        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rowpeek-export-" + Guid.NewGuid() + "." + ResultExport.Extension(format));
+
+    /// Exports the result on show through the dialog's own request into a temporary file and returns its text.
+    public static async Task<string> ExportTo(this ConsolePage page, Ui ui, ExportFormat format, Action<ResultExportDialog>? choose = null)
+    {
+        string file = Temp(format);
+        page.AskExport = dialog => { choose?.Invoke(dialog); dialog.path.Text = file; return Task.FromResult(dialog.Request); };
+        try
+        {
+            await page.ExportResult(format);
+            await ui.Idle();
+            Assert.Null(ui.Failure);
+            return File.ReadAllText(file);
+        }
+        finally { File.Delete(file); }
+    }
+
     public static DataGrid Grid(this Control page) => page.GetVisualDescendants().OfType<DataGrid>().Single();
     public static List<TableRow> Rows(this DataPage page) => page.Grid().ItemsSource.Cast<TableRow>().ToList();
 
