@@ -42,6 +42,28 @@ public class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public void Formatted_sql_gives_the_same_result_on_the_server(string engine)
+    {
+        using var s = new Server(engine);
+        string t = s.Table("fmt");
+        s.Exec($"CREATE TABLE {t}(id INT PRIMARY KEY, label TEXT, n INT)");
+        s.Exec($"INSERT INTO {t} VALUES(1,'a;b',10),(2,'--x',20),(3,'it''s',30),(4,'zzz',-5)");
+        var kind = s.MySql ? Engine.MySQL : Engine.PostgreSQL;
+        foreach (var sql in new[]
+        {
+            $"select count(*) from {t} x left join {t} y on y.id=x.id and y.n>-1 where x.label in ('a;b','--x','it''s') and (x.n between 5 and 25 or x.label like 'it%') and x.id in (select id from {t} where n>=-1) -- tail\n",
+            $"with a as (select id,n from {t} where n>0) select sum(case when a.n>10 then 1 else 0 end)+count(*) from a order by 1 limit 1",
+            $"select count(*) from (select label from {t} group by label having count(*)>=1) q where label<>'it''s'"
+        })
+        {
+            string? formatted = SqlFormatter.Format(sql, kind);
+            Assert.NotNull(formatted);
+            Assert.NotEqual(sql, formatted);
+            Assert.Equal(s.Scalar(sql), s.Scalar(formatted));
+        }
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Row_form_stages_and_saves_text(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();

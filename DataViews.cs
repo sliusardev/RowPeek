@@ -187,6 +187,8 @@ internal sealed class ConsolePage : Grid
         execute.Classes.Add("run");
         var executeAll = ButtonIcons.Tool("Run all (Ctrl+Shift+Enter)", ButtonIcons.RunAll);
         executeAll.Classes.Add("runAll");
+        var format = ButtonIcons.Tool("Format SQL (Ctrl+Alt+L)", ButtonIcons.Format);
+        format.Classes.Add("format");
         var showHistory = ButtonIcons.Tool("Query history", ButtonIcons.History);
         showHistory.Classes.Add("history");
         showHistory.IsVisible = history != null;
@@ -224,11 +226,12 @@ internal sealed class ConsolePage : Grid
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { execute, executeAll, showHistory, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
+            Children = { execute, executeAll, format, showHistory, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
         UseSqlColors(editor);
+        editor.ContextMenu = EditorMenu(editor, () => FormatSql());
         editor.TextArea.TextEntered += (_, e) =>
         {
             if (string.IsNullOrEmpty(e.Text)) return;
@@ -276,6 +279,30 @@ internal sealed class ConsolePage : Grid
         _ = LoadDbCompletions();
         var highlight = new RunHighlight(editor);
         _ = new StatementFrame(editor, profile.Engine);
+        // The selection, or all the text, as one undo step; the caret goes to the start of what was formatted.
+        void FormatSql()
+        {
+            var doc = editor.Document;
+            int start = editor.SelectionLength > 0 ? editor.SelectionStart : 0;
+            int length = editor.SelectionLength > 0 ? editor.SelectionLength : doc.TextLength;
+            string source = doc.GetText(start, length);
+            if (SqlFormatter.Format(source, profile.Engine) is not { } formatted)
+            {
+                message.Bind(TextBlock.TextProperty, Lang.Label("Could not format: unterminated string or comment."));
+                message.Res(TextBlock.ForegroundProperty, "Text.Warning");
+                return;
+            }
+            if (formatted == source) return;
+            var view = editor.TextArea.TextView;
+            double line = view.DefaultLineHeight, top = editor.VerticalOffset;
+            int firstLine = doc.GetLineByOffset(start).LineNumber;
+            bool visible = (firstLine - 1) * line >= top && firstLine * line <= top + view.Bounds.Height;
+            using (doc.RunUpdate()) doc.Replace(start, length, formatted);
+            editor.TextArea.ClearSelection();
+            editor.CaretOffset = start;
+            if (visible) editor.ScrollToVerticalOffset(top); else editor.ScrollToLine(firstLine);
+        }
+        format.Click += (_, _) => { FormatSql(); editor.Focus(); };
         Task Execute(bool all = false) => work(async stop =>
         {
             string sql;
@@ -418,6 +445,8 @@ internal sealed class ConsolePage : Grid
         };
         AddHandler(KeyDownEvent, async (_, e) =>
         {
+            if (e.Key == Key.L && (e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt)))
+            { e.Handled = true; FormatSql(); return; }
             if (e.Key == Key.Enter && (e.KeyModifiers & ~KeyModifiers.Shift) is KeyModifiers.Control or KeyModifiers.Meta)
             { e.Handled = true; await Execute(e.KeyModifiers.HasFlag(KeyModifiers.Shift)); }
         }, RoutingStrategies.Tunnel);
@@ -465,6 +494,22 @@ internal sealed class ConsolePage : Grid
                 + (done.Whole ? "" : Lang.T(" · only the rows shown: the SQL changes data, so it was not run again"))));
         }
         Exported = ShowExported;
+    }
+
+    /// Edit actions of the editor, and Format SQL.
+    private static ContextMenu EditorMenu(TextEditor editor, Action formatSql)
+    {
+        MenuItem Item(string text, Action action)
+        {
+            var item = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label(text) };
+            item.Click += (_, _) => { action(); editor.Focus(); };
+            return item;
+        }
+        var cut = Item("Cut", editor.Cut);
+        var copy = Item("Copy", editor.Copy);
+        var menu = new ContextMenu { Items = { cut, copy, Item("Paste", editor.Paste), Item("Select all", editor.SelectAll), new Separator(), Item("Format SQL", formatSql) } };
+        menu.Opening += (_, _) => cut.IsEnabled = copy.IsEnabled = editor.SelectionLength > 0;
+        return menu;
     }
 
     internal readonly ResultGrid results = new();

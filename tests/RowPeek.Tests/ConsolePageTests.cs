@@ -72,6 +72,60 @@ public class ConsolePageTests
         Assert.Equal("SELECT 2 AS second;", editor.SelectedText);
     }
 
+    [AvaloniaFact]
+    public async Task Ctrl_Alt_L_formats_the_selection_or_everything_in_one_undo_step()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work);
+        ui.Window.Content = page;
+        await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
+        async Task Format()
+        {
+            editor.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+                Key = Avalonia.Input.Key.L, KeyModifiers = Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Alt });
+            await ui.Idle();
+        }
+        const string original = "select a,b from t where a=1;\nselect 2 from t where b=2";
+        editor.Text = original;
+        editor.Select(original.IndexOf("select 2", StringComparison.Ordinal), "select 2 from t where b=2".Length);
+        await Format();
+        Assert.Equal("select a,b from t where a=1;\nSELECT 2\nFROM t\nWHERE b = 2", editor.Text);
+        Assert.Equal(original.IndexOf("select 2", StringComparison.Ordinal), editor.CaretOffset);
+        Assert.Equal(0, editor.SelectionLength);
+        editor.Undo();
+        Assert.Equal(original, editor.Text);
+        editor.Select(0, 0);
+        await Format();
+        Assert.Equal("SELECT a, b\nFROM t\nWHERE a = 1;\n\nSELECT 2\nFROM t\nWHERE b = 2", editor.Text);
+        Assert.Equal(0, editor.CaretOffset);
+        editor.Undo();
+        Assert.Equal(original, editor.Text);
+        // a toolbar button and the context menu do the same
+        editor.Text = "select 1 from t";
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("format")));
+        Assert.Equal("SELECT 1\nFROM t", editor.Text);
+        Assert.Contains(editor.ContextMenu!.Items.OfType<MenuItem>(), i => i.Header as string == Lang.T("Format SQL"));
+    }
+
+    [AvaloniaFact]
+    public async Task Formatting_leaves_unreadable_text_alone_and_says_why()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work);
+        ui.Window.Content = page;
+        await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
+        editor.Text = "select 'open from t";
+        editor.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+            Key = Avalonia.Input.Key.L, KeyModifiers = Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Alt });
+        await ui.Idle();
+        Assert.Equal("select 'open from t", editor.Text);
+        var warning = page.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == Lang.T("Could not format: unterminated string or comment."));
+        Assert.True(ui.Window.TryFindResource("Text.Warning", ui.Window.ActualThemeVariant, out var amber));
+        Assert.Equal(((Avalonia.Media.ISolidColorBrush)amber!).Color, ((Avalonia.Media.ISolidColorBrush)warning.Foreground!).Color);
+    }
+
     [Theory]
     [InlineData("MySQL")]
     [InlineData("PostgreSQL")]

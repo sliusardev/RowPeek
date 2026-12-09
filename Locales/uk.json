@@ -407,5 +407,10 @@
   "Go to row in {0}": "Перейти до рядка в {0}",
   "Referencing rows": "Рядки, що посилаються сюди",
   "{0} → {1} ({2}) · Ctrl+B opens the row": "{0} → {1} ({2}) · Ctrl+B відкриває рядок",
-  "Connection settings…": "Налаштування підключення…"
+  "Connection settings…": "Налаштування підключення…",
+  "Format SQL (Ctrl+Alt+L)": "Форматувати SQL (Ctrl+Alt+L)",
+  "Format SQL": "Форматувати SQL",
+  "Could not format: unterminated string or comment.": "Не вдалося відформатувати: незакритий рядок або коментар.",
+  "Cut": "Вирізати",
+  "Paste": "Вставити"
 }

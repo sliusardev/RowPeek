@@ -116,6 +116,31 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
+    public async Task Render_formatted_sql()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        ui.Window.Width = 900; ui.Window.Height = 480;
+        var theme = Application.Current!.RequestedThemeVariant;
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, text: "select s.site,s.title,count(*) n,case when s.site>1 then 'many' else 'one' end k from stock s left join sites t on t.id=s.site where s.title like 'A%' and (s.site=1 or s.site=2) group by s.site,s.title order by n desc");
+        ui.Window.Content = page;
+        await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().First();
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("format")));
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+            {
+                Application.Current.RequestedThemeVariant = variant;
+                await ui.Idle();
+                Capture(ui.Window).Save(Path.Combine(dir, $"format-{name}.png"));
+            }
+        }
+        finally { Application.Current.RequestedThemeVariant = theme; }
+    }
+
+    [AvaloniaFact]
     public void Render_table_structure()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
