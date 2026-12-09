@@ -22,6 +22,9 @@ internal sealed class DataPage : DockPanel
 
     private readonly ResultGrid grid = new();
     internal readonly ValuePanel value = new();
+    internal readonly RowForm form = new();
+    internal readonly ToggleButton showForm = new() { Content = "", Classes = { "tool", "valuePanel" } };
+    private RowFormColumn[] formColumns = [];
     internal readonly ToggleButton showValue = ValuePanel.Toggle();
     internal readonly TextBox where = FilterBox();
     internal readonly TextBox orderBy = FilterBox();
@@ -59,7 +62,7 @@ internal sealed class DataPage : DockPanel
     private TableCell? editing;
     private string? beforeEdit;
     private bool beforeAssigned;
-    public bool HasChanges => rows.Any(row => row.Changed);
+    public bool HasChanges => form.HasDraft || rows.Any(row => row.Changed);
     public TableName Table => table;
     private string Target => $"{profile.Quote(table.Schema)}.{profile.Quote(table.Table)}";
     private bool Writable => keyIndices.Length > 0 && !locked;
@@ -74,6 +77,7 @@ internal sealed class DataPage : DockPanel
             if (locked == value) return;
             locked = value;
             grid.IsReadOnly = !Writable;
+            ShowForm(refresh: true);
             UpdateState();
         }
     }
@@ -98,6 +102,7 @@ internal sealed class DataPage : DockPanel
         void ApplyDensity()
         {
             grid.ApplyDensity();
+            ShowForm(refresh: true);
             where.FontSize = orderBy.FontSize = UiSettings.Compact ? 12 : 13;
         }
         AttachedToVisualTree += (_, _) => { UiSettings.Changed += ApplyDensity; ApplyDensity(); };
@@ -133,6 +138,9 @@ internal sealed class DataPage : DockPanel
         }
         right.Children.Add(exportCsv);
         right.Children.Add(showValue);
+        ButtonIcons.Set(showForm, "M3,5 H6 M9,5 H21 M3,12 H6 M9,12 H21 M3,19 H6 M9,19 H21");
+        showForm.Bind(ToolTip.TipProperty, Lang.Label("Row form"));
+        right.Children.Add(showForm);
         var toolbarRow = new DockPanel { Children = { right, left } };
         SetDock(right, Dock.Right);
         var toolbar = new Border { Classes = { "toolbar" }, Child = toolbarRow };
@@ -161,7 +169,27 @@ internal sealed class DataPage : DockPanel
         var filterBar = new Border { Classes = { "filterBar" }, Child = filters };
         SetDock(filterBar, Dock.Top);
         Children.Add(filterBar);
-        Children.Add(ValuePanel.Beside(new Grid { Children = { grid, empty } }, value, showValue));
+        Children.Add(ValuePanel.Beside(new Grid { Children = { grid, empty } }, value, showValue, form, showForm));
+        showForm.IsCheckedChanged += (_, _) =>
+        {
+            if (showForm.IsChecked == true) ShowForm(refresh: true);
+            else form.Show([], null, 0, 0, true, true, Editable);
+        };
+        form.DraftChanged += UpdateState;
+        form.Move += delta =>
+        {
+            int index = grid.SelectedIndex + delta;
+            if (index < 0 || index >= rows.Count) return;
+            form.Commit();
+            grid.SelectedItem = rows[index];
+            grid.ScrollIntoView(rows[index], grid.CurrentColumn);
+        };
+        form.OpenValue += index =>
+        {
+            grid.CurrentColumn = grid.Columns[index];
+            showValue.IsChecked = true;
+            ShowValue();
+        };
         value.Refresh = ShowValue;
         grid.CurrentCellChanged += (_, _) => ShowValue();
 
@@ -175,7 +203,9 @@ internal sealed class DataPage : DockPanel
         save.Click += async (_, _) => await Submit();
         AddHandler(KeyDownEvent, async (_, e) =>
         {
-            if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && save.IsEnabled) { e.Handled = true; await Submit(); }
+            if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && (save.IsEnabled || form.IsKeyboardFocusWithin)) { e.Handled = true; await Submit(); }
+            else if (e.Key == Key.Enter && e.KeyModifiers == (KeyModifiers.Shift | KeyModifiers.Control) && grid.IsKeyboardFocusWithin)
+            { e.Handled = true; grid.CommitEdit(); showForm.IsChecked = true; form.filter.Focus(); }
             else if (e.Key == Key.B && e.KeyModifiers == KeyModifiers.Control && e.Source is Visual b && b.FindAncestorOfType<DataGrid>(true) == grid
                      && e.Source is not TextBox && CurrentParentLink() != null)
             {
@@ -195,7 +225,7 @@ internal sealed class DataPage : DockPanel
         addRow.Click += (_, _) => AddRow();
         removeRow.Click += (_, _) => DeleteSelected();
         exportCsv.Click += async (_, _) => await ExportCsv();
-        grid.SelectionChanged += (_, _) => { UpdateState(); ShowValue(); };
+        grid.SelectionChanged += (_, _) => { UpdateState(); ShowValue(); ShowForm(); };
         grid.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Delete && grid.SelectedItems.Count > 0 && Writable) { e.Handled = true; DeleteSelected(); }
@@ -234,7 +264,9 @@ internal sealed class DataPage : DockPanel
         parentItem.Click += async (_, _) => await OpenParent();
         var childrenItem = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Referencing rows") };
         var linkSeparator = new Separator();
-        grid.ContextMenu = new ContextMenu { Items = { parentItem, childrenItem, linkSeparator, setNull, setEmpty, new Separator(), deleteItem } };
+        var openForm = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Open row in form") };
+        openForm.Click += (_, _) => { grid.CommitEdit(); showForm.IsChecked = true; };
+        grid.ContextMenu = new ContextMenu { Items = { parentItem, childrenItem, linkSeparator, setNull, setEmpty, openForm, new Separator(), deleteItem } };
         // Tunnel, and handled too: the menu opens in the bubble phase and marks the event handled, so a plain
         // ContextRequested handler would run after it opened (or not at all) and leave its items stale.
         grid.AddHandler(ContextRequestedEvent, (_, e) =>
@@ -298,9 +330,19 @@ internal sealed class DataPage : DockPanel
         return !keyIndices.Contains(index) && keyIndices.All(k => row[k].Original != DBNull.Value) && row[index].Original is not byte[];
     }
 
+    private void ShowForm(bool refresh = false)
+    {
+        if (showForm.IsChecked != true) return;
+        var row = grid.SelectedItem as TableRow;
+        int index = row == null ? -1 : rows.IndexOf(row);
+        form.Show(formColumns, index < 0 ? null : row, offset + index + 1, Math.Max(total ?? 0, offset + rows.Count),
+            index <= 0, index == rows.Count - 1, Editable, refresh);
+    }
+
     private void UpdateState()
     {
         int pending = rows.Sum(r => r.Inserted || r.Deleted ? 1 : r.Cells.Count(c => c.Dirty));
+        if (form.HasDraft && pending == 0) pending = 1;
         save.IsEnabled = undo.IsEnabled = pending != 0;
         // The apply action becomes the obvious next step while edits are pending.
         save.Classes.Set("accent", pending > 0);
@@ -406,6 +448,8 @@ internal sealed class DataPage : DockPanel
         if (where.Text != predicate) where.Text = predicate;
         keyIndices = keys!.Select(k => Array.IndexOf(columns, k)).ToArray();
         if (keyIndices.Contains(-1)) keyIndices = [];
+        formColumns = names.Select((name, i) => new RowFormColumn(name, sqlTypes[i], keyIndices.Contains(i),
+            Outgoing().Any(link => link.ChildColumns.Contains(name)), types[i] == typeof(byte[]))).ToArray();
         grid.IsReadOnly = !Writable;
         grid.Columns.Clear();
         for (int i = 0; i < names.Length; i++) AddColumn(i);
@@ -417,6 +461,7 @@ internal sealed class DataPage : DockPanel
             : Lang.T("{0}–{1} of {2:N0}", start + 1, start + page.Count, all)));
         ToolTip.SetTip(count, Lang.T("Total rows matching the filter: {0:N0}", all));
         back.IsEnabled = start > 0; next.IsEnabled = more;
+        ShowForm();
         UpdateState();
         ShowValue();
     }
@@ -604,6 +649,7 @@ internal sealed class DataPage : DockPanel
 
     internal void Revert()
     {
+        form.Commit();
         grid.CancelEdit();
         value.Discard();
         foreach (var row in rows.Where(r => r.Inserted).ToList()) rows.Remove(row);
@@ -648,6 +694,7 @@ internal sealed class DataPage : DockPanel
 
     internal async Task Submit()
     {
+        form.Commit();
         grid.CommitEdit();
         value.Commit();
         if (!Writable || !HasChanges) return;
@@ -673,12 +720,16 @@ internal sealed class DataPage : DockPanel
     {
         if (!Writable || !HasChanges) return;
         int applied = rows.Count(r => r.Changed);
+        var selected = showForm.IsChecked == true ? grid.SelectedItem as TableRow : null;
+        var selectedKey = selected is { Deleted: false } ? keyIndices.Select(i => selected[i].Value).ToArray() : null;
         await DbWork.Run(db, () => Write(token), token);
         // Committed: drop the staged rows before reloading so a failed reload cannot leave stale edits on screen.
         rows = [];
         grid.ItemsSource = rows;
         UpdateState();
         await Load(offset, token);
+        if (selectedKey != null)
+            grid.SelectedItem = rows.FirstOrDefault(r => keyIndices.Select(i => r[i].Value).SequenceEqual(selectedKey));
         notice = (Lang.T("Changes applied: {0}", applied), "Text.Success");
         UpdateState();
     }

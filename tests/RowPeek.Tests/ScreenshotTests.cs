@@ -190,6 +190,35 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
+    public async Task Render_row_form()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var theme = Application.Current!.RequestedThemeVariant;
+        bool open = UiSettings.RowFormOpen, value = UiSettings.ValueOpen;
+        try
+        {
+            db.Exec("UPDATE stock SET title=NULL WHERE site=2");
+            var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+            page.Grid().SelectedIndex = 1;
+            page.Rows()[1][3].Set("The revised customer name spans several lines in the record view, so the full value can be reviewed here.");
+            page.showForm.IsChecked = true;
+            string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+            Directory.CreateDirectory(dir);
+            foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+            {
+                Application.Current.RequestedThemeVariant = variant;
+                Capture(ui.Window).Save(Path.Combine(dir, $"row-form-{name}.png"));
+            }
+        }
+        finally
+        {
+            Application.Current.RequestedThemeVariant = theme;
+            UiSettings.SaveRowForm(open, UiSettings.RowFormWidth);
+            UiSettings.SaveValuePanel(value, UiSettings.ValueWidth);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Render_dump_dialogs_and_import_log()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");

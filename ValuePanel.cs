@@ -260,26 +260,48 @@ internal sealed class ValuePanel : DockPanel
     }
 
     /// The main view with this panel beside it on the right, behind a draggable divider; the panel's width and visibility persist.
-    internal static Grid Beside(Control main, ValuePanel panel, ToggleButton toggle)
+    internal static Grid Beside(Control main, ValuePanel panel, ToggleButton toggle, RowForm? form = null, ToggleButton? showForm = null)
     {
         var host = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
         var split = new GridSplitter { ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext, Width = 1 };
         split.Res(GridSplitter.BackgroundProperty, "Border.Divider");
         Grid.SetColumn(split, 1); Grid.SetColumn(panel, 2);
         host.Children.Add(main); host.Children.Add(split); host.Children.Add(panel);
-        void Apply(bool open)
+        if (form != null) { Grid.SetColumn(form, 2); host.Children.Add(form); }
+        void Apply()
         {
-            split.IsVisible = panel.IsVisible = open;
-            host.ColumnDefinitions[2].Width = open ? new GridLength(UiSettings.ValueWidth) : GridLength.Auto;
+            bool record = showForm?.IsChecked == true;
+            if (form != null) form.IsVisible = record;
+            panel.IsVisible = toggle.IsChecked == true && !record;
+            split.IsVisible = panel.IsVisible || record;
+            var column = host.ColumnDefinitions[2];
+            column.MinWidth = record ? 300 : panel.IsVisible ? 220 : 0;
+            column.MaxWidth = 1200;
+            column.Width = split.IsVisible ? new GridLength(record ? UiSettings.RowFormWidth : UiSettings.ValueWidth) : GridLength.Auto;
         }
-        split.DragCompleted += (_, _) => UiSettings.SaveValuePanel(true, host.ColumnDefinitions[2].ActualWidth);
-        toggle.IsChecked = UiSettings.ValueOpen;
-        Apply(UiSettings.ValueOpen);
+        split.DragCompleted += (_, _) =>
+        {
+            double width = host.ColumnDefinitions[2].ActualWidth;
+            if (showForm?.IsChecked == true) UiSettings.SaveRowForm(true, width);
+            else UiSettings.SaveValuePanel(true, width);
+        };
+        if (showForm != null) showForm.IsChecked = UiSettings.RowFormOpen;
+        toggle.IsChecked = showForm?.IsChecked != true && UiSettings.ValueOpen;
+        Apply();
+        if (showForm != null) showForm.IsCheckedChanged += (_, _) =>
+        {
+            bool open = showForm.IsChecked == true;
+            if (open) toggle.IsChecked = false;
+            else form?.Commit();
+            UiSettings.SaveRowForm(open, UiSettings.RowFormWidth);
+            Apply();
+        };
         toggle.IsCheckedChanged += (_, _) =>
         {
             bool open = toggle.IsChecked == true;
             if (!open) panel.Commit();
-            Apply(open);
+            if (open && showForm != null) showForm.IsChecked = false;
+            Apply();
             UiSettings.SaveValuePanel(open, UiSettings.ValueWidth);
             if (open) panel.Refresh?.Invoke();
         };

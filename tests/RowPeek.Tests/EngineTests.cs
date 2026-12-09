@@ -26,6 +26,31 @@ public class EngineTests
 {
     private const string Scratch = "rowpeek_check";
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Row_form_stages_and_saves_text(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string t = s.Table("records");
+        s.Exec($"CREATE TABLE {t}(id INT PRIMARY KEY, label TEXT); INSERT INTO {t} VALUES(1,'old')");
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "records");
+        bool open = UiSettings.RowFormOpen, value = UiSettings.ValueOpen;
+        try
+        {
+            page.Grid().SelectedIndex = 0;
+            page.showForm.IsChecked = true;
+            await ui.Idle();
+            var field = page.form.GetVisualDescendants().OfType<TextBox>().Single(b => Equals(b.Tag, 1));
+            field.Focus();
+            field.Text = "new label";
+            page.form.filter.Focus();
+            await page.Submit();
+            Assert.Null(ui.Failure);
+            Assert.Equal("new label", s.Scalar($"SELECT label FROM {t}"));
+            Assert.Equal(0, page.Grid().SelectedIndex);
+        }
+        finally { UiSettings.SaveRowForm(open, UiSettings.RowFormWidth); UiSettings.SaveValuePanel(value, UiSettings.ValueWidth); }
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Preview_sql_matches_save(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();

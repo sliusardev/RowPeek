@@ -20,6 +20,13 @@ internal static class UiSettings
     public static void SaveSearchColumns(bool on) => SearchColumns = Write("search-columns.txt", on ? "true" : "false") == "true";
 
     public static bool ValueOpen { get; private set; } = Read("value-open.txt", ["false", "true"]) == "true";
+    public static bool RowFormOpen { get; private set; } = Read("row-form-open.txt", ["false", "true"]) == "true";
+    public static double RowFormWidth { get; private set; } = LoadWidth("row-form-width.txt", 420, 300, 1200);
+    public static void SaveRowForm(bool open, double width)
+    {
+        RowFormOpen = Write("row-form-open.txt", open ? "true" : "false") == "true";
+        RowFormWidth = SaveWidth("row-form-width.txt", width, 300, 1200);
+    }
     public static double ValueWidth { get; private set; } = LoadWidth("value-width.txt", 360, 220, 1200);
     public static void SaveValuePanel(bool open, double width)
     {
