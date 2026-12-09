@@ -275,6 +275,7 @@ internal sealed class ConsolePage : Grid
         foreach (var keyword in SqlKeywords) completions.Add(keyword);
         _ = LoadDbCompletions();
         var highlight = new RunHighlight(editor);
+        _ = new StatementFrame(editor, profile.Engine);
         Task Execute(bool all = false) => work(async stop =>
         {
             string sql;

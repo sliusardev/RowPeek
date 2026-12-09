@@ -10,6 +10,34 @@ namespace RowPeek.Tests;
 public class ConsolePageTests
 {
     [AvaloniaFact]
+    public async Task A_frame_marks_the_statement_ctrl_enter_would_run()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        const string sql = "SELECT 1;\n\nSELECT site\nFROM stock;";
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, text: sql);
+        ui.Window.Content = page;
+        await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
+        var frame = editor.TextArea.TextView.BackgroundRenderers.OfType<StatementFrame>().Single();
+        editor.CaretOffset = sql.IndexOf("FROM", StringComparison.Ordinal);
+        await ui.Idle();
+        Assert.Equal(SqlCaret.StatementAt(sql, editor.CaretOffset, Engine.SQLite), frame.Range);
+        Assert.Equal("SELECT site\nFROM stock;", frame.Range!.Value.Sql(sql));
+        // Wherever the caret is, the frame shows exactly what Ctrl+Enter would run (a blank line belongs to the next statement).
+        editor.CaretOffset = sql.IndexOf("\n\n", StringComparison.Ordinal) + 1;
+        await ui.Idle();
+        Assert.Equal(SqlCaret.StatementAt(sql, editor.CaretOffset, Engine.SQLite), frame.Range);
+        editor.CaretOffset = 3;
+        editor.Select(0, 6);
+        await ui.Idle();
+        Assert.Null(frame.Range);
+        editor.Select(3, 0);
+        editor.Document.Insert(0, "-- note\n");
+        await ui.Idle();
+        Assert.Equal("SELECT 1;", frame.Range!.Value.Sql(editor.Text));
+    }
+
+    [AvaloniaFact]
     public async Task Keyboard_runs_the_caret_statement_or_script_and_warns_before_logging()
     {
         using var db = new Sqlite(); using var ui = new Ui();
