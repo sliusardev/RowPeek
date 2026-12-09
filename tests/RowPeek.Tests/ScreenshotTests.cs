@@ -274,6 +274,9 @@ public class ScreenshotTests
         Shoot(new SchemaSettingsDialog(mysql, "shop", 12).Window, dir, "schema-settings");
         Shoot(new ImportDialog(mysql, ["blog", "shop"], "shop", tables).Window, dir, "import");
         Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export");
+        var review = new ReviewSql("UPDATE \"public\".\"stock\" SET \"quantity\" = 12 WHERE \"id\" = 42;", null);
+        Shoot(SqlPreviewDialog.Create(Lang.T("Review changes"), "1 update · table public.stock", review), dir, "review");
+        Shoot(SqlPreviewDialog.Create(Lang.T("Review changes"), "1 update · table public.stock", review, danger: true, warning: "Production database"), dir, "review-danger");
         Shoot(Dialogs.ConfirmWindow(Lang.T("Disconnect"), "Close the connection to shop-production? Unsaved changes in 2 tabs will be lost.", "Disconnect", true), dir, "confirm");
         Shoot(Dialogs.PasswordWindow(ssh, "Access denied for user 'root'@'localhost' (using password: NO)"), dir, "password");
         var history = SampleHistory(mysql, pg);

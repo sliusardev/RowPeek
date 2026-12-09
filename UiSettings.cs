@@ -8,6 +8,8 @@ internal static class UiSettings
 
     public static string Density { get; private set; } = Read("density.txt", ["comfortable", "compact"]);
     public static bool Compact => Density == "compact";
+    public static bool PreviewChanges { get; private set; } = Read("preview-changes.txt", ["true", "false"]) == "true";
+    public static void SavePreviewChanges(bool on) => PreviewChanges = Write("preview-changes.txt", on ? "true" : "false") == "true";
     public static string Theme { get; private set; } = Read("theme.txt", ["dark", "light", "system"]);
     public static double LogHeight { get; private set; } = LoadLogHeight();
     public static bool LogOpen { get; private set; } = Read("log-open.txt", ["true", "false"]) == "true";

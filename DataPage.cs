@@ -39,6 +39,7 @@ internal sealed class DataPage : DockPanel
     private readonly DbConnection db;
     private readonly TableName table;
     private readonly Func<Func<CancellationToken, Task>, Task> work;
+    private readonly Func<Func<CancellationToken, Task>, Task> saveWork;
     private ObservableCollection<TableRow> rows = [];
     private string[] columns = [];
     private Type[] types = [];
@@ -83,13 +84,17 @@ internal sealed class DataPage : DockPanel
     };
 
     public DataPage(Profile profile, DbConnection db, TableName table, Func<Func<CancellationToken, Task>, Task> work,
-        Action? openConsole = null, Func<TableName, string, Task>? openRows = null)
+        Action? openConsole = null, Func<TableName, string, Task>? openRows = null,
+        Func<Func<CancellationToken, Task>, Task>? saveWork = null)
     {
         this.profile = profile;
         this.openRows = openRows;
         this.db = db;
         this.table = table;
         this.work = work;
+        this.saveWork = saveWork ?? work;
+        ConfirmChanges = (summary, sql) => TopLevel.GetTopLevel(this) is Window owner
+            ? SqlPreviewDialog.Show(owner, Lang.T("Review changes"), summary, sql) : Task.FromResult(false);
         void ApplyDensity()
         {
             grid.ApplyDensity();
@@ -167,10 +172,10 @@ internal sealed class DataPage : DockPanel
         refresh.Click += async (_, _) => await work(t => Load(offset, t));
         back.Click += async (_, _) => await work(t => ReadPage(Math.Max(0, offset - 100), filter, sort, desc, t, recount: false));
         next.Click += async (_, _) => await work(t => ReadPage(checked(offset + 100), filter, sort, desc, t, recount: false));
-        save.Click += async (_, _) => await work(Save);
+        save.Click += async (_, _) => await Submit();
         AddHandler(KeyDownEvent, async (_, e) =>
         {
-            if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && save.IsEnabled) { e.Handled = true; await work(Save); }
+            if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && save.IsEnabled) { e.Handled = true; await Submit(); }
             else if (e.Key == Key.B && e.KeyModifiers == KeyModifiers.Control && e.Source is Visual b && b.FindAncestorOfType<DataGrid>(true) == grid
                      && e.Source is not TextBox && CurrentParentLink() != null)
             {
@@ -638,29 +643,35 @@ internal sealed class DataPage : DockPanel
     private static string OrderIdentifier(string name) =>
         name.Any(c => char.IsWhiteSpace(c) || c is '"' or '`') ? "\"" + name.Replace("\"", "\"\"") + "\"" : name;
 
-    /// Key columns plus the original values of edited columns: matches exactly one row unless someone changed it meanwhile.
-    private string MatchCondition(DbCommand cmd, TableRow row) => string.Join(" AND ",
-        Enumerable.Range(0, row.Length).Where(i => keyIndices.Contains(i) || (!row.Deleted && row[i].Dirty)).Select(i =>
-            row[i].Original == DBNull.Value ? profile.Quote(columns[i]) + " IS NULL"
-                : MatchValue(cmd, i, row[i].Original)));
+    private TableChanges Changes() => new(profile, table, columns, types, sqlTypes, formats, keyIndices);
+    internal Func<string, ReviewSql, Task<bool>> ConfirmChanges { get; set; }
 
-    private string MatchValue(DbCommand cmd, int index, object original)
+    internal async Task Submit()
     {
-        string column = profile.Quote(columns[index]);
-        if (profile.Engine == Engine.PostgreSQL && sqlTypes[index] is "json" or "xml" or "point")
-            return column + "::text = " + TableSql.Parameter(cmd, formats[index](original)).ParameterName;
-        // MySQL never finds a JSON value equal to a string; compare it with the string read as JSON.
-        if (profile.Engine == Engine.MySQL && sqlTypes[index].Equals("JSON", StringComparison.OrdinalIgnoreCase))
-            return column + " = CAST(" + TableSql.Parameter(cmd, formats[index](original)).ParameterName + " AS JSON)";
-        // A server widens a single-precision column to double before comparing; compare with the same widened value.
-        return column + " = " + TableSql.Parameter(cmd, original is float f ? (double)f : original).ParameterName;
+        grid.CommitEdit();
+        value.Commit();
+        if (!Writable || !HasChanges) return;
+        if (UiSettings.PreviewChanges)
+        {
+            ReviewSql preview;
+            try { preview = Changes().Preview(rows); }
+            catch (Exception ex) { await work(_ => Task.FromException(ex)); return; }
+            var parts = new List<string>();
+            int updates = rows.Count(r => !r.Inserted && !r.Deleted && r.Changed);
+            int inserts = rows.Count(r => r.Inserted && !r.Deleted);
+            int deletes = rows.Count(r => !r.Inserted && r.Deleted);
+            if (updates > 0) parts.Add(updates == 1 ? Lang.T("1 update") : Lang.T("{0} updates", updates));
+            if (inserts > 0) parts.Add(inserts == 1 ? Lang.T("1 insert") : Lang.T("{0} inserts", inserts));
+            if (deletes > 0) parts.Add(deletes == 1 ? Lang.T("1 delete") : Lang.T("{0} deletes", deletes));
+            parts.Add(Lang.T("table {0}", table.Schema + "." + table.Table));
+            if (!await ConfirmChanges(string.Join(" · ", parts), preview)) { grid.Focus(); return; }
+        }
+        await saveWork(Save);
     }
 
     private async Task Save(CancellationToken token)
     {
-        grid.CommitEdit();
-        value.Commit();
-        if (!HasChanges) return;
+        if (!Writable || !HasChanges) return;
         int applied = rows.Count(r => r.Changed);
         await DbWork.Run(db, () => Write(token), token);
         // Committed: drop the staged rows before reloading so a failed reload cannot leave stale edits on screen.
@@ -677,43 +688,20 @@ internal sealed class DataPage : DockPanel
     {
         // Check every changed row first, so a conflict is reported before anything is written
         // (this is the only protection on storage engines without transactions).
-        foreach (var row in rows.Where(r => !r.Inserted && (r.Deleted || r.Cells.Any(c => c.Dirty))))
+        var changes = Changes();
+        foreach (var statement in changes.Plan(rows, checks: true))
         {
-            using var check = db.CreateCommand();
-            check.CommandText = $"SELECT COUNT(*) FROM {Target} WHERE {MatchCondition(check, row)}";
+            using var check = statement.Command(db);
             if (Convert.ToInt64(await check.ExecuteScalarAsync(token)) != 1)
                 throw new InvalidOperationException(Lang.T("A row changed in the database. No changes were saved."));
         }
         using var transaction = await db.BeginTransactionAsync(token);
-        async Task Run(DbCommand cmd)
+        foreach (var statement in changes.Plan(rows))
         {
+            using var cmd = statement.Command(db);
             cmd.Transaction = transaction;
             if (await cmd.ExecuteNonQueryAsync(token) != 1)
                 throw new InvalidOperationException(Lang.T("A row changed in the database. No changes were saved."));
-        }
-        foreach (var row in rows.Where(r => r.Deleted && !r.Inserted))
-        {
-            using var cmd = db.CreateCommand();
-            cmd.CommandText = $"DELETE FROM {Target} WHERE {MatchCondition(cmd, row)}";
-            await Run(cmd);
-        }
-        foreach (var row in rows.Where(r => !r.Deleted && !r.Inserted && r.Cells.Any(c => c.Dirty)))
-        {
-            using var cmd = db.CreateCommand();
-            var assignments = Enumerable.Range(0, row.Length).Where(i => row[i].Dirty).Select(i =>
-                profile.Quote(columns[i]) + " = " + TableSql.Parameter(cmd, TableSql.ToParameter(row[i].Value, types[i])).ParameterName).ToList();
-            cmd.CommandText = $"UPDATE {Target} SET {string.Join(", ", assignments)} WHERE {MatchCondition(cmd, row)}";
-            await Run(cmd);
-        }
-        foreach (var row in rows.Where(r => r.Inserted))
-        {
-            using var cmd = db.CreateCommand();
-            var assigned = Enumerable.Range(0, row.Length).Where(i => row[i].Assigned).ToList();
-            cmd.CommandText = assigned.Count == 0
-                ? profile.Engine == Engine.MySQL ? $"INSERT INTO {Target} () VALUES ()" : $"INSERT INTO {Target} DEFAULT VALUES"
-                : $"INSERT INTO {Target} ({string.Join(", ", assigned.Select(i => profile.Quote(columns[i])))}) VALUES ("
-                  + string.Join(", ", assigned.Select(i => TableSql.Parameter(cmd, TableSql.ToParameter(row[i].Value, types[i])).ParameterName)) + ")";
-            await Run(cmd);
         }
         await transaction.CommitAsync(token);
     }

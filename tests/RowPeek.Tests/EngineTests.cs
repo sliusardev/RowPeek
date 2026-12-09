@@ -25,6 +25,27 @@ public sealed class EngineTheoryAttribute : TheoryAttribute
 public class EngineTests
 {
     private const string Scratch = "rowpeek_check";
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Preview_sql_matches_save(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string t = s.Table("preview");
+        string seed = $"INSERT INTO {t} VALUES (1,'before','2024-02-29',12,'[]')";
+        s.Exec($"CREATE TABLE {t} (id INT PRIMARY KEY, label TEXT, d DATE, n INT, j JSON); {seed}");
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "preview");
+        var row = page.Rows().Single();
+        row[1].Set(@"O'Brien\x"); row[2].Set("2026-12-08"); row[3].Set("27"); row[4].Set("[2]");
+        string? sql = null;
+        page.ConfirmChanges = (_, preview) => { sql = preview.Full; return Task.FromResult(true); };
+        await page.Submit();
+        Assert.Null(ui.Failure);
+        string[] Snapshot() => new[] { "label", "d", "n", "j" }.Select(c => s.Scalar($"SELECT {c} FROM {t}")).ToArray();
+        var expected = Snapshot();
+        s.Exec($"DELETE FROM {t}; {seed}");
+        s.Exec(Assert.IsType<string>(sql));
+        Assert.Equal(expected, Snapshot());
+    }
+
     private static string Env(string name, string fallback) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : fallback;
 
     private static Profile Admin(string engine) => engine == "mysql"

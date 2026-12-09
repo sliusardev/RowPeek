@@ -92,7 +92,10 @@ internal sealed class Ui : IDisposable
 
     public async Task<DataPage> Open(Profile profile, System.Data.Common.DbConnection db, string schema, string table)
     {
-        var page = new DataPage(profile, db, new TableName(schema, table), Work);
+        var page = new DataPage(profile, db, new TableName(schema, table), Work)
+        {
+            ConfirmChanges = (_, _) => Task.FromResult(true)
+        };
         Window.Content = page;
         await page.Load(0, default);
         await Idle();

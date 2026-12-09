@@ -176,6 +176,7 @@ internal sealed partial class MainWindow : Window
             language.SelectedIndex = Array.FindIndex(Lang.Languages, x => x.Code == Lang.Current);
             densityMode.ItemsSource = new[] { Lang.T("Comfortable"), Lang.T("Compact") };
             densityMode.SelectedIndex = UiSettings.Compact ? 1 : 0;
+            previewChanges.IsChecked = UiSettings.PreviewChanges;
             themeMode.ItemsSource = AppTheme.Variants.Select(v => Lang.T(v.Label)).ToArray();
             themeMode.SelectedIndex = Math.Max(0, Array.FindIndex(AppTheme.Variants, v => v.Code == UiSettings.Theme));
         }
@@ -194,6 +195,7 @@ internal sealed partial class MainWindow : Window
             {
                 Lang.Save(Lang.Languages[language.SelectedIndex].Code);
                 UiSettings.SaveDensity(densityMode.SelectedIndex == 1 ? "compact" : "comfortable");
+                UiSettings.SavePreviewChanges(previewChanges.IsChecked == true);
                 UiSettings.SaveTheme(AppTheme.Variants[Math.Max(0, themeMode.SelectedIndex)].Code);
                 AppTheme.Apply(Application.Current!, UiSettings.Theme);
                 Fill();
@@ -1121,7 +1123,8 @@ internal sealed partial class MainWindow : Window
             }
         await Work(s, async token =>
         {
-            var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenTable(s, t, w))
+            var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenTable(s, t, w),
+                job => Run(s, Lang.T("Submit changes (Ctrl+S)"), (_, token) => job(token)))
                 { Locked = s.Profile.IsReadOnly(name.Schema) };
             var tab = AddTab(s, name, page);
             page.IsEnabled = false;

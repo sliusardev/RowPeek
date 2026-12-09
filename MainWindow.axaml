@@ -284,6 +284,7 @@
       <TextBlock Grid.Row="2" Text="{local:Tr 'Data density'}" VerticalAlignment="Center"/>
       <ComboBox Grid.Row="2" Grid.Column="1" Name="densityMode" MinWidth="200"/>
      </Grid>
+     <CheckBox Name="previewChanges" Content="{local:Tr 'Show SQL before saving table changes'}"/>
      <Border Height="1" Background="{DynamicResource Border.Subtle}" Margin="0,8"/>
      <StackPanel Orientation="Horizontal" Spacing="12">
       <Button Name="saveSettings" Classes="primary" Content="{local:Tr 'Save settings'}"/>

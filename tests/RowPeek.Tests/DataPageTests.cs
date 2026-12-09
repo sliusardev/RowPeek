@@ -8,6 +8,54 @@ namespace RowPeek.Tests;
 
 public class DataPageTests
 {
+    [AvaloniaFact]
+    public async Task Preview_cancel_keeps_changes_and_copied_sql_matches_apply()
+    {
+        using var db = new Sqlite(); using var copy = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        page.Rows()[0][2].Set("O'Brien");
+        page.Rows()[1].Deleted = true;
+        await ui.Click(page.addRow);
+        page.Rows().Single(r => r.Inserted)[0].Set("4");
+        page.ConfirmChanges = (summary, preview) =>
+        {
+            Assert.Contains("main.stock", summary);
+            string sql = preview.Full;
+            Assert.True(sql.IndexOf("DELETE", StringComparison.Ordinal) < sql.IndexOf("UPDATE", StringComparison.Ordinal));
+            Assert.True(sql.IndexOf("UPDATE", StringComparison.Ordinal) < sql.IndexOf("INSERT", StringComparison.Ordinal));
+            Assert.Contains("'O''Brien'", sql);
+            Assert.Contains("\"site\" = 1 AND \"sku\" = 1 AND \"title\" = 'Alpha'", sql);
+            copy.Exec(sql);
+            return Task.FromResult(false);
+        };
+        await page.Submit();
+        Assert.True(page.HasChanges);
+        Assert.Equal("Alpha", db.Scalar("SELECT title FROM stock WHERE site=1"));
+        page.ConfirmChanges = (_, _) => Task.FromResult(true);
+        await ui.Click(page.save);
+        Assert.Null(ui.Failure);
+        Assert.False(page.HasChanges);
+        const string snapshot = "SELECT json_group_array(json_array(site,sku,title)) FROM (SELECT * FROM stock ORDER BY site)";
+        Assert.Equal(copy.Scalar(snapshot), db.Scalar(snapshot));
+    }
+
+    [AvaloniaFact]
+    public async Task Preview_off_saves_directly()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        bool previous = UiSettings.PreviewChanges;
+        try
+        {
+            UiSettings.SavePreviewChanges(false);
+            page.ConfirmChanges = (_, _) => throw new InvalidOperationException("Unexpected preview");
+            page.Rows()[0][2].Set("Saved");
+            await page.Submit();
+            Assert.Equal("Saved", db.Scalar("SELECT title FROM stock WHERE site=1"));
+        }
+        finally { UiSettings.SavePreviewChanges(previous); }
+    }
+
     private static long Key(TableRow row) => Convert.ToInt64(row[0].Original);
 
     [AvaloniaFact]
