@@ -177,11 +177,8 @@ internal sealed class ConsolePage : Grid
     internal string? Database => database.SelectedItem as string;
 
     public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null,
-        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null,
-        Func<string, Func<LogOperation, DbConnection, CancellationToken, Task>, Task>? runJob = null)
+        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null)
     {
-        // Without a session behind the page, an export runs on the page's own connection.
-        runJob ??= (title, job) => work(token => job(log?.Start(title, profile.Name) ?? new LogOperation(title, profile.Name), db, token));
         this.profile = profile;
         this.db = db;
         this.work = work;
@@ -491,29 +488,48 @@ internal sealed class ConsolePage : Grid
                 return;
             }
             long? rows = null;
-            await runJob(Lang.T("Export {0} to {1}", Lang.T("result"), name), async (op, jobDb, token) =>
+            // The console's own connection, not a separate one: the SQL may rely on its session (search_path, temporary
+            // tables, an open transaction), and a fresh connection would silently read something else.
+            var op = log?.Start(Lang.T("Export {0} to {1}", Lang.T("result"), name), profile.Name);
+            await work(async token =>
             {
-                rows = await ExportFile.Run(op, request, profile, token, async sink =>
+                try
                 {
-                    if (run.Database is { } chosen)
+                    rows = await DbWork.Run(db, () => ExportFile.Run(op, request, profile, token, async sink =>
                     {
-                        using var use = jobDb.CreateCommand();
-                        use.CommandText = UseStatement(profile, chosen);
-                        await use.ExecuteNonQueryAsync(token);
+                        if (run.Database is { } chosen)
+                        {
+                            using var use = db.CreateCommand();
+                            use.CommandText = UseStatement(profile, chosen);
+                            await use.ExecuteNonQueryAsync(token);
+                        }
+                        using var cmd = db.CreateCommand();
+                        cmd.CommandTimeout = 0;
+                        cmd.CommandText = await CommandText(profile, run.Sql, token);
+                        await using var reader = await cmd.ExecuteReaderAsync(token);
+                        // The file holds the last result set that returns columns, as the grid does; an earlier one is replaced.
+                        do
+                        {
+                            if (reader.FieldCount == 0) continue;
+                            var stream = new RowStream(null, reader);
+                            await sink.Start(stream.Names, stream.Numeric, stream.Formats);
+                            await foreach (var row in stream.Rows(token)) await sink.Row(row);
+                        } while (await reader.NextResultAsync(token));
+                    }), token);
+                    op?.Finish(OperationState.Succeeded, op.Summary ?? Lang.T("Done"));
+                }
+                catch (Exception ex)
+                {
+                    bool cancelled = token.IsCancellationRequested || ex is OperationCanceledException;
+                    if (op != null)
+                    {
+                        if (cancelled) op.Add(LogKind.Warning, Lang.T("Cancelled"));
+                        else op.Error(ex.Message);
+                        op.Finish(cancelled ? OperationState.Cancelled : OperationState.Failed,
+                            cancelled ? Lang.T("Cancelled") : LogOperation.OneLine(ex.Message, 500));
                     }
-                    using var cmd = jobDb.CreateCommand();
-                    cmd.CommandTimeout = 0;
-                    cmd.CommandText = await CommandText(profile, run.Sql, token);
-                    await using var reader = await cmd.ExecuteReaderAsync(token);
-                    // The file holds the last result set that returns columns, as the grid does; an earlier one is replaced.
-                    do
-                    {
-                        if (reader.FieldCount == 0) continue;
-                        var stream = new RowStream(null, reader);
-                        await sink.Start(stream.Names, stream.Numeric, stream.Formats);
-                        await foreach (var row in stream.Rows(token)) await sink.Row(row);
-                    } while (await reader.NextResultAsync(token));
-                });
+                    throw;
+                }
             });
             if (rows is { } count) ShowExported(name, new ExportDone(count, true));
         }

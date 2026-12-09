@@ -1146,8 +1146,7 @@ internal sealed partial class MainWindow : Window
             ColumnNode c when c.Session == s => c.Table.Schema,
             _ => null
         };
-        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text, schemas, schema, QueryHistory.Default,
-            (title, job) => RunJob(s, title, job)));
+        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text, schemas, schema, QueryHistory.Default));
     }
 
     /// "Generate DDL": a structure-only export of the tables (and, for a schema, its views and routines) on a job

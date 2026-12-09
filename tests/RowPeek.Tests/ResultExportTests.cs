@@ -230,6 +230,32 @@ public class ResultExportTests
     }
 
     [AvaloniaFact]
+    public async Task A_full_console_export_reads_again_in_the_console_session()
+    {
+        // A temporary table lives only in the console's session; a fresh connection would not find it.
+        using var db = new Sqlite(); using var ui = new Ui();
+        var (page, editor, run) = Open(ui, db);
+        editor.Text = "CREATE TEMP TABLE scratch AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 250) SELECT i FROM n";
+        await ui.Click(run);
+        editor.Text = "SELECT i FROM scratch ORDER BY i";
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        Assert.True(page.results.Shown!.More);
+        string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rowpeek-temp-" + Guid.NewGuid() + ".csv");
+        page.AskExport = d => { d.path.Text = file; return Task.FromResult(d.Request); };
+        try
+        {
+            await page.ExportResult(ExportFormat.Csv);
+            await ui.Idle();
+            Assert.Null(ui.Failure);
+            var lines = File.ReadAllLines(file).Where(l => l.Length > 0).ToArray();
+            Assert.Equal(251, lines.Length);
+            Assert.Equal("250", lines[^1]);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [AvaloniaFact]
     public async Task Json_and_sql_exports_have_no_byte_order_mark_and_gzip_compresses()
     {
         using var db = new Sqlite(); using var ui = new Ui();
