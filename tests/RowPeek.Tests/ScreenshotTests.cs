@@ -331,7 +331,7 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
-    public void Render_every_dialog()
+    public async Task Render_every_dialog()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens", "dialogs");
         Directory.CreateDirectory(dir);
@@ -352,6 +352,19 @@ public class ScreenshotTests
             ["orders"]).Window, dir, "drop-tables");
         Shoot(new SchemaSettingsDialog(mysql, "shop", 12).Window, dir, "schema-settings");
         Shoot(new ImportDialog(mysql, ["blog", "shop"], "shop", tables).Window, dir, "import");
+        using var fixture = new Sqlite();
+        var structure = await TableStructure.Load(fixture.Db, fixture.Profile, new("main", "many"), default);
+        var csvImport = new CsvImportDialog(new("main", "many"), structure.Columns);
+        string csvFile = Path.Combine(dir, "orders-sample.csv");
+        try
+        {
+            File.WriteAllText(csvFile, "n,note\n120,First delivery\n240,Second delivery");
+            csvImport.path.Text = csvFile;
+            await csvImport.Reading;
+            Assert.True(csvImport.ok.IsEnabled);
+            Shoot(csvImport.Window, dir, "import-csv");
+        }
+        finally { File.Delete(csvFile); }
         Shoot(new ExportDialog(mysql, tables, tables, ["shop"], false).Window, dir, "export");
         Shoot(new ResultExportDialog(Lang.T("Export {0}", "orders"), ExportFormat.Csv, "orders", "`shop`.`orders`", true).Window, dir, "export-rows");
         var jsonRows = new ResultExportDialog(Lang.T("Export result"), ExportFormat.Insert, "orders", "`shop`.`orders`");

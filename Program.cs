@@ -20,6 +20,7 @@ internal class App : Application
 {
     public override void Initialize()
     {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
         Styles.Add(new FluentTheme());
         // Control themes live in application styles so the palette in application resources takes precedence.
         foreach (var source in new[] { "avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml", "avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" })

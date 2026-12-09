@@ -67,6 +67,9 @@ internal sealed class DataPage : DockPanel
     private string Target => $"{profile.Quote(table.Schema)}.{profile.Quote(table.Table)}";
     private bool Writable => keyIndices.Length > 0 && !locked;
     private bool locked;
+    private readonly Button importCsv = ButtonIcons.Tool("Import CSV…", ButtonIcons.Submit);
+
+    internal Task RefreshAfterImport(CancellationToken token) => HasChanges ? Task.CompletedTask : Load(offset, token);
 
     /// The connection or database is read-only in RowPeek: rows can be read, filtered and copied, not changed.
     internal bool Locked
@@ -76,6 +79,8 @@ internal sealed class DataPage : DockPanel
         {
             if (locked == value) return;
             locked = value;
+            importCsv.IsEnabled = !locked;
+            importCsv.Bind(ToolTip.TipProperty, Lang.Label(locked ? "Read-only" : "Import CSV…"));
             grid.IsReadOnly = !Writable;
             ShowForm(refresh: true);
             UpdateState();
@@ -90,7 +95,7 @@ internal sealed class DataPage : DockPanel
     public DataPage(Profile profile, DbConnection db, TableName table, Func<Func<CancellationToken, Task>, Task> work,
         Action? openConsole = null, Func<TableName, string, Task>? openRows = null,
         Func<Func<LogOperation?, CancellationToken, Task>, Task>? saveWork = null,
-        Func<string, Func<LogOperation, DbConnection, CancellationToken, Task>, Task>? runJob = null)
+        Func<string, Func<LogOperation, DbConnection, CancellationToken, Task>, Task>? runJob = null, Func<Task>? import = null)
     {
         // Without a session behind the page, an export runs on the page's own connection.
         this.runJob = runJob ?? ((title, job) => work(token => job(new LogOperation(title, profile.Name), db, token)));
@@ -141,6 +146,11 @@ internal sealed class DataPage : DockPanel
             right.Children.Add(sql);
         }
         right.Children.Add(exportCsv);
+        if (import != null)
+        {
+            importCsv.Click += async (_, _) => { if (!Locked) await import(); };
+            right.Children.Add(importCsv);
+        }
         right.Children.Add(showValue);
         ButtonIcons.Set(showForm, "M3,5 H6 M9,5 H21 M3,12 H6 M9,12 H21 M3,19 H6 M9,19 H21");
         showForm.Bind(ToolTip.TipProperty, Lang.Label("Row form"));

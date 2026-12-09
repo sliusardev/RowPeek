@@ -23,12 +23,23 @@ internal sealed partial class MainWindow : Window
         public DbConnection? Database { get; set; }
         /// The SSH tunnel the connection (and import/export connections) go through, if the profile uses one.
         public SshTunnel? Tunnel { get; set; }
-        public CancellationTokenSource? Operation { get; set; }
+        private TaskCompletionSource? idle;
+        public CancellationTokenSource? Operation
+        {
+            get;
+            set
+            {
+                field = value;
+                if (value != null) idle ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                else { idle?.TrySetResult(); idle = null; }
+            }
+        }
         public Func<string>? Status { get; set; }
         public string StatusTone { get; set; } = "Text.Secondary";
         public TreeViewItem Node { get; } = new();
         public int Consoles { get; set; }
         public bool Busy => Operation != null;
+        public Task WhenIdle => idle?.Task ?? Task.CompletedTask;
         /// Column names of every table, read once for the explorer search and dropped when the tree is refreshed.
         public Dictionary<TableName, string[]>? ColumnNames { get; set; }
         public bool ReadingColumns { get; set; }
@@ -378,6 +389,8 @@ internal sealed partial class MainWindow : Window
                 Add("Open SQL console", () => { NewConsole(s, t.Table); return Task.CompletedTask; }, idle);
                 Add("Export table…", () => ExportTables(s, selected, null, false), idle);
                 Add("Generate DDL to console", () => GenerateDdl(s, selected, null), idle);
+                var csv = Add("Import CSV…", () => ImportCsv(s, t.Table), idle && writable);
+                if (!writable) ToolTip.SetTip(csv, Lang.T("{0} is read-only.", t.Table.Schema));
                 Add("Copy name", () => CopyText(t.Table.Table), true);
                 menu.Items.Add(new Separator());
                 Add("Empty table…", () => DropTables(s, selected, true), idle && writable);
@@ -1027,6 +1040,29 @@ internal sealed partial class MainWindow : Window
         }
     }
 
+    internal async Task ImportCsv(Session s, TableName table, Func<CsvImportDialog, Task<CsvImportRequest?>>? ask = null)
+    {
+        if (s.Database is not { } sessionDb || s.Busy || Blocked(s, table.Schema)) return;
+        TableStructure? structure = null;
+        await Work(s, async token => structure = await DbWork.Run(sessionDb, () => TableStructure.Load(sessionDb, s.Profile, table, token), token));
+        if (structure == null) return;
+        var dialog = new CsvImportDialog(table, structure.Columns);
+        var request = await (ask?.Invoke(dialog) ?? dialog.Window.ShowDialog<CsvImportRequest?>(this));
+        if (request == null || s.Database != sessionDb || Blocked(s, table.Schema)) return;
+        bool done = false;
+        await RunJob(s, Lang.T("Import CSV {0} → {1}", Path.GetFileName(request.Path), $"{table.Schema}.{table.Table}"), async (op, db, token) =>
+        {
+            await new CsvImporter(s.Profile, db, op).Run(request.Path, table, request.Options, token);
+            done = true;
+        });
+        if (!done) return;
+        while (s.Busy) await s.WhenIdle;
+        if (s.Database != sessionDb) return;
+        foreach (var tab in tabs.Items.OfType<TabItem>().ToArray())
+            if (tab.Tag is Document doc && doc.Session == s && doc.Table == table && tab.Content is DataPage page && !page.HasChanges)
+                await Work(s, page.RefreshAfterImport);
+    }
+
     internal async Task ImportFile(Session s, string? schema, Func<ImportDialog, Task<ImportRequest?>>? ask = null)
     {
         if (s.Database == null || s.Busy || Blocked(s, schema)) return;
@@ -1124,7 +1160,8 @@ internal sealed partial class MainWindow : Window
         await Work(s, async token =>
         {
             var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenTable(s, t, w),
-                job => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), (title, job) => RunJob(s, title, job))
+                job => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), (title, job) => RunJob(s, title, job),
+                () => ImportCsv(s, name))
                 { Locked = s.Profile.IsReadOnly(name.Schema) };
             var tab = AddTab(s, name, page);
             page.IsEnabled = false;

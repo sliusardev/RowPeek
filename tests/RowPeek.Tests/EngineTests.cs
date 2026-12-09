@@ -166,6 +166,29 @@ public class EngineTests
         Assert.Equal(expected, Snapshot());
     }
 
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Csv_import_converts_server_types_and_recovers_the_transaction(string engine)
+    {
+        using var s = new Server(engine);
+        string table = s.Table("typed_csv");
+        bool pg = engine == "postgresql";
+        s.Exec($"CREATE TABLE {table}(i INT PRIMARY KEY, n NUMERIC(8,2), b BOOLEAN, d DATE, ts TIMESTAMP, j {(pg ? "JSONB" : "JSON")}, u {(pg ? "UUID" : "CHAR(36)")}, label TEXT)");
+        string path = Path.GetTempFileName();
+        try
+        {
+            string[] names = ["i", "n", "b", "d", "ts", "j", "u", "label"];
+            string Row(string i, string b) => $"{i};1.25;{b};2026-12-09;2026-12-09 10:11:12;[1];2752c24c-d6d1-4eaf-989b-ae57f962ec18;Київ";
+            File.WriteAllLines(path, [string.Join(';', names), Row("1", pg ? "true" : "1"), Row(pg ? "oops" : "1", "1"), Row("2", pg ? "t" : "0")]);
+            var options = new CsvImportOptions(new(System.Text.Encoding.UTF8, ';', '"', true, 0),
+                names.Select((name, i) => new CsvMapping(name, i)).ToArray(), true, null, false, 1000, true);
+            var op = new LogOperation("csv", "test");
+            Assert.Equal(new CsvImportResult(2, 1), await new CsvImporter(s.Profile, s.Db, op).Run(path, new(Scratch, "typed_csv"), options, default));
+            Assert.Contains(op.Entries(), e => e.Line == 3);
+            Assert.Equal("Київ", s.Scalar($"SELECT label FROM {table} WHERE i=2 AND n=1.25"));
+        }
+        finally { File.Delete(path); }
+    }
+
     private static string Env(string name, string fallback) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : fallback;
 
     private static Profile Admin(string engine) => engine == "mysql"
