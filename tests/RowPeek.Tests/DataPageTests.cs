@@ -81,6 +81,90 @@ public class DataPageTests
     private static long Key(TableRow row) => Convert.ToInt64(row[0].Original);
 
     [AvaloniaFact]
+    public async Task Column_layout_survives_reopening_and_schema_changes()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        var grid = page.GetVisualDescendants().OfType<DataGrid>().First();
+        grid.Columns[1].IsVisible = false;
+        grid.Columns[2].DisplayIndex = 0;
+        grid.Columns[2].Width = new DataGridLength(144);
+        page.FlushLayout();
+        db.Exec("ALTER TABLE stock ADD COLUMN extra TEXT");
+        var reopened = await ui.Open(db.Profile, db.Db, "main", "stock");
+        grid = reopened.GetVisualDescendants().OfType<DataGrid>().First();
+        Assert.False(grid.Columns[1].IsVisible);
+        Assert.Equal(0, grid.Columns[2].DisplayIndex);
+        Assert.Equal(144, grid.Columns[2].Width.Value);
+        Assert.Equal(grid.Columns.Count - 1, grid.Columns.Last().DisplayIndex);
+        reopened.ResetLayout();
+        Assert.True(grid.Columns[1].IsVisible);
+        Assert.Equal(2, grid.Columns[2].DisplayIndex);
+    }
+
+    [AvaloniaFact]
+    public async Task Duplicate_preserves_binary_and_edited_values_and_omits_generated_columns()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        db.Exec("CREATE TABLE dup(id INTEGER PRIMARY KEY, name TEXT, b BLOB, calc TEXT GENERATED ALWAYS AS (upper(name))); INSERT INTO dup(name,b) VALUES ('old',X'00FF')");
+        var page = await ui.Open(db.Profile, db.Db, "main", "dup");
+        var source = page.Rows().Single();
+        source[1].Set("new");
+        await page.DuplicateRows([source], default);
+        var copy = page.Rows().Single(r => r.Inserted);
+        Assert.True(copy[0].IsDefault);
+        Assert.True(copy[3].IsDefault);
+        await page.Submit();
+        Assert.Equal("NEW00FF", db.Scalar("SELECT calc || hex(b) FROM dup WHERE id=2"));
+    }
+
+    [AvaloniaFact]
+    public async Task Copy_formats_follow_visible_columns_and_skip_deleted_rows()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        var grid = page.GetVisualDescendants().OfType<DataGrid>().First();
+        grid.SelectedItems.Clear();
+        foreach (var row in page.Rows().AsEnumerable().Reverse()) grid.SelectedItems.Add(row);
+        grid.Columns[1].IsVisible = false;
+        page.Rows()[0][2].Set("Edited");
+        page.Rows()[1].Deleted = true;
+        string csv = (await page.CopyText("CSV"))!;
+        Assert.Contains("Edited", csv);
+        Assert.DoesNotContain("sku", csv);
+        Assert.Contains("Edited", await page.CopyText("JSON"));
+        Assert.Contains("Edited", await page.CopyText("SQL INSERT"));
+        Assert.DoesNotContain("Edited", await page.CopyText("SQL UPDATE"));
+        Assert.Contains("\"sku\" = 1", await page.CopyText("WHERE condition"));
+    }
+
+    [AvaloniaFact]
+    public async Task Page_size_changes_align_the_offset_and_preserve_pending_edits()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        int previous = UiSettings.PageSize;
+        try
+        {
+            UiSettings.SavePageSize(100);
+            db.Exec("INSERT INTO many(id,n) SELECT id+250,n FROM many");
+            var page = await ui.Open(db.Profile, db.Db, "main", "many");
+            await page.Load(200, default);
+            await page.ChangePageSize(300, default);
+            Assert.Equal(300, page.Rows().Count());
+            Assert.Equal(1, Key(page.Rows()[0]));
+            await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => Equals(ToolTip.GetTip(b), Lang.T("Next page"))));
+            Assert.Equal(301, Key(page.Rows()[0]));
+            page.Rows()[0][1].Set("12345");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => page.ChangePageSize(1000, default));
+            Assert.True(page.HasChanges);
+            Assert.Equal(300, UiSettings.PageSize);
+            var reopened = await ui.Open(db.Profile, db.Db, "main", "many");
+            Assert.Equal(300, reopened.Rows().Count());
+        }
+        finally { UiSettings.SavePageSize(previous); }
+    }
+
+    [AvaloniaFact]
     public async Task Keyless_pages_keep_a_stable_order()
     {
         using var db = new Sqlite(); using var ui = new Ui();
@@ -187,7 +271,7 @@ public class DataPageTests
         Assert.Equal(1, Key(page.Rows()[0]));
         await ui.Click(page.HeaderTool("site", "sort"));
         Assert.Equal(3, Key(page.Rows()[0]));
-        Assert.True(page.HeaderTool("site", "sort").Classes.Contains("active"));
+        Assert.Contains("active", page.HeaderTool("site", "sort").Classes);
         await ui.Click(page.HeaderTool("site", "sort"));
         Assert.Equal("", page.orderBy.Text);
     }
@@ -209,13 +293,13 @@ public class DataPageTests
         Assert.False(page.HasChanges);
 
         page.Rows()[1][2].Set("Beta");
-        Assert.True(page.save.Classes.Contains("accent"));
+        Assert.Contains("accent", page.save.Classes);
         Assert.Equal(Lang.T("Submit ({0})", 1), page.save.Content);
         await ui.Click(page.save);
         Assert.Null(ui.Failure);
         Assert.Equal("Beta", db.Scalar("SELECT title FROM stock WHERE site=2"));
         Assert.Equal("Alpha", db.Scalar("SELECT title FROM stock WHERE site=1"));
-        Assert.False(page.save.Classes.Contains("accent"));
+        Assert.DoesNotContain("accent", page.save.Classes);
         Assert.Equal(Lang.T("Changes applied: {0}", 1), page.state.Text);
     }
 

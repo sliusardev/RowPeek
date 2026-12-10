@@ -6,6 +6,14 @@ internal static class UiSettings
     private static string SettingsDirectory => AppPaths.DataDirectory;
     public static event Action? Changed;
 
+    public static int PageSize { get; private set; } = int.Parse(Read("page-size.txt", ["100", "300", "1000"]));
+    public static void SavePageSize(int size)
+    {
+        if (size is not (100 or 300 or 1000)) throw new ArgumentOutOfRangeException(nameof(size));
+        Write("page-size.txt", size.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        PageSize = size;
+    }
+
     public static string Density { get; private set; } = Read("density.txt", ["comfortable", "compact"]);
     public static bool Compact => Density == "compact";
     public static bool PreviewChanges { get; private set; } = Read("preview-changes.txt", ["true", "false"]) == "true";

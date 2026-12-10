@@ -251,6 +251,13 @@ internal sealed class TableCell(object original, Action changed, bool inserted =
     public string? Value { get; private set; } = original is DBNull ? null : (formatter ?? TableSql.Format)(original);
     /// Set once the user assigns a value; new rows only insert assigned cells so defaults still apply.
     public bool Assigned { get; private set; }
+    public object? CopiedValue { get; private set; }
+    public void CopyFrom(TableCell source)
+    {
+        if (source.IsDefault) return;
+        Set(source.Value);
+        CopiedValue = source.CopiedValue ?? (source.Dirty ? null : source.Original);
+    }
     public bool Inserted { get; } = inserted;
     public bool Dirty => Inserted ? Assigned : Value != (Original is DBNull ? null : format(Original));
     public bool IsNull => Value == null;
@@ -261,6 +268,7 @@ internal sealed class TableCell(object original, Action changed, bool inserted =
     {
         if (Value == value && (Assigned || !Inserted)) return;
         Value = value;
+        CopiedValue = null;
         Assigned = true;
         PropertyChanged?.Invoke(this, new(null));
         changed();
@@ -270,6 +278,7 @@ internal sealed class TableCell(object original, Action changed, bool inserted =
     {
         if (!Inserted) return;
         Value = null;
+        CopiedValue = null;
         Assigned = false;
         PropertyChanged?.Invoke(this, new(null));
         changed();

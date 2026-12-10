@@ -4,7 +4,7 @@ using System.Globalization;
 namespace RowPeek;
 
 internal sealed record ColumnInfo(string Name, string Type, bool Nullable, string? Default, bool PrimaryKey, bool AutoIncrement,
-    string? Comment, bool ForeignKey = false);
+    string? Comment, bool ForeignKey = false, bool Generated = false);
 
 internal enum KeyKind { Primary, Unique, Foreign, Index, UniqueIndex }
 
@@ -39,7 +39,7 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
         if (p.Engine == Engine.SQLite)
         {
             foreach (var t in tables)
-                result[t] = (await DumpStructure.Rows(db, "SELECT name FROM pragma_table_info(@v0, @v1) ORDER BY cid", token, t.Table, t.Schema))
+                result[t] = (await DumpStructure.Rows(db, "SELECT name FROM pragma_table_xinfo(@v0, @v1) WHERE hidden <> 1 ORDER BY cid", token, t.Table, t.Schema))
                     .Select(r => Text(r[0])).ToArray();
             return result;
         }
@@ -66,7 +66,8 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
             FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @v0 AND TABLE_NAME = @v1 ORDER BY ORDINAL_POSITION
             """, token, t.Schema, t.Table))
             .Select(r => new ColumnInfo(Text(r[0]), Text(r[1]), Text(r[2]) == "YES", r[3] == null ? null : Text(r[3]), Text(r[4]) == "PRI",
-                Text(r[5]).Contains("auto_increment", StringComparison.OrdinalIgnoreCase), Text(r[6]) is { Length: > 0 } c ? c : null))
+                Text(r[5]).Contains("auto_increment", StringComparison.OrdinalIgnoreCase), Text(r[6]) is { Length: > 0 } c ? c : null,
+                Generated: Text(r[5]).Contains(" GENERATED", StringComparison.OrdinalIgnoreCase)))
             .ToList();
         var keys = new List<KeyInfo>();
         var indexes = new List<KeyInfo>();
@@ -101,13 +102,14 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
         var columns = (await DumpStructure.Rows(db, $"""
             SELECT a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, pg_get_expr(d.adbin, d.adrelid),
                    EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'p' AND a.attnum = ANY (k.conkey)),
-                   a.attidentity <> '' OR coalesce(pg_get_expr(d.adbin, d.adrelid), '') LIKE 'nextval(%', col_description(c.oid, a.attnum)
+                   a.attidentity <> '' OR coalesce(pg_get_expr(d.adbin, d.adrelid), '') LIKE 'nextval(%', col_description(c.oid, a.attnum),
+                   a.attgenerated <> ''
             FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
             LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
             WHERE {table} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum
             """, token, t.Schema, t.Table))
             .Select(r => new ColumnInfo(Text(r[0]), ShortPostgresType(Text(r[1])), Flag(r[2]), r[3] == null ? null : Text(r[3]), Flag(r[4]), Flag(r[5]),
-                r[6] == null ? null : Text(r[6])))
+                r[6] == null ? null : Text(r[6]), Generated: Flag(r[7])))
             .ToList();
         var keys = new List<KeyInfo>();
         var fks = new List<KeyInfo>();
@@ -158,17 +160,18 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
 
     private static async Task<TableStructure> Sqlite(DbConnection db, TableName t, CancellationToken token)
     {
-        var info = await DumpStructure.Rows(db, "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info(@v0, @v1) ORDER BY cid",
+        var info = await DumpStructure.Rows(db, "SELECT name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(@v0, @v1) WHERE hidden <> 1 ORDER BY cid",
             token, t.Table, t.Schema);
         var pk = info.Where(r => Convert.ToInt64(r[4]) > 0).OrderBy(r => Convert.ToInt64(r[4])).Select(r => Text(r[0])).ToList();
         // A single INTEGER PRIMARY KEY is the rowid: it numbers itself.
-        bool rowid = pk.Count == 1 && info.Any(r => Text(r[0]) == pk[0] && Text(r[1]).Equals("INTEGER", StringComparison.OrdinalIgnoreCase));
+        var indexList = await DumpStructure.Rows(db, "SELECT name, \"unique\", origin FROM pragma_index_list(@v0, @v1) ORDER BY name", token, t.Table, t.Schema);
+        bool rowid = pk.Count == 1 && !indexList.Any(r => Text(r[2]) == "pk") && info.Any(r => Text(r[0]) == pk[0] && Text(r[1]).Equals("INTEGER", StringComparison.OrdinalIgnoreCase));
         var columns = info.Select(r => new ColumnInfo(Text(r[0]), Text(r[1]) is { Length: > 0 } type ? type : "ANY", !Flag(r[2]),
-            r[3] == null ? null : Text(r[3]), Convert.ToInt64(r[4]) > 0, rowid && Text(r[0]) == pk[0], null)).ToList();
+            r[3] == null ? null : Text(r[3]), Convert.ToInt64(r[4]) > 0, rowid && Text(r[0]) == pk[0], null, Generated: Convert.ToInt32(r[5]) is 2 or 3)).ToList();
         var keys = new List<KeyInfo>();
         if (pk.Count > 0) keys.Add(new KeyInfo("PRIMARY", KeyKind.Primary, pk));
         var indexes = new List<KeyInfo>();
-        foreach (var r in await DumpStructure.Rows(db, "SELECT name, \"unique\", origin FROM pragma_index_list(@v0, @v1) ORDER BY name", token, t.Table, t.Schema))
+        foreach (var r in indexList)
         {
             string name = Text(r[0]);
             var cols = (await DumpStructure.Rows(db, "SELECT name FROM pragma_index_info(@v0, @v1) ORDER BY seqno", token, name, t.Schema))

@@ -16,7 +16,7 @@ using Avalonia.VisualTree;
 namespace RowPeek;
 
 /// Table editor in the DataGrip layout: icon toolbar, one WHERE | ORDER BY row, numbered grid.
-internal sealed class DataPage : DockPanel
+internal sealed partial class DataPage : DockPanel
 {
     internal static readonly FontFamily Mono = new("JetBrains Mono, Consolas, Cascadia Mono, Menlo, DejaVu Sans Mono, monospace");
 
@@ -59,6 +59,8 @@ internal sealed class DataPage : DockPanel
     private string? sort;
     private bool desc;
     private int offset;
+    private int pageSize = UiSettings.PageSize;
+    private TableStructure? duplicateStructure;
     private TableCell? editing;
     private string? beforeEdit;
     private bool beforeAssigned;
@@ -103,6 +105,7 @@ internal sealed class DataPage : DockPanel
         this.openRows = openRows;
         this.db = db;
         this.table = table;
+        InitializeLayout();
         this.work = work;
         this.saveWork = saveWork ?? (job => work(token => job(null, token)));
         ConfirmChanges = (summary, sql) => TopLevel.GetTopLevel(this) is Window owner
@@ -130,10 +133,19 @@ internal sealed class DataPage : DockPanel
             Margin = new Thickness(6, 0, 10, 0), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260
         };
         ToolTip.SetTip(title, $"{table.Schema}.{table.Table}");
+        var sizeSelector = new ComboBox { ItemsSource = new[] { 100, 300, 1000 }, SelectedItem = pageSize, Classes = { "toolbarCombo" } };
+        sizeSelector.Bind(ToolTip.TipProperty, Lang.Label("Rows per page"));
+        sizeSelector.SelectionChanged += async (_, _) =>
+        {
+            if (sizeSelector.SelectedItem is not int size || size == pageSize) return;
+            sizeSelector.IsEnabled = false;
+            try { await work(t => ChangePageSize(size, t)); }
+            finally { sizeSelector.SelectedItem = pageSize; sizeSelector.IsEnabled = true; }
+        };
         var left = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center,
-            Children = { ButtonIcons.Themed(ButtonIcons.Table, "Icon.Table", 14), title, back, count, next, refresh }
+            Children = { ButtonIcons.Themed(ButtonIcons.Table, "Icon.Table", 14), title, back, count, next, sizeSelector, refresh }
         };
         var right = new StackPanel
         {
@@ -147,6 +159,7 @@ internal sealed class DataPage : DockPanel
             sql.Click += (_, _) => openConsole();
             right.Children.Add(sql);
         }
+        right.Children.Add(columnsButton);
         right.Children.Add(exportCsv);
         if (import != null)
         {
@@ -214,8 +227,8 @@ internal sealed class DataPage : DockPanel
         where.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await ApplyFilters(); } };
         orderBy.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await ApplyFilters(); } };
         refresh.Click += async (_, _) => await work(t => Load(offset, t));
-        back.Click += async (_, _) => await work(t => ReadPage(Math.Max(0, offset - 100), filter, sort, desc, t, recount: false));
-        next.Click += async (_, _) => await work(t => ReadPage(checked(offset + 100), filter, sort, desc, t, recount: false));
+        back.Click += async (_, _) => await work(t => ReadPage(Math.Max(0, offset - pageSize), filter, sort, desc, t, recount: false));
+        next.Click += async (_, _) => await work(t => ReadPage(checked(offset + pageSize), filter, sort, desc, t, recount: false));
         save.Click += async (_, _) => await Submit();
         AddHandler(KeyDownEvent, async (_, e) =>
         {
@@ -242,9 +255,19 @@ internal sealed class DataPage : DockPanel
         removeRow.Click += (_, _) => DeleteSelected();
         exportCsv.Click += (_, _) => ShowExportMenu(exportCsv);
         grid.SelectionChanged += (_, _) => { UpdateState(); ShowValue(); ShowForm(); };
-        grid.KeyDown += (_, e) =>
+        grid.KeyDown += async (_, e) =>
         {
+            if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control && e.Source is not TextBox)
+            {
+                e.Handled = true;
+                await grid.Copy(await CopyText("TSV"));
+            }
             if (e.Key == Key.Delete && grid.SelectedItems.Count > 0 && Writable) { e.Handled = true; DeleteSelected(); }
+            if (e.Key == Key.D && e.KeyModifiers == KeyModifiers.Control && Writable && e.Source is not TextBox)
+            {
+                e.Handled = true;
+                await work(t => DuplicateRows(grid.SelectedItems.OfType<TableRow>().ToList(), t));
+            }
         };
         grid.BeginningEdit += (_, e) =>
         {
@@ -282,7 +305,9 @@ internal sealed class DataPage : DockPanel
         var linkSeparator = new Separator();
         var openForm = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Open row in form") };
         openForm.Click += (_, _) => { grid.CommitEdit(); showForm.IsChecked = true; };
-        grid.ContextMenu = new ContextMenu { Items = { parentItem, childrenItem, linkSeparator, setNull, setEmpty, openForm, new Separator(), deleteItem } };
+        var duplicate = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Duplicate row"), InputGesture = new KeyGesture(Key.D, KeyModifiers.Control) };
+        duplicate.Click += async (_, _) => await work(t => DuplicateRows(grid.SelectedItems.OfType<TableRow>().ToList(), t));
+        grid.ContextMenu = new ContextMenu { Items = { parentItem, childrenItem, linkSeparator, CopyMenu(), setNull, setEmpty, openForm, new Separator(), duplicate, deleteItem } };
         // Tunnel, and handled too: the menu opens in the bubble phase and marks the event handled, so a plain
         // ContextRequested handler would run after it opened (or not at all) and leave its items stale.
         grid.AddHandler(ContextRequestedEvent, (_, e) =>
@@ -296,6 +321,7 @@ internal sealed class DataPage : DockPanel
             bool enabled = grid.SelectedItem is TableRow selected && grid.CurrentColumn is { } c && Editable(selected, grid.Columns.IndexOf(c));
             setNull.IsEnabled = setEmpty.IsEnabled = enabled;
             deleteItem.IsEnabled = Writable && grid.SelectedItems.Count > 0;
+            duplicate.IsEnabled = Writable && grid.SelectedItems.OfType<TableRow>().Any(r => !r.Deleted);
 
             var currentRow = grid.SelectedItem as TableRow;
             var parent = CurrentParentLink();
@@ -379,20 +405,29 @@ internal sealed class DataPage : DockPanel
 
     public Task Load(int start, CancellationToken token) => ReadPage(start, filter, sort, desc, token);
 
+    internal async Task ChangePageSize(int size, CancellationToken token)
+    {
+        if (size is not (100 or 300 or 1000)) throw new ArgumentOutOfRangeException(nameof(size));
+        await ReadPage(offset - offset % size, filter, sort, desc, token, recount: false, size: size);
+        pageSize = size;
+        UiSettings.SavePageSize(size);
+    }
+
     private sealed record PageRead(string[] Names, Type[] Types, Func<object, string>[] Formats, string[] SqlTypes,
         ObservableCollection<TableRow> Page, bool More, long? Counted, string Condition);
 
     /// The database half of ReadPage; touches no control, so on SQLite it runs off the UI thread.
-    private async Task<PageRead> Query(int start, string predicate, string? sortBy, bool descending, string[] known, bool recount,
+    private async Task<PageRead> Query(int start, int size, string predicate, string? sortBy, bool descending, string[] known, bool recount,
         CancellationToken token)
     {
         if (keys == null)
         {
-            keys = await TableSql.Keys(db, profile, table, token);
+            var loadedKeys = await TableSql.Keys(db, profile, table, token);
             transactional = await TableSql.Transactional(db, profile, table, token);
             // Row navigation is a convenience: a catalog the user cannot read leaves it out, not the table.
             try { links = await ForeignLinks.Load(db, profile, table, token); }
             catch (DbException) { links = []; }
+            keys = loadedKeys;
         }
         if (known.Length == 0 && predicate.Length > 0)
         {
@@ -413,31 +448,36 @@ internal sealed class DataPage : DockPanel
             counted = Convert.ToInt64(await countCmd.ExecuteScalarAsync(token));
         }
         var order = await TableExport.Order(db, profile, Target, keys!, sortBy, descending, token);
-        cmd.CommandText = TableExport.SelectText(Target, condition, order) + $" LIMIT 101 OFFSET {start}";
+        cmd.CommandText = TableExport.SelectText(Target, condition, order) + $" LIMIT {size + 1} OFFSET {start}";
         using var reader = await cmd.ExecuteReaderAsync(token);
         var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
         var fieldTypes = Enumerable.Range(0, names.Length).Select(reader.GetFieldType).ToArray();
         var fieldFormats = Enumerable.Range(0, names.Length).Select(i => TableSql.FormatterFor(reader.GetDataTypeName(i))).ToArray();
         var page = new ObservableCollection<TableRow>();
-        while (page.Count < 100 && await reader.ReadAsync(token))
+        while (page.Count < size && await reader.ReadAsync(token))
             page.Add(new TableRow(Enumerable.Range(0, names.Length)
                 .Select(i => new TableCell(TableSql.ReadCell(reader, i), UpdateState, false, fieldFormats[i])).ToArray(), false));
-        bool more = page.Count == 100 && await reader.ReadAsync(token);
+        bool more = page.Count == size && await reader.ReadAsync(token);
         var fieldSqlTypes = Enumerable.Range(0, names.Length).Select(reader.GetDataTypeName).ToArray();
         return new PageRead(names, fieldTypes, fieldFormats, fieldSqlTypes, page, more, counted, condition);
     }
 
     /// Reads one page. The total row count is refreshed on open, filter, refresh and save, but not while paging.
-    private async Task ReadPage(int start, string predicate, string? sortBy, bool descending, CancellationToken token, bool recount = true)
+    private async Task ReadPage(int start, string predicate, string? sortBy, bool descending, CancellationToken token, bool recount = true, int? size = null)
     {
         value.Commit();
         if (HasChanges) throw new InvalidOperationException(Lang.T("Save or discard your changes first."));
         string[] known = columns;
-        var read = await DbWork.Run(db, () => Query(start, predicate, sortBy, descending, known, recount, token), token);
+        var read = await DbWork.Run(db, () => Query(start, size ?? pageSize, predicate, sortBy, descending, known, recount, token), token);
+        value.Commit();
+        if (HasChanges) throw new InvalidOperationException(Lang.T("Save or discard your changes first."));
         var (names, fieldTypes, fieldFormats, fieldSqlTypes, page, more, counted, condition) = read;
         // A cached total can be stale while paging; never show fewer rows in total than the page itself proves.
-        if (counted is { } stated) counted = Math.Max(stated, start + page.Count + (more ? 1 : 0));
+        if (page.Count > 0 && counted is { } stated) counted = Math.Max(stated, (long)start + page.Count + (more ? 1 : 0));
+        FlushLayout();
+        rebuildingColumns = true;
         columns = names; types = fieldTypes; formats = fieldFormats; sqlTypes = fieldSqlTypes;
+        if (recount) duplicateStructure = null;
         rows = page; filter = predicate; sort = sortBy; desc = descending; offset = start; total = counted;
         notice = null;
         var orderText = sortBy == null ? "" : $"{OrderIdentifier(sortBy)} {(descending ? "DESC" : "ASC")}";
@@ -450,6 +490,8 @@ internal sealed class DataPage : DockPanel
         grid.IsReadOnly = !Writable;
         grid.Columns.Clear();
         for (int i = 0; i < names.Length; i++) AddColumn(i);
+        ApplyLayout(TableLayouts.Load(profile.Id, table));
+        rebuildingColumns = false;
         grid.ItemsSource = rows;
         empty.IsVisible = page.Count == 0;
         empty.Bind(TextBlock.TextProperty, Lang.Label(condition.Length == 0 ? "This page contains no rows." : "No rows match this filter."));
@@ -497,6 +539,7 @@ internal sealed class DataPage : DockPanel
         sortButton.Click += async (_, e) => { e.Handled = true; await Sort(); };
         title.Tapped += async (_, _) => await Sort();
         filterButton.Click += async (_, e) => { e.Handled = true; await ShowValueFilter(filterButton, index); };
+        header.ContextMenu = HeaderMenu(index);
         return header;
     }
 
@@ -546,7 +589,7 @@ internal sealed class DataPage : DockPanel
     {
         bool numeric = TableSql.IsNumeric(types[index]);
         var align = numeric ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        grid.Columns.Add(new DataGridTemplateColumn
+        var column = new DataGridTemplateColumn
         {
             Header = ColumnHeader(index), MinWidth = 70, Width = new DataGridLength(1, DataGridLengthUnitType.Auto),
             CellTemplate = new FuncDataTemplate<TableRow>((_, _) => new CellView(index, align)),
@@ -557,15 +600,45 @@ internal sealed class DataPage : DockPanel
                 box.AttachedToVisualTree += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(() => { box.Focus(); box.SelectAll(); });
                 return box;
             })
-        });
+        };
+        grid.Columns.Add(column);
+        column.PropertyChanged += (_, e) =>
+        {
+            if (rebuildingColumns) return;
+            if (e.Property == DataGridColumn.IsVisibleProperty) UpdateColumnsTip();
+            if (e.Property == DataGridColumn.IsVisibleProperty || e.Property == DataGridColumn.WidthProperty && column.Width.IsAbsolute)
+                ScheduleLayout();
+        };
     }
+
+    internal async Task DuplicateRows(IReadOnlyList<TableRow> selected, CancellationToken token)
+    {
+        if (!Writable || selected.Count == 0) return;
+        grid.CommitEdit();
+        value.Commit();
+        form.Commit();
+        duplicateStructure ??= await DbWork.Run(db, () => TableStructure.Load(db, profile, table, token), token);
+        if (!Writable) return;
+        var copyable = duplicateStructure.Columns.Where(c => !c.AutoIncrement && !c.Generated).Select(c => c.Name).ToHashSet();
+        foreach (var source in selected.Where(r => !r.Deleted && rows.Contains(r)))
+        {
+            var copy = NewRow();
+            for (int i = 0; i < columns.Length; i++)
+                if (copyable.Contains(columns[i])) copy[i].CopyFrom(source[i]);
+            rows.Insert(rows.IndexOf(source) + 1, copy);
+            grid.SelectedItem = copy;
+        }
+        UpdateState();
+    }
+
+    private TableRow NewRow() => new(Enumerable.Range(0, columns.Length)
+        .Select(i => new TableCell(DBNull.Value, UpdateState, true, formats[i])).ToArray(), true);
 
     private void AddRow()
     {
         if (!Writable) return;
         grid.CommitEdit();
-        var row = new TableRow(Enumerable.Range(0, columns.Length)
-            .Select(i => new TableCell(DBNull.Value, UpdateState, true, formats[i])).ToArray(), true);
+        var row = NewRow();
         rows.Add(row);
         empty.IsVisible = false;
         grid.SelectedItem = row;

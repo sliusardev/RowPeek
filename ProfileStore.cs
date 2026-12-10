@@ -19,7 +19,11 @@ internal static class ProfileStore
         else profiles.Add(profile);
     });
 
-    public static void Delete(Guid id) => Update(profiles => profiles.RemoveAll(p => p.Id == id));
+    public static void Delete(Guid id)
+    {
+        Update(profiles => profiles.RemoveAll(p => p.Id == id));
+        TableLayouts.Delete(id);
+    }
 
     private static void Update(Action<List<Profile>> change)
     {

@@ -14,6 +14,41 @@ namespace RowPeek.Tests;
 public class ScreenshotTests
 {
     [AvaloniaFact]
+    public async Task Render_table_column_flyout_and_copy_menu()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        var grid = page.Grid();
+        grid.SelectedIndex = 0;
+        var anchor = page.GetVisualDescendants().OfType<Button>().Single(b => Equals(ToolTip.GetTip(b), Lang.T("Columns")));
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+        Directory.CreateDirectory(dir);
+        var previous = Application.Current!.RequestedThemeVariant;
+        try
+        {
+            foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+            {
+                Application.Current.RequestedThemeVariant = variant;
+                var panel = page.LayoutPanel();
+                var flyout = new Flyout { Content = panel };
+                flyout.ShowAt(anchor);
+                await ui.Idle();
+                using (var image = Capture(panel.FindAncestorOfType<FlyoutPresenter>()!)) image.Save(Path.Combine(dir, $"grid-columns-{name}.png"));
+                flyout.Hide();
+                var menu = grid.ContextMenu!;
+                menu.Open(grid);
+                var copy = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, Lang.T("Copy as")));
+                copy.IsSubMenuOpen = true;
+                await ui.Idle();
+                var first = (MenuItem)copy.Items[0]!;
+                var presenter = first.FindAncestorOfType<Border>()!;
+                using (var image = Capture(presenter)) image.Save(Path.Combine(dir, $"grid-copy-{name}.png"));
+                menu.Close();
+            }
+        }
+        finally { Application.Current.RequestedThemeVariant = previous; }
+    }
+    [AvaloniaFact]
     public async Task Render_main_window()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
@@ -457,7 +492,7 @@ public class ScreenshotTests
     }
 
     /// A picture of the window as it is laid out now.
-    internal static Avalonia.Media.Imaging.Bitmap Capture(Window window)
+    internal static Avalonia.Media.Imaging.Bitmap Capture(Control window)
     {
         // Drawn straight to a bitmap: the headless compositor sometimes stops producing frames in a full run.
         window.UpdateLayout();

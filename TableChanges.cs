@@ -55,7 +55,7 @@ internal sealed class TableChanges(Profile profile, TableName table, string[] co
                 values.Add(value);
                 return parameter;
             }
-            string Value(int i) => Bind(TableSql.ToParameter(row[i].Value, types[i]));
+            string Value(int i) => Bind(row[i].CopiedValue ?? TableSql.ToParameter(row[i].Value, types[i]));
             var kind = row.Deleted ? ChangeKind.Delete : row.Inserted ? ChangeKind.Insert : ChangeKind.Update;
             string sql;
             if (checks)

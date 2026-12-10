@@ -53,7 +53,7 @@ internal sealed class ResultGrid : DataGrid
         ContextMenu.Opening += (_, _) => { foreach (var item in new[] { copy, withHeaders, markdown }) item.IsEnabled = SelectedItems.Count > 0; };
         KeyDown += async (_, e) =>
         {
-            if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; await Copy(SelectedText(false)); }
+            if (Shown != null && e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control) { e.Handled = true; await Copy(SelectedText(false)); }
         };
     }
 
@@ -71,7 +71,7 @@ internal sealed class ResultGrid : DataGrid
     internal string? SelectedMarkdown() =>
         SelectedRows() is { Count: > 0 } rows ? ResultExport.Markdown(Shown!.Names, rows) : null;
 
-    private async Task Copy(string? text)
+    internal async Task Copy(string? text)
     {
         if (text != null && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
     }
