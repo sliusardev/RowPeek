@@ -93,7 +93,13 @@ all in a quiet DataGrip-style workspace that stays out of your way.
 <p align="center"><img width="420" alt="Connection dialog with SSH tunnel settings" src="docs/screenshots/connection-ssh-dark.png"></p>
 </details>
 
-## Getting started
+## Download
+
+**Windows:** grab `RowPeek-<version>-win-x64.exe` (or the `.zip`) from the [latest release](https://github.com/sliusardev/RowPeek/releases/latest). It is a single self-contained file: no installer and no .NET needed, just run it.
+
+Windows SmartScreen may warn on the first run because the build is not code-signed yet: choose *More info*, then *Run anyway*.
+
+## Build from source
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
