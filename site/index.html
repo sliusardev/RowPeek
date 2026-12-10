@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="sharp" data-buttons="tonal" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RowPeek: desktop SQL client for PostgreSQL, MySQL and SQLite</title>
+<meta name="description" content="Browse and edit tables, run SQL with completion and import dumps of any size. Free RowPeek builds for Windows and Linux.">
+<link rel="canonical" href="https://sliusardev.github.io/RowPeek/">
+<link rel="alternate" hreflang="en" href="https://sliusardev.github.io/RowPeek/">
+<link rel="alternate" hreflang="uk" href="https://sliusardev.github.io/RowPeek/uk/">
+<link rel="alternate" hreflang="x-default" href="https://sliusardev.github.io/RowPeek/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="RowPeek">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="uk_UA">
+<meta property="og:url" content="https://sliusardev.github.io/RowPeek/">
+<meta property="og:title" content="RowPeek: desktop SQL client for PostgreSQL, MySQL and SQLite">
+<meta property="og:description" content="Browse and edit tables, run SQL with completion and import dumps of any size.">
+<meta property="og:image" content="https://sliusardev.github.io/RowPeek/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/rowpeek-icon.png" type="image/png">
+<link rel="apple-touch-icon" href="img/rowpeek-icon.png">
+<meta name="theme-color" content="#161c1a">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"RowPeek","url":"https://sliusardev.github.io/RowPeek/","description":"Desktop SQL client for PostgreSQL, MySQL and SQLite: browse and edit tables, run SQL with completion, import dumps of any size.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows 10, Windows 11, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/sliusardev/RowPeek/releases/latest","screenshot":"https://sliusardev.github.io/RowPeek/img/table-dark.png","image":"https://sliusardev.github.io/RowPeek/img/rowpeek-icon.png","inLanguage":["en","uk"],"sameAs":"https://github.com/sliusardev/RowPeek"}
+</script>
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<style>
+:root {
+  --p-bg: #161c1a; --p-surface: #1f2725; --p-ink: #e3e2da; --p-muted: #8e948d;
+  --p-accent: #9fc7b8; --p-accent-ink: #161c1a; --p-action: #9fc7b8; --p-action-ink: #161c1a;
+  --p-inv-bg: #e3e2da; --p-inv-surface: #d3d2cb; --p-inv-ink: #161c1a; --p-inv-muted: #555a55;
+  --p-inv-accent: #161c1a; --p-inv-accent-ink: #e3e2da; --p-inv-action: #161c1a; --p-inv-action-ink: #e3e2da;
+  --font-display: "Instrument Sans", system-ui, sans-serif;
+  --font-text: "Instrument Sans", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.028em;
+  --display-tracking-xl: -0.036em;
+  --display-stretch: 96%;
+  --ly-scale: 1.04;
+}
+</style>
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/iris-opens/moment.js">
+<!-- page CSS: inside the visuals only -->
+<style>
+  .nav__logo img { width: 28px; height: 28px; border-radius: 6px; }
+  .lang-switch { font: 500 var(--t-label)/1 var(--font-text); }
+  /* the collage's pieces are crops of real RowPeek screens */
+  .ly-collage .ly-piece { box-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 24px 56px -24px rgb(0 0 0 / .7); border: 1px solid color-mix(in oklab, var(--ink) 14%, transparent); }
+  .ly-collage .ly-piece > img { object-position: 0 0; }
+  /* the editor: one real window across the wrap, cut by the section's foot */
+  .shot { margin-top: var(--s-7); border: 1px solid color-mix(in oklab, var(--ink) 16%, transparent); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
+  .shot img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
+  #features .panel { --p-h: 220px; }
+  #features .panel .frame__img.fit-contain { object-fit: contain; object-position: 50% 50%; padding: var(--s-5); }
+  footer .close__word { line-height: 1.12; padding-top: .06em; }
+  #faq .frame { margin-top: var(--s-6); aspect-ratio: 4 / 3; }
+  #faq .frame img { object-position: 0 0; }
+  #features .panel .frame__img { object-fit: cover; object-position: 0 0; }
+  @media (min-width: 1024px) { #connections .frame--split { aspect-ratio: 628 / 640; } }
+  .facts { list-style: none; margin: var(--s-5) 0 0; padding: 0; display: grid; gap: var(--s-2); }
+  /* downloads: three platform cards of one height */
+  .dl { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-4); }
+  .dl__panel { align-self: stretch; display: grid; place-items: center; height: 128px; background: color-mix(in oklab, var(--ink) 6%, var(--surface)); border-radius: var(--r-md); }
+  .dl__panel img { width: 64px; height: 64px; }
+  .dl__panel--ink { background: var(--p-ink); }
+  .dl__links { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-4); margin-top: auto; padding-top: var(--s-2); }
+  .dl__soon { display: inline-flex; align-items: center; height: var(--btn-h, 44px); color: var(--muted); font-weight: 500; }
+  .engines { display: flex; flex-wrap: wrap; gap: var(--s-4) var(--s-5); align-items: center; margin-top: var(--s-7); color: var(--muted); }
+  .engines .ic-tile { display: inline-grid; place-items: center; height: 44px; padding: 0 var(--s-3); background: var(--p-ink); border-radius: var(--r-sm); }
+  .engines .ic-tile img { height: 26px; width: auto; }
+ 
+  #connections .t-lead { margin-top: var(--s-5); }
+  #editor .shot { height: calc(100svh - 360px); }
+  @media (max-width: 639px) { #connections .facts { display: none; } }
+  @media (max-width: 799px) { #faq .frame { display: none; } }
+  @media (min-width: 800px) and (max-width: 1023px) { #faq .frame { aspect-ratio: 2 / 1; } }
+  @media (min-width: 640px) and (max-width: 1023px) { #download .grid > .dl { grid-column: span 4; } #download .dl p { font-size: var(--t-small); } }
+  @media (max-width: 639px) { #features .panel { --p-h: 150px; } .dl__panel { height: 96px; } .dl__panel img { width: 48px; height: 48px; } }
+</style>
+</head>
+<body>
+<!-- type: software
+     deal: hero triptych, nav nav-centre, close close-word, footer footer-dark, rhythm dark-band, buttons tonal,
+     mark initial (replaced by the client's own logo), palette green-black-bone, type instrument, radius sharp
+     moments: iris-opens on #connections (the dark band, on the inverse ground) -->
+
+<header class="nav nav--centre">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <a class="nav__logo" href="#top"><img src="img/rowpeek-icon.png" alt="" width="28" height="28">RowPeek</a>
+    <nav class="nav__links" aria-label="Main">
+      <div class="nav__item"><a class="nav__link" href="#editor">Editor</a></div>
+      <div class="nav__item"><a class="nav__link" href="#features">Console</a></div>
+      <div class="nav__item"><a class="nav__link" href="#download">Download</a></div>
+      <div class="nav__item"><a class="nav__link" href="#faq">Questions</a></div>
+      <div class="nav__item lang-item"><a class="nav__link" href="uk/" hreflang="uk" lang="uk">Українська</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="https://github.com/sliusardev/RowPeek/releases/latest/download/RowPeek-win-x64.exe">Download for Windows</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero hero--triptych" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="span-3">
+        <h1 id="hero-h">Desktop client for SQL databases</h1>
+        <p class="hero__lead">PostgreSQL, MySQL and SQLite in one window: edit rows, see the SQL before it runs, import dumps of any size. Free for Windows and Linux.</p>
+      </div>
+      <div class="ly-collage span-6 start-4" role="img" aria-label="RowPeek screens: a table being edited, the SQL console with a result, the explorer with table structure">
+        <div class="ly-collage__set is-on">
+          <div class="ly-piece" style="left: 4%; top: 6%; width: 92%; height: 52%"><img src="img/table-dark.png" alt="" style="width: 150%; height: auto; margin-left: -28%"></div>
+          <div class="ly-piece" style="left: 30%; top: 62%; width: 66%; height: 34%"><img src="img/safe-run-dark.png" alt=""></div>
+        </div>
+        <div class="ly-collage__set" aria-hidden="true">
+          <div class="ly-piece" style="left: 4%; top: 6%; width: 74%; height: 58%"><img src="img/console-dark.png" alt="" style="width: 150%; height: auto; margin-left: -28%"></div>
+          <div class="ly-piece" style="left: 36%; top: 54%; width: 60%; height: 42%"><img src="img/history-dark.png" alt=""></div>
+        </div>
+        <div class="ly-collage__set" aria-hidden="true">
+          <div class="ly-piece" style="left: 4%; top: 6%; width: 46%; height: 70%"><img src="img/structure-dark.png" alt=""></div>
+          <div class="ly-piece" style="left: 54%; top: 14%; width: 42%; height: 40%"><img src="img/search-dark.png" alt=""></div>
+          <div class="ly-piece" style="left: 30%; top: 64%; width: 66%; height: 32%"><img src="img/import-log-dark.png" alt="" style="object-position: 0 100%"></div>
+        </div>
+      </div>
+      <div class="span-3 start-10 hero__cta"><a class="btn btn--primary" href="https://github.com/sliusardev/RowPeek/releases/latest/download/RowPeek-win-x64.exe">Download for Windows</a></div>
+    </div></div>
+  </section>
+
+  <section class="section" id="editor" aria-labelledby="editor-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <h2 class="span-5" id="editor-h">The RowPeek table editor</h2>
+        <p class="span-6 start-7">Type a WHERE and ORDER BY, change cells, add or delete rows. Changes stay marked until you press Submit, then go in one transaction. <a class="link" href="#features">See the console and imports</a></p>
+      </div>
+      <div class="shot"><img src="img/table-dark.png" alt="The orders table in RowPeek, filtered by status and sorted by total, with one changed cell waiting to be submitted" loading="lazy"></div>
+    </div>
+  </section>
+
+  <section class="section g2" id="features" aria-labelledby="features-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head">
+          <h2 id="features-h">SQL console, history and imports. <span class="muted">They work the same on all three engines.</span></h2>
+          <p><a class="link" href="#download">Get the Windows or Linux build</a></p>
+        </div>
+        <div class="grid">
+          <article class="card card--row card--open span-6">
+            <h3>RowPeek runs the statement at the cursor</h3>
+            <p>Ctrl+Enter runs one statement and lights it up. The parser knows $tag$ bodies, DELIMITER and triggers.</p>
+            <div class="panel"><img class="frame__img" src="img/console-dark.png" alt="The SQL console with a query that joins customers and orders, and its result" loading="lazy" style="object-position: 21% 0"></div>
+          </article>
+          <article class="card card--row card--open span-6">
+            <h3>Query history keeps every run</h3>
+            <p>Search past runs by text, with time, rows and errors. Switch it off for a connection you keep private.</p>
+            <div class="panel"><img class="frame__img" src="img/history-dark.png" alt="The query history window with five past queries, one failed and one stopped" loading="lazy"></div>
+          </article>
+        </div>
+      </div>
+      <div class="grid">
+        <article class="card card--row card--open span-6">
+          <h3>Safe mode guards production</h3>
+          <p>Mark a connection as Production, and RowPeek shows the SQL and warns about DELETE without WHERE.</p>
+          <div class="panel"><img class="frame__img fit-contain" src="img/safe-run-dark.png" alt="A confirmation for DELETE FROM orders on a production connection" loading="lazy"></div>
+        </article>
+        <article class="card card--row card--open span-6">
+          <h3>RowPeek imports dumps of any size</h3>
+          <p>.sql and .sql.gz files stream in the background with progress, a Stop button and the line of every error.</p>
+          <div class="panel"><img class="frame__img" src="img/import-log-dark.png" alt="The import log with timing for each statement and an error pointing to line 6 of the dump" loading="lazy" style="object-position: 30% 100%"></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-inverse" id="connections" aria-labelledby="connections-h" data-moment="iris-opens" data-moment-opts='{"from": "base"}'>
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5">
+          <h2 id="connections-h">Database connections over SSH</h2>
+          <p class="t-lead">Open an SSH tunnel with a password or a key; the server key is pinned on first connect. Saved passwords go to Windows Credential Manager or Secret Service, never to RowPeek's files.</p>
+          <ul class="facts">
+            <li>TLS with certificate checks</li>
+            <li>A colour and a Production badge per connection</li>
+            <li>Query timeouts per connection</li>
+          </ul>
+        </div>
+        <div class="frame frame--split frame--photo span-6 start-7">
+          <img class="frame__img" style="object-position: 0 100%" src="img/connection-ssh-light.png" alt="The connection dialog for a MySQL server reached through an SSH tunnel" loading="lazy">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq" aria-labelledby="faq-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5">
+          <h2 id="faq-h">Questions</h2>
+          <p class="muted">Something else? <a class="link" href="https://github.com/sliusardev/RowPeek/issues">Open an issue</a></p>
+          <div class="frame frame--photo"><img class="frame__img" src="img/profile-uk-dark.png" alt="The RowPeek connection dialog in Ukrainian" loading="lazy"></div>
+        </div>
+        <div class="faq span-6 start-7">
+          <div class="faq__item"><h3>Is RowPeek free?</h3><p>Yes. Every build is free, and the source code is on GitHub.</p></div>
+          <div class="faq__item"><h3>Does RowPeek need .NET?</h3><p>No. Each build carries its own runtime.</p></div>
+          <div class="faq__item"><h3>Why does Windows warn about RowPeek?</h3><p>The build is not code-signed yet. Choose More info, then Run anyway.</p></div>
+          <div class="faq__item"><h3>Does RowPeek work with MariaDB?</h3><p>Yes. MariaDB and Percona Server connect through the MySQL driver.</p></div>
+          <div class="faq__item"><h3>Is RowPeek in Ukrainian?</h3><p>Yes. Switch languages in Settings, no restart needed.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="download" style="--hm: 2" aria-labelledby="download-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="download-h">Download RowPeek. <span class="muted">Free, with no .NET to install.</span></h2>
+      </div>
+      <div class="grid">
+        <article class="card dl span-4">
+          <div class="dl__panel" role="img" aria-label="Windows logo"><img data-icon="windows" src="assets/icons/windows.svg" alt=""></div>
+          <h3>Windows</h3>
+          <p>Windows 10 and 11, 64-bit. One 105 MB file: no installer, just run it.</p>
+          <div class="dl__links">
+            <a class="btn btn--primary" href="https://github.com/sliusardev/RowPeek/releases/latest/download/RowPeek-win-x64.exe">Download for Windows</a>
+            <a class="link" href="https://github.com/sliusardev/RowPeek/releases/latest/download/RowPeek-win-x64.zip">Get the .zip</a>
+          </div>
+        </article>
+        <article class="card dl span-4">
+          <div class="dl__panel" role="img" aria-label="Linux logo"><img data-icon="linux-tux" src="assets/icons/linux-tux.svg" alt=""></div>
+          <h3>Linux</h3>
+          <p>The .deb adds RowPeek to the app menu on Debian, Ubuntu and Mint. Other systems: the .tar.gz.</p>
+          <div class="dl__links">
+            <a class="btn btn--secondary" href="https://github.com/sliusardev/RowPeek/releases/latest/download/rowpeek_amd64.deb">Download the .deb</a>
+            <a class="link" href="https://github.com/sliusardev/RowPeek/releases/latest/download/RowPeek-linux-x64.tar.gz">Get the .tar.gz</a>
+          </div>
+        </article>
+        <article class="card dl span-4">
+          <div class="dl__panel dl__panel--ink" role="img" aria-label="Apple logo"><img data-icon="apple" src="assets/icons/apple.svg" alt=""></div>
+          <h3>macOS</h3>
+          <p>Builds for Apple Silicon and Intel are being tested before they go out.</p>
+          <div class="dl__links"><span class="dl__soon">Coming soon</span></div>
+        </article>
+      </div>
+      <div class="engines">
+        <span>Works with</span>
+        <span class="ic-tile"><img data-icon="postgres" src="assets/icons/postgres.svg" alt="PostgreSQL"></span>
+        <span class="ic-tile"><img data-icon="mysql" src="assets/icons/mysql.svg" alt="MySQL"></span>
+        <span class="ic-tile"><img data-icon="sqlite" src="assets/icons/sqlite.svg" alt="SQLite"></span>
+        <a class="link" href="https://github.com/sliusardev/RowPeek/releases">See all releases</a>
+      </div>
+    </div>
+  </section>
+
+
+</main>
+
+<footer class="footer closing footer--dark ground-inverse" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div><h2 id="close-h">Download RowPeek for Windows</h2><p class="t-lead">Free. The Linux builds are under Download.</p></div>
+        <a class="btn btn--primary" href="https://github.com/sliusardev/RowPeek/releases/latest/download/RowPeek-win-x64.exe">Download for Windows<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">RowPeek</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top"><img src="img/rowpeek-icon.png" alt="" width="28" height="28">RowPeek</a>
+          <p class="footer__lede">A desktop client for PostgreSQL, MySQL and SQLite.</p>
+        </div>
+        <div class="span-2 start-7 footer__col"><h3>Product</h3><ul><li><a href="#editor">Editor</a></li><li><a href="#features">Console</a></li><li><a href="#download">Download</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Help</h3><ul><li><a href="#faq">Questions</a></li><li><a href="https://github.com/sliusardev/RowPeek/issues">Issues</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Project</h3><ul><li><a href="https://github.com/sliusardev/RowPeek">Source code</a></li><li><a href="https://github.com/sliusardev/RowPeek/releases">Releases</a></li><li><a href="uk/" hreflang="uk" lang="uk">Українською</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 RowPeek</span>
+        <div class="socials"></div>
+        <span>Product names and logos are trademarks of their owners</span>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<nav class="actionbar" aria-label="Quick actions">
+  <a class="btn btn--primary" href="https://github.com/sliusardev/RowPeek/releases/latest/download/RowPeek-win-x64.exe">Download for Windows</a>
+</nav>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+</body>
+</html>

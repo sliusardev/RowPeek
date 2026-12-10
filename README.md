@@ -13,6 +13,8 @@ all in a quiet DataGrip-style workspace that stays out of your way.
 ![MySQL / MariaDB](https://img.shields.io/badge/MySQL%20%2F%20MariaDB-4479A1?logo=mysql&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
 
+[Website](https://sliusardev.github.io/RowPeek/) · [Download](https://github.com/sliusardev/RowPeek/releases/latest) · [Сайт українською](https://sliusardev.github.io/RowPeek/uk/)
+
 </div>
 
 <picture>
@@ -95,17 +97,17 @@ all in a quiet DataGrip-style workspace that stays out of your way.
 
 ## Download
 
-**Windows:** grab `RowPeek-<version>-win-x64.exe` (or the `.zip`) from the [latest release](https://github.com/sliusardev/RowPeek/releases/latest). It is a single self-contained file: no installer and no .NET needed, just run it.
+**Windows:** grab `RowPeek-win-x64.exe` (or `RowPeek-win-x64.zip`) from the [latest release](https://github.com/sliusardev/RowPeek/releases/latest). It is a single self-contained file: no installer and no .NET needed, just run it.
 
 The build is not code-signed yet, so Windows SmartScreen may warn on the first run: choose *More info*, then *Run anyway*.
 
 **Linux (x64):** on Debian, Ubuntu and Mint install the `.deb`, which adds RowPeek to the app menu and a `rowpeek` command:
 
 ```bash
-sudo apt install ./rowpeek_<version>_amd64.deb
+sudo apt install ./rowpeek_amd64.deb
 ```
 
-On other distributions unpack `RowPeek-<version>-linux-x64.tar.gz` and run `RowPeek/RowPeek`. No .NET needed. To save passwords, install `secret-tool` (package `libsecret-tools` on Debian and Ubuntu). Linux builds are new; issues are welcome.
+On other distributions unpack `RowPeek-linux-x64.tar.gz` and run `RowPeek/RowPeek`. No .NET needed. To save passwords, install `secret-tool` (package `libsecret-tools` on Debian and Ubuntu). Linux builds are new; issues are welcome.
 
 **macOS:** no ready-made download yet; [build from source](#build-from-source) with the .NET SDK.
 

@@ -18,3 +18,7 @@ TestResults/
 
 # Logs
 *.log
+
+# Landing page check output (design-taste-frontend)
+site/**/.taste-skill/
+site/shots/
