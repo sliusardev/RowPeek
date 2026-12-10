@@ -34,18 +34,22 @@ internal sealed class QueryHistory(string path, int limit = 5000)
         string line = JsonSerializer.Serialize(record, Json);
         lock (gate)
         {
+            bool appended = false;
             if (!Retry(() =>
             {
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+                using var guard = new FileStream(Path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
                 lines ??= File.Exists(Path) ? File.ReadLines(Path).Count() : 0;
-                using (var file = new FileStream(Path, FileMode.Append, FileAccess.Write, FileShare.Read))
+                if (!appended)
                 {
+                    using var file = new FileStream(Path, FileMode.Append, FileAccess.Write, FileShare.Read);
                     var bytes = Encoding.UTF8.GetBytes(line + "\n");
                     file.Write(bytes);
+                    appended = true;
+                    lines++;
                 }
-                lines++;
                 if (lines > Limit + Limit / 10) Rewrite(Read().TakeLast(Limit).ToList());
-            })) return;
+            }) && !appended) return;
         }
         Changed?.Invoke();
     }
@@ -63,7 +67,12 @@ internal sealed class QueryHistory(string path, int limit = 5000)
 
     public void Clear()
     {
-        lock (gate) Retry(() => Rewrite([]));
+        lock (gate) Retry(() =>
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+            using var guard = new FileStream(Path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+            Rewrite([]);
+        });
         Changed?.Invoke();
     }
 

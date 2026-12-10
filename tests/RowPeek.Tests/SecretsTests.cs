@@ -52,7 +52,7 @@ public class SecretsTests
         Assert.True(Secrets.Load(off));
         Assert.Equal("", off.Password);
         Secrets.Forget(p.Id);
-        Assert.Empty(Memory.Items.Keys.Where(k => k.Contains(p.Id.ToString())));
+        Assert.DoesNotContain(Memory.Items.Keys, k => k.Contains(p.Id.ToString()));
     }
 
     [Fact]

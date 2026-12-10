@@ -19,6 +19,16 @@ public class QueryHistoryTests
         new(at ?? DateTimeOffset.Now, connection ?? Guid.Empty, name, database, sql, 12, 3, outcome, error);
 
     [Fact]
+    public void A_blocked_trim_never_appends_the_same_run_twice()
+    {
+        var history = Fresh(limit: 1);
+        history.Add(Record("first"));
+        using (File.Open(history.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            history.Add(Record("second"));
+        Assert.Single(File.ReadLines(history.Path), line => line.Contains("\"Sql\":\"second\""));
+    }
+
+    [Fact]
     public void Runs_are_kept_in_order_and_survive_a_restart()
     {
         var history = Fresh();

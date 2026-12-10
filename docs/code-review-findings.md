@@ -1,5 +1,14 @@
 # Code review findings (2026-12-08)
 
+## Follow-up review, 2026-12-10
+
+- The release job downloaded the unsigned SignPath input alongside the distribution artifacts. It now downloads the Windows and Linux packages by name. Only the publishing job has permission to write repository contents.
+- Query history could append a completed query again if compaction failed after the append. Appending and compacting now share a writer lock across windows, and a compaction retry preserves the successful append.
+- JSON export accepted leading zeroes, non-ASCII digits and a trailing newline as raw numeric text. The writer now checks the JSON number grammar before emitting a raw value.
+- Loading SQLite table metadata in the explorer ran synchronously on the UI thread. The explorer now uses the cancellable SQLite worker used by the table editor.
+- The table editor intercepted Ctrl+C without copying table rows. It now copies the selection as TSV. Page navigation also checks for edits made while a database read was in flight.
+- SQLite schema inspection omitted generated columns and misidentified certain integer primary keys as automatic row IDs. It now reads extended column metadata and checks whether the database created a primary-key index.
+
 This is a full review of every `*.cs` file in the root. The password-store code is already fixed in commit cdc7b6c. No missing localization keys were found.
 
 Next step: fix these findings one at a time, adding a test for each and checking on all three engines.

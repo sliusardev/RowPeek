@@ -37,7 +37,7 @@ internal sealed partial class MainWindow
         using var source = new CancellationTokenSource();
         s.Operation = source;
         TableStructure structure;
-        try { structure = await TableStructure.Load(db, s.Profile, table, source.Token); }
+        try { structure = await DbWork.Run(db, () => TableStructure.Load(db, s.Profile, table, source.Token), source.Token); }
         catch (Exception ex)
         {
             item.IsExpanded = false;

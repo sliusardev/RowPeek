@@ -10,6 +10,9 @@ namespace RowPeek.Tests;
 
 public class ResultExportTests
 {
+    [Theory, InlineData("01"), InlineData("١٢"), InlineData("12\n")]
+    public void Non_json_number_text_is_never_written_as_a_raw_number(string value) =>
+        Assert.Null(ResultExport.Number(value));
     private static readonly Profile My = new(Guid.NewGuid(), "my", Engine.MySQL, "localhost", 3306, "u", "db", false);
     private static readonly Profile Pg = new(Guid.NewGuid(), "pg", Engine.PostgreSQL, "localhost", 5432, "u", "db", false);
 

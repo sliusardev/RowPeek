@@ -19,7 +19,7 @@ internal sealed record ExportSettings(ExportFormat Format, CsvOptions Csv, bool 
 /// Writes a console result as CSV, JSON or SQL INSERT, and copied rows as TSV or Markdown.
 internal static partial class ResultExport
 {
-    [GeneratedRegex(@"^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")]
+    [GeneratedRegex(@"\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z")]
     internal static partial Regex PlainNumber();
 
     // The first table after FROM, as the user wrote it (quoted or qualified): the INSERT target.

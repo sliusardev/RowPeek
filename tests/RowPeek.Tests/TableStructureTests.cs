@@ -193,7 +193,7 @@ public class TableStructureTests
 
             w.treeSearchColumns.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Assert.True(UiSettings.SearchColumns);
-            Assert.True(w.treeSearchColumns.Classes.Contains("active"));
+            Assert.Contains("active", w.treeSearchColumns.Classes);
             for (int i = 0; i < 100 && s.ColumnNames == null; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
             Assert.NotNull(s.ColumnNames);
             Assert.False(s.Busy);
@@ -243,7 +243,7 @@ public class TableStructureTests
             Assert.Equal("users", Open());
             await w.OpenOnClick(label, KeyModifiers.None);
             Assert.Equal("users", Open());
-            Assert.Equal(1, w.tabs.Items.Count);
+            Assert.Single(w.tabs.Items);
             Assert.False(Table("users").IsExpanded);
 
             // The arrow only expands.
