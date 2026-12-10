@@ -23,7 +23,8 @@ RowPeek — десктопний клієнт баз даних на C# (.NET 10
 Репозиторій: https://github.com/sliusardev/RowPeek (публічний, гілка `main`). Реліз робиться тегом `v<версія>`; workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) сам збирає на серверах GitHub і публікує в Releases:
 
 - `RowPeek-<тег>-win-x64.exe` і `.zip` — один self-contained файл, .NET не потрібен;
-- `RowPeek-<тег>-macos-apple-silicon.zip` і `-macos-intel.zip` — `RowPeek.app` з іконкою й ad-hoc підписом.
+
+Поки що релізи лише для Windows (рішення власника, 2026-12-10). Збірка `RowPeek.app` для macOS (Apple Silicon та Intel, іконка `.icns`, ad-hoc підпис) була в workflow і прибрана комітом після `623c18f`: її можна повернути з історії git.
 
 Порядок:
 
@@ -36,7 +37,7 @@ RowPeek — десктопний клієнт баз даних на C# (.NET 10
 3. Стеж за збіркою в https://github.com/sliusardev/RowPeek/actions (або `https://api.github.com/repos/sliusardev/RowPeek/actions/runs?per_page=1`); вона займає близько 5–10 хвилин. Нотатки релізу генеруються зі списку комітів, їх можна відредагувати на сторінці релізу.
 4. Якщо збірка впала, виправ, закоміть, а тег перенеси: `git tag -f -a v0.2.0 -m "RowPeek 0.2.0"; git push -f origin v0.2.0`. Переносити тег можна лише до того, як реліз хтось завантажив; інакше випускай наступну патч-версію.
 
-Збірки не підписані платним сертифікатом: Windows SmartScreen і macOS Gatekeeper питають дозволу при першому запуску (описано в `README.md`). На macOS 15+ «правий клік → Відкрити» вже не працює: лише «Приватність і безпека → Усе одно відкрити» або `xattr -dr com.apple.quarantine`. Прибрати попередження можна тільки підписом Developer ID і нотаризацією (акаунт Apple Developer, $99/рік).
+Збірки не підписані платним сертифікатом: Windows SmartScreen питає дозволу при першому запуску (описано в `README.md`). Якщо повертатимеш macOS: на macOS 15+ «правий клік → Відкрити» вже не працює: лише «Приватність і безпека → Усе одно відкрити» або `xattr -dr com.apple.quarantine`. Прибрати попередження можна тільки підписом Developer ID і нотаризацією (акаунт Apple Developer, $99/рік).
 
 ## Команди
 
