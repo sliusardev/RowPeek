@@ -25,7 +25,7 @@ RowPeek — десктопний клієнт баз даних на C# (.NET 10
 - `RowPeek-win-x64.exe` і `RowPeek-win-x64.zip` — один self-contained файл, .NET не потрібен;
 - `RowPeek-linux-x64.tar.gz` і `rowpeek_amd64.deb` — програма в `/opt/rowpeek`, команда `rowpeek`, ярлик у меню; перед релізом workflow ставить `.deb` на чисту Ubuntu й запускає RowPeek під `xvfb`.
 
-Назви файлів без версії навмисно: сайт (`site/`, GitHub Pages) веде на `https://github.com/sliusardev/RowPeek/releases/latest/download/<назва>`, тож перейменування файлів у `release.yml` ламає кнопки завантаження на сайті.
+Кнопки завантаження на сайті (`site/`, GitHub Pages) відкривають сторінку останнього релізу `https://github.com/sliusardev/RowPeek/releases/latest`, де користувач обирає файл для своєї платформи.
 
 Зміна самого `release.yml` у `main` запускає збірку й перевірки без публікації релізу — так перевіряй правки workflow.
 
