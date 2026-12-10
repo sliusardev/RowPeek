@@ -97,7 +97,14 @@ all in a quiet DataGrip-style workspace that stays out of your way.
 
 **Windows:** grab `RowPeek-<version>-win-x64.exe` (or the `.zip`) from the [latest release](https://github.com/sliusardev/RowPeek/releases/latest). It is a single self-contained file: no installer and no .NET needed, just run it.
 
-Windows SmartScreen may warn on the first run because the build is not code-signed yet: choose *More info*, then *Run anyway*.
+**macOS:** grab `RowPeek-<version>-macos-apple-silicon.zip` (M1 and newer) or `RowPeek-<version>-macos-intel.zip`, unzip it and move `RowPeek.app` to Applications. No .NET needed here either.
+
+The builds are not signed with a paid certificate yet, so the system asks once:
+
+- **Windows** SmartScreen: choose *More info*, then *Run anyway*.
+- **macOS** Gatekeeper: right-click `RowPeek.app`, choose *Open*, then *Open* again (or run `xattr -dr com.apple.quarantine /Applications/RowPeek.app`).
+
+macOS builds are new and have not been tested on a Mac much yet; issues are welcome.
 
 ## Build from source
 
