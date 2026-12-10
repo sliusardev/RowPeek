@@ -22,8 +22,10 @@ RowPeek — десктопний клієнт баз даних на C# (.NET 10
 
 Репозиторій: https://github.com/sliusardev/RowPeek (публічний, гілка `main`). Реліз робиться тегом `v<версія>`; workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) сам збирає на серверах GitHub і публікує в Releases:
 
-- `RowPeek-<тег>-win-x64.exe` і `.zip` — один self-contained файл, .NET не потрібен;
-- `RowPeek-<тег>-linux-x64.tar.gz` і `rowpeek_<версія>_amd64.deb` — програма в `/opt/rowpeek`, команда `rowpeek`, ярлик у меню; перед релізом workflow ставить `.deb` на чисту Ubuntu й запускає RowPeek під `xvfb`.
+- `RowPeek-win-x64.exe` і `RowPeek-win-x64.zip` — один self-contained файл, .NET не потрібен;
+- `RowPeek-linux-x64.tar.gz` і `rowpeek_amd64.deb` — програма в `/opt/rowpeek`, команда `rowpeek`, ярлик у меню; перед релізом workflow ставить `.deb` на чисту Ubuntu й запускає RowPeek під `xvfb`.
+
+Назви файлів без версії навмисно: сайт (`site/`, GitHub Pages) веде на `https://github.com/sliusardev/RowPeek/releases/latest/download/<назва>`, тож перейменування файлів у `release.yml` ламає кнопки завантаження на сайті.
 
 Зміна самого `release.yml` у `main` запускає збірку й перевірки без публікації релізу — так перевіряй правки workflow.
 
@@ -40,7 +42,7 @@ macOS-релізів поки немає (рішення власника, 2026-
 3. Стеж за збіркою в https://github.com/sliusardev/RowPeek/actions (або `https://api.github.com/repos/sliusardev/RowPeek/actions/runs?per_page=1`); вона займає близько 5–10 хвилин. Нотатки релізу генеруються зі списку комітів, їх можна відредагувати на сторінці релізу.
 4. Якщо збірка впала, виправ, закоміть, а тег перенеси: `git tag -f -a v0.2.0 -m "RowPeek 0.2.0"; git push -f origin v0.2.0`. Переносити тег можна лише до того, як реліз хтось завантажив; інакше випускай наступну патч-версію.
 
-Збірки не підписані платним сертифікатом: Windows SmartScreen питає дозволу при першому запуску (описано в `README.md`). Якщо повертатимеш macOS: на macOS 15+ «правий клік → Відкрити» вже не працює: лише «Приватність і безпека → Усе одно відкрити» або `xattr -dr com.apple.quarantine`. Прибрати попередження можна тільки підписом Developer ID і нотаризацією (акаунт Apple Developer, $99/рік).
+Підпис Windows: у `release.yml` є кроки SignPath (безкоштовний підпис для open source, https://signpath.org). Вони вмикаються, коли в репозиторії задано секрет `SIGNPATH_API_TOKEN` і змінну `SIGNPATH_ORGANIZATION_ID`, а в SignPath є проєкт `RowPeek` з політиками `release-signing` (теги) і `test-signing`. Без них `.exe` непідписаний, і Windows SmartScreen питає дозволу при першому запуску (описано в `README.md`). Якщо повертатимеш macOS: на macOS 15+ «правий клік → Відкрити» вже не працює: лише «Приватність і безпека → Усе одно відкрити» або `xattr -dr com.apple.quarantine`. Прибрати попередження можна тільки підписом Developer ID і нотаризацією (акаунт Apple Developer, $99/рік).
 
 ## Команди
 
