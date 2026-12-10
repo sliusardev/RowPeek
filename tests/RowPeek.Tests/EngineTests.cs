@@ -25,6 +25,20 @@ public sealed class EngineTheoryAttribute : TheoryAttribute
 public class EngineTests
 {
     private const string Scratch = "rowpeek_check";
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Built_date_range_matches_expected_rows(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string table = s.Table("date_range");
+        s.Exec($"CREATE TABLE {table}(id INT PRIMARY KEY, d DATE); INSERT INTO {table} VALUES (1,'2024-01-01'),(2,'2024-10-10')");
+        var page = await ui.Open(s.Profile, s.Db, Scratch, "date_range");
+        Assert.DoesNotContain("contains", FilterBuilder.Operators(typeof(int)));
+        page.where.Text = FilterBuilder.Where([new(false, "d", "BETWEEN", "2024-01-01", "2024-03-01")], _ => typeof(DateTime));
+        await page.ApplyFilters();
+        Assert.Null(ui.Failure);
+        Assert.Equal("1", Assert.Single(page.Rows())[0].Value);
+    }
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Duplicate_and_copy_insert_round_trip_on_server(string engine)
     {

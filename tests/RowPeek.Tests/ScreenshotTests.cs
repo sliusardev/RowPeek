@@ -14,6 +14,40 @@ namespace RowPeek.Tests;
 public class ScreenshotTests
 {
     [AvaloniaFact]
+    public async Task Build_apply_and_clear_a_table_filter()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = await ui.Open(db.Profile, db.Db, "main", "stock");
+        var bar = page.builder;
+        bar.IsVisible = true;
+        Button Button(string label) => bar.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, Lang.T(label)));
+        await ui.Click(Button("+ Condition"));
+        await ui.Click(Button("+ Condition"));
+        var rows = bar.GetVisualDescendants().OfType<StackPanel>().Where(p => p.Tag != null).ToList();
+        Assert.Equal(3, rows.Count);
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var controls = rows[i].Children;
+            ((ComboBox)controls[1]).SelectedItem = i == 0 ? "title" : "site";
+            ((ComboBox)controls[2]).SelectedItem = i == 0 ? "contains" : "=";
+            ((TextBox)controls[3]).Text = i == 0 ? "Al" : i.ToString();
+        }
+        ((ComboBox)rows[2].Children[0]).SelectedItem = "OR";
+        await ui.Click(Button("Apply"));
+        Assert.Null(ui.Failure);
+        Assert.Equal("title LIKE '%Al%' AND site = 1 OR site = 2", page.where.Text);
+        Assert.Equal(2, page.Rows().Count);
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
+        Directory.CreateDirectory(dir);
+        Shoot(ui.Window, dir, "filter-builder");
+        page.where.Text = "site = 3";
+        await ui.Idle();
+        Assert.Contains(bar.GetVisualDescendants().OfType<TextBlock>(), b => b.IsVisible && b.Text == Lang.T("The WHERE text was edited by hand; Apply will replace it."));
+        await ui.Click(Button("Clear"));
+        Assert.Equal("", page.where.Text);
+        Assert.Equal(3, page.Rows().Count);
+    }
+    [AvaloniaFact]
     public async Task Render_table_column_flyout_and_copy_menu()
     {
         using var db = new Sqlite(); using var ui = new Ui();

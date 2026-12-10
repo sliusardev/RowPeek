@@ -28,6 +28,7 @@ internal sealed partial class DataPage : DockPanel
     internal readonly ToggleButton showValue = ValuePanel.Toggle();
     internal readonly TextBox where = FilterBox();
     internal readonly TextBox orderBy = FilterBox();
+    internal readonly FilterBuilderBar builder;
     internal readonly Button save = ButtonIcons.Tool("Submit changes (Ctrl+S)", ButtonIcons.Save);
     internal readonly Button undo = ButtonIcons.Tool("Revert changes", ButtonIcons.Reset);
     internal readonly Button addRow = ButtonIcons.Tool("Add row", ButtonIcons.New);
@@ -188,7 +189,18 @@ internal sealed partial class DataPage : DockPanel
             return panel;
         }
         var filters = new Grid { ColumnDefinitions = new ColumnDefinitions("*,1,*"), Height = 30 };
-        filters.Children.Add(Prefixed("WHERE", ButtonIcons.Filter, where));
+        var builderToggle = new ToggleButton { Classes = { "tool" }, IsChecked = UiSettings.FilterBuilderOpen };
+        ButtonIcons.Set(builderToggle, ButtonIcons.Filter + " M17,15 V21 M14,18 H20");
+        builderToggle.Bind(ToolTip.TipProperty, Lang.Label("Filter builder"));
+        builder = new FilterBuilderBar(async predicate => { where.Text = predicate; await ApplyFilters(); })
+            { IsVisible = UiSettings.FilterBuilderOpen };
+        where.TextChanged += (_, _) => builder.WhereChanged(where.Text ?? "");
+        builderToggle.IsCheckedChanged += (_, _) => { builder.IsVisible = builderToggle.IsChecked == true; UiSettings.SaveFilterBuilder(builder.IsVisible); };
+        var whereGroup = new DockPanel();
+        SetDock(builderToggle, Dock.Right);
+        whereGroup.Children.Add(builderToggle);
+        whereGroup.Children.Add(Prefixed("WHERE", ButtonIcons.Filter, where));
+        filters.Children.Add(whereGroup);
         var divider = new Border().Res(Border.BackgroundProperty, "Border.Subtle");
         Grid.SetColumn(divider, 1);
         filters.Children.Add(divider);
@@ -198,6 +210,8 @@ internal sealed partial class DataPage : DockPanel
         var filterBar = new Border { Classes = { "filterBar" }, Child = filters };
         SetDock(filterBar, Dock.Top);
         Children.Add(filterBar);
+        SetDock(builder, Dock.Top);
+        Children.Add(builder);
         Children.Add(ValuePanel.Beside(new Grid { Children = { grid, empty } }, value, showValue, form, showForm));
         showForm.IsCheckedChanged += (_, _) =>
         {
@@ -485,6 +499,7 @@ internal sealed partial class DataPage : DockPanel
         if (where.Text != predicate) where.Text = predicate;
         keyIndices = keys!.Select(k => Array.IndexOf(columns, k)).ToArray();
         if (keyIndices.Contains(-1)) keyIndices = [];
+        builder.SetColumns(columns, types, keyIndices);
         formColumns = names.Select((name, i) => new RowFormColumn(name, sqlTypes[i], keyIndices.Contains(i),
             Outgoing().Any(link => link.ChildColumns.Contains(name)), types[i] == typeof(byte[]))).ToArray();
         grid.IsReadOnly = !Writable;

@@ -34,7 +34,8 @@ all in a quiet DataGrip-style workspace that stays out of your way.
 
 ### Table editor
 
-- Server-side paging; a single `WHERE` / `ORDER BY` row with a safe filter parser (real columns only, values bound as parameters)
+- Server-side paging with 100, 300 or 1,000 rows per page. Write a `WHERE` clause or use the visual filter builder to combine conditions with AND or OR.
+- Hide, reorder and resize columns per table. Ctrl+D duplicates selected rows for editing. Copy selected rows as TSV, CSV, JSON, Markdown, SQL or a WHERE condition.
 - Per-column value filters and sorting, row numbers, muted `<null>` / `<default>`, numbers right-aligned
 - Staged inserts, edits and deletes; **review the SQL before saving** (Ctrl+S); composite primary keys and conflict detection
 - **Row as a form** (Ctrl+Shift+Enter) and a **value panel** with Text, JSON, Hex and Image views
@@ -163,7 +164,7 @@ Live tests connect to `root@127.0.0.1:3306` and `postgres@127.0.0.1:5432` by def
 
 ## Roadmap
 
-Next up: grid column management and row copying, a visual filter builder, editable console results, saved queries, split editors, connection URLs, TLS client certificates, server processes and users, a table structure editor, views and routines in the tree, `EXPLAIN` plans and schema compare. See [`SPEC.md`](SPEC.md) and [`docs/specs`](docs/specs/README.md) for details.
+Upcoming features include editable console results, saved queries, split editors, connection URLs, TLS client certificates, server processes and users, a table structure editor, views and routines in the tree, `EXPLAIN` plans and schema comparison. See [`SPEC.md`](SPEC.md) and [`docs/specs`](docs/specs/README.md) for details.
 
 Known gaps: MariaDB and Percona have not yet run through the live test suite, and clean-machine packages for macOS and Linux have not been verified.
 

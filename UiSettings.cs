@@ -16,6 +16,8 @@ internal static class UiSettings
 
     public static string Density { get; private set; } = Read("density.txt", ["comfortable", "compact"]);
     public static bool Compact => Density == "compact";
+    public static bool FilterBuilderOpen { get; private set; } = Read("filter-builder.txt", ["false", "true"]) == "true";
+    public static void SaveFilterBuilder(bool open) => FilterBuilderOpen = Write("filter-builder.txt", open ? "true" : "false") == "true";
     public static bool PreviewChanges { get; private set; } = Read("preview-changes.txt", ["true", "false"]) == "true";
     public static void SavePreviewChanges(bool on) => PreviewChanges = Write("preview-changes.txt", on ? "true" : "false") == "true";
     public static string Theme { get; private set; } = Read("theme.txt", ["dark", "light", "system"]);
