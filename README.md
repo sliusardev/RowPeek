@@ -102,7 +102,11 @@ all in a quiet DataGrip-style workspace that stays out of your way.
 The builds are not signed with a paid certificate yet, so the system asks once:
 
 - **Windows** SmartScreen: choose *More info*, then *Run anyway*.
-- **macOS** Gatekeeper: right-click `RowPeek.app`, choose *Open*, then *Open* again (or run `xattr -dr com.apple.quarantine /Applications/RowPeek.app`).
+- **macOS** Gatekeeper says Apple cannot verify RowPeek. Click *Done* (not *Move to Trash*), open *System Settings → Privacy & Security*, scroll to *Security* and click *Open Anyway* next to the RowPeek message, then start RowPeek again and choose *Open*. Or run this once in Terminal:
+
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/RowPeek.app
+  ```
 
 macOS builds are new and have not been tested on a Mac much yet; issues are welcome.
 
