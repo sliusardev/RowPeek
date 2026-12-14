@@ -304,6 +304,32 @@ public class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Console_updates_base_columns_by_key(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string t = s.Table("items");
+        s.Exec($"CREATE TABLE {t}(id INT PRIMARY KEY, title VARCHAR(20), data JSON)");
+        s.Exec($"INSERT INTO {t} VALUES(1,'before','[1]')");
+        var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, text: $"SELECT id,title AS label,data FROM {t} WHERE id=1");
+        ui.Window.Content = page;
+        await ui.Idle();
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        Assert.Null(ui.Failure);
+        var result = Assert.IsType<DataPage>(page.ResultEditor);
+        result.ConfirmChanges = (_, _) => Task.FromResult(true);
+        result.Rows()[0][1].Set("after");
+        result.Rows()[0][2].Set("[2]");
+        await result.Submit();
+        Assert.Null(ui.Failure);
+        Assert.Equal("after", page.ResultEditor!.Rows()[0][1].Display);
+        Assert.Equal("[2]", s.Scalar($"SELECT data FROM {t}"));
+        await page.UseHistory(new(new(DateTimeOffset.Now, s.Profile.Id, s.Profile.Name, null,
+            $"SELECT a.*, b.title FROM {t} a JOIN {t} b ON a.id=b.id", 0, 1, QueryOutcome.Succeeded), true));
+        Assert.Null(ui.Failure);
+        Assert.Null(page.ResultEditor);
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Wide_numeric_cells_keep_their_full_text(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();

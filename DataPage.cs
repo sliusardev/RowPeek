@@ -68,6 +68,29 @@ internal sealed partial class DataPage : DockPanel
     public bool HasChanges => form.HasDraft || rows.Any(row => row.Changed);
     public TableName Table => table;
     private string Target => $"{profile.Quote(table.Schema)}.{profile.Quote(table.Table)}";
+    private string[]? aliases;
+    private Func<int, CancellationToken, Task>? reload;
+    internal TableName TargetTable => table;
+
+    internal void ShowResult(ResultSet set, EditableSource source, Func<int, CancellationToken, Task> refresh)
+    {
+        reload = refresh;
+        aliases = set.Names;
+        columns = source.Columns;
+        keyIndices = source.Keys;
+        transactional = source.Transactional;
+        types = set.Types;
+        sqlTypes = set.SqlTypes;
+        formats = set.Formats;
+        rows = new(set.Values.Select(values => new TableRow(values.Select((v, i) =>
+            new TableCell(v ?? DBNull.Value, UpdateState, false, formats[i])).ToArray(), false)));
+        grid.IsReadOnly = false;
+        for (int i = 0; i < columns.Length; i++) AddColumn(i);
+        grid.ItemsSource = rows;
+        empty.IsVisible = false;
+        UpdateState();
+    }
+
     private bool Writable => keyIndices.Length > 0 && !locked;
     private bool locked;
     private readonly Button importCsv = ButtonIcons.Tool("Import CSV…", ButtonIcons.Submit);
@@ -98,7 +121,7 @@ internal sealed partial class DataPage : DockPanel
     public DataPage(Profile profile, DbConnection db, TableName table, Func<Func<CancellationToken, Task>, Task> work,
         Action? openConsole = null, Func<TableName, string, Task>? openRows = null,
         Func<Func<LogOperation?, CancellationToken, Task>, Task>? saveWork = null,
-        Func<string, Func<LogOperation, DbConnection, CancellationToken, Task>, Task>? runJob = null, Func<Task>? import = null)
+        Func<string, Func<LogOperation, DbConnection, CancellationToken, Task>, Task>? runJob = null, Func<Task>? import = null, bool resultOnly = false)
     {
         // Without a session behind the page, an export runs on the page's own connection.
         this.runJob = runJob ?? ((title, job) => work(token => job(new LogOperation(title, profile.Name), db, token)));
@@ -106,7 +129,7 @@ internal sealed partial class DataPage : DockPanel
         this.openRows = openRows;
         this.db = db;
         this.table = table;
-        InitializeLayout();
+        if (!resultOnly) InitializeLayout();
         this.work = work;
         this.saveWork = saveWork ?? (job => work(token => job(null, token)));
         ConfirmChanges = (summary, sql) => TopLevel.GetTopLevel(this) is Window owner
@@ -175,6 +198,19 @@ internal sealed partial class DataPage : DockPanel
         SetDock(right, Dock.Right);
         var toolbar = new Border { Classes = { "toolbar" }, Child = toolbarRow };
         SetDock(toolbar, Dock.Top);
+        if (resultOnly)
+        {
+            left.Children.Clear();
+            title.Bind(TextBlock.TextProperty, Lang.Live(() => Lang.T("Editable: {0}", $"{table.Schema}.{table.Table}")));
+            title.Res(TextBlock.ForegroundProperty, "Text.Secondary");
+            ToolTip.SetTip(title, Lang.T("Cells change rows of this table by its primary key."));
+            left.Children.Add(title);
+            right.Children.Clear();
+            right.Children.Add(state);
+            right.Children.Add(undo);
+            right.Children.Add(save);
+            right.Children.Add(showValue);
+        }
         Children.Add(toolbar);
 
         // WHERE | ORDER BY
@@ -209,9 +245,9 @@ internal sealed partial class DataPage : DockPanel
         filters.Children.Add(orderPart);
         var filterBar = new Border { Classes = { "filterBar" }, Child = filters };
         SetDock(filterBar, Dock.Top);
-        Children.Add(filterBar);
+        if (!resultOnly) Children.Add(filterBar);
         SetDock(builder, Dock.Top);
-        Children.Add(builder);
+        if (!resultOnly) Children.Add(builder);
         Children.Add(ValuePanel.Beside(new Grid { Children = { grid, empty } }, value, showValue, form, showForm));
         showForm.IsCheckedChanged += (_, _) =>
         {
@@ -247,7 +283,7 @@ internal sealed partial class DataPage : DockPanel
         AddHandler(KeyDownEvent, async (_, e) =>
         {
             if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && (save.IsEnabled || form.IsKeyboardFocusWithin)) { e.Handled = true; await Submit(); }
-            else if (e.Key == Key.Enter && e.KeyModifiers == (KeyModifiers.Shift | KeyModifiers.Control) && grid.IsKeyboardFocusWithin)
+            else if (!resultOnly && e.Key == Key.Enter && e.KeyModifiers == (KeyModifiers.Shift | KeyModifiers.Control) && grid.IsKeyboardFocusWithin)
             { e.Handled = true; grid.CommitEdit(); showForm.IsChecked = true; form.filter.Focus(); }
             else if (e.Key == Key.B && e.KeyModifiers == KeyModifiers.Control && e.Source is Visual b && b.FindAncestorOfType<DataGrid>(true) == grid
                      && e.Source is not TextBox && CurrentParentLink() != null)
@@ -276,8 +312,8 @@ internal sealed partial class DataPage : DockPanel
                 e.Handled = true;
                 await grid.Copy(await CopyText("TSV"));
             }
-            if (e.Key == Key.Delete && grid.SelectedItems.Count > 0 && Writable) { e.Handled = true; DeleteSelected(); }
-            if (e.Key == Key.D && e.KeyModifiers == KeyModifiers.Control && Writable && e.Source is not TextBox)
+            if (!resultOnly && e.Key == Key.Delete && grid.SelectedItems.Count > 0 && Writable) { e.Handled = true; DeleteSelected(); }
+            if (!resultOnly && e.Key == Key.D && e.KeyModifiers == KeyModifiers.Control && Writable && e.Source is not TextBox)
             {
                 e.Handled = true;
                 await work(t => DuplicateRows(grid.SelectedItems.OfType<TableRow>().ToList(), t));
@@ -322,6 +358,7 @@ internal sealed partial class DataPage : DockPanel
         var duplicate = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Duplicate row"), InputGesture = new KeyGesture(Key.D, KeyModifiers.Control) };
         duplicate.Click += async (_, _) => await work(t => DuplicateRows(grid.SelectedItems.OfType<TableRow>().ToList(), t));
         grid.ContextMenu = new ContextMenu { Items = { parentItem, childrenItem, linkSeparator, CopyMenu(), setNull, setEmpty, openForm, new Separator(), duplicate, deleteItem } };
+        if (resultOnly) duplicate.IsVisible = deleteItem.IsVisible = openForm.IsVisible = false;
         // Tunnel, and handled too: the menu opens in the bubble phase and marks the event handled, so a plain
         // ContextRequested handler would run after it opened (or not at all) and leave its items stale.
         grid.AddHandler(ContextRequestedEvent, (_, e) =>
@@ -606,7 +643,7 @@ internal sealed partial class DataPage : DockPanel
         var align = numeric ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         var column = new DataGridTemplateColumn
         {
-            Header = ColumnHeader(index), MinWidth = 70, Width = new DataGridLength(1, DataGridLengthUnitType.Auto),
+            Header = aliases == null ? ColumnHeader(index) : aliases[index], MinWidth = 70, Width = new DataGridLength(1, DataGridLengthUnitType.Auto),
             CellTemplate = new FuncDataTemplate<TableRow>((_, _) => new CellView(index, align)),
             CellEditingTemplate = new FuncDataTemplate<TableRow>((row, _) =>
             {
@@ -619,7 +656,7 @@ internal sealed partial class DataPage : DockPanel
         grid.Columns.Add(column);
         column.PropertyChanged += (_, e) =>
         {
-            if (rebuildingColumns) return;
+            if (aliases != null || rebuildingColumns) return;
             if (e.Property == DataGridColumn.IsVisibleProperty) UpdateColumnsTip();
             if (e.Property == DataGridColumn.IsVisibleProperty || e.Property == DataGridColumn.WidthProperty && column.Width.IsAbsolute)
                 ScheduleLayout();
@@ -813,6 +850,7 @@ internal sealed partial class DataPage : DockPanel
         rows = [];
         grid.ItemsSource = rows;
         UpdateState();
+        if (reload != null) { await reload(applied, token); return; }
         await Load(offset, token);
         if (selectedKey != null)
             grid.SelectedItem = rows.FirstOrDefault(r => keyIndices.Select(i => r[i].Value).SequenceEqual(selectedKey));

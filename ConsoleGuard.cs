@@ -27,7 +27,7 @@ internal static partial class ConsoleGuard
     private static partial Regex Analyze();
 
     /// The text with string literals and quoted names blanked, and the names written before a dot (schema.table).
-    private static (string Code, List<string> Qualifiers) Scan(string text, Engine engine)
+    internal static (string Code, List<string> Qualifiers) Scan(string text, Engine engine)
     {
         var code = new StringBuilder(text.Length);
         var qualifiers = new List<string>();

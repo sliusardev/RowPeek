@@ -10,6 +10,71 @@ namespace RowPeek.Tests;
 public class ConsolePageTests
 {
     [AvaloniaFact]
+    public async Task Result_conflict_keeps_edits_and_writes_nothing()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, text: "SELECT * FROM stock ORDER BY site");
+        ui.Window.Content = page;
+        await ui.Idle();
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        var result = Assert.IsType<DataPage>(page.ResultEditor);
+        result.ConfirmChanges = (_, _) => Task.FromResult(true);
+        result.Rows()[0][2].Set("A");
+        result.Rows()[1][2].Set("B");
+        db.Exec("UPDATE stock SET title='other' WHERE site=2");
+        await result.Submit();
+        Assert.IsType<InvalidOperationException>(ui.Failure);
+        Assert.True(page.HasChanges);
+        using var cmd = db.Db.CreateCommand();
+        cmd.CommandText = "SELECT title FROM stock WHERE site=1";
+        Assert.Equal("Alpha", cmd.ExecuteScalar());
+    }
+
+    [AvaloniaFact]
+    public async Task Result_requires_unambiguous_writable_columns_and_complete_key()
+    {
+        using var db = new Sqlite();
+        db.Exec("ATTACH ':memory:' AS other; CREATE TABLE other.t(id INTEGER PRIMARY KEY, v TEXT)");
+        async Task<EditableSource?> Source(string sql, bool locked = false)
+        {
+            using var cmd = db.Db.CreateCommand();
+            cmd.CommandText = sql;
+            using var reader = await cmd.ExecuteReaderAsync();
+            var set = await ResultGrid.Read(reader, default, metadata: true);
+            await reader.DisposeAsync();
+            return (await ResultSource.Find(db.Db, db.Profile with { ReadOnly = locked }, set, sql, default)).Source;
+        }
+        Assert.Equal("other", (await Source("SELECT * FROM other.t"))!.Table.Schema);
+        Assert.NotNull(await Source("SELECT * FROM stock"));
+        Assert.Null(await Source("SELECT * FROM stock", true));
+        Assert.Null(await Source("SELECT sku,title FROM stock"));
+        Assert.Null(await Source("SELECT site,sku,site+1 FROM stock"));
+        Assert.Null(await Source("SELECT a.* FROM stock a JOIN stock b ON a.site=b.site"));
+        Assert.Null(await Source("SELECT * FROM stock UNION SELECT * FROM stock"));
+    }
+
+    [AvaloniaFact]
+    public async Task Result_updates_base_column_and_reloads_original_query()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, text: "SELECT site,sku,title AS n FROM stock WHERE title='Alpha'");
+        ui.Window.Content = page;
+        await ui.Idle();
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        var result = Assert.IsType<DataPage>(page.ResultEditor);
+        result.Rows().Single()[2].Set("New");
+        Assert.True(page.HasChanges);
+        page.ConfirmDiscard = () => Task.FromResult(false);
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        Assert.True(page.HasChanges);
+        result.ConfirmChanges = (_, _) => Task.FromResult(true);
+        await result.Submit();
+        Assert.Null(ui.Failure);
+        Assert.Empty(page.results.Shown!.Rows);
+        Assert.False(page.HasChanges);
+    }
+
+    [AvaloniaFact]
     public async Task A_frame_marks_the_statement_ctrl_enter_would_run()
     {
         using var db = new Sqlite(); using var ui = new Ui();

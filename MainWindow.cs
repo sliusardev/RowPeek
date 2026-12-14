@@ -574,6 +574,10 @@ internal sealed partial class MainWindow : Window
         var pages = tabs.Items.OfType<TabItem>()
             .Where(i => i.Tag is Document { Table: { } t } d && d.Session == s && SameSchema(s.Profile.Engine, t.Schema, schema))
             .Select(i => i.Content).OfType<DataPage>().ToList();
+        var consoles = tabs.Items.OfType<TabItem>().Where(i => i.Tag is Document d && d.Session == s)
+            .Select(i => i.Content).OfType<ConsolePage>().ToList();
+        pages.AddRange(consoles.Select(c => c.ResultEditor).OfType<DataPage>()
+            .Where(page => SameSchema(s.Profile.Engine, page.TargetTable.Schema, schema)));
         if (readOnly && pages.Any(page => page.HasChanges))
         {
             Warn(s, Lang.T("Submit or undo the changes in {0} first.", schema));
@@ -586,6 +590,7 @@ internal sealed partial class MainWindow : Window
             s.Profile = profile;
         }
         catch (Exception ex) { Warn(s, ex.Message); return; }
+        foreach (var console in consoles) console.UpdateProfile(s.Profile);
         foreach (var page in pages) page.Locked = readOnly;
         UpdateLocks(s);
         s.Status = () => $"{s.Profile.Name} · {Lang.T(readOnly ? "{0} is read-only." : "{0} can be changed again.", schema)}";
@@ -924,7 +929,7 @@ internal sealed partial class MainWindow : Window
 
     private bool Pending(Session s)
     {
-        var dirty = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Tag is Document d && d.Session == s && t.Content is DataPage { HasChanges: true });
+        var dirty = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Tag is Document d && d.Session == s && t.Content is (DataPage { HasChanges: true } or ConsolePage { HasChanges: true }));
         if (dirty == null) return false;
         tabs.SelectedItem = dirty;
         s.Status = () => $"{s.Profile.Name} · {Lang.T("Save or discard your changes first.")}";
@@ -1189,7 +1194,8 @@ internal sealed partial class MainWindow : Window
             ColumnNode c when c.Session == s => c.Table.Schema,
             _ => null
         };
-        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text, schemas, schema, QueryHistory.Default));
+        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text, schemas, schema, QueryHistory.Default,
+            (name, job) => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job)));
     }
 
     /// "Generate DDL": a structure-only export of the tables (and, for a schema, its views and routines) on a job
@@ -1268,7 +1274,7 @@ internal sealed partial class MainWindow : Window
     internal void CloseTab(TabItem tab)
     {
         if (tab.Tag is not Document d || d.Session.Busy && tab.Content is Control { IsEnabled: false }) return;
-        if (tab.Content is DataPage { HasChanges: true })
+        if (tab.Content is (DataPage { HasChanges: true } or ConsolePage { HasChanges: true }))
         {
             d.Session.Status = () => $"{d.Session.Profile.Name} · {Lang.T("Save or discard your changes first.")}";
             d.Session.StatusTone = "Text.Warning";

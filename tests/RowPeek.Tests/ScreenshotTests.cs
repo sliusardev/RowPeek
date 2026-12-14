@@ -165,10 +165,11 @@ public class ScreenshotTests
         using var db = new Sqlite(); using var ui = new Ui();
         ui.Window.Width = 900; ui.Window.Height = 480;
         var theme = Application.Current!.RequestedThemeVariant;
-        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, text: "SELECT COUNT(*) FROM stock;\n\nSELECT site, title\nFROM stock\nORDER BY site;");
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, text: "SELECT COUNT(*) FROM stock;\n\nSELECT site, sku, title\nFROM stock\nORDER BY site;");
         ui.Window.Content = page;
         await ui.Idle();
         var editor = page.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().First();
+        page.ConfirmDiscard = () => Task.FromResult(true);
         editor.CaretOffset = editor.Text.IndexOf("ORDER", StringComparison.Ordinal);
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
         Directory.CreateDirectory(dir);
@@ -179,6 +180,9 @@ public class ScreenshotTests
                 Application.Current.RequestedThemeVariant = variant;
                 await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
                 Capture(ui.Window).Save(Path.Combine(dir, $"statement-{name}.png"));
+                page.ResultEditor!.Rows()[0][2].Set("Updated");
+                await ui.Idle();
+                Capture(ui.Window).Save(Path.Combine(dir, $"editable-{name}.png"));
             }
         }
         finally { Application.Current.RequestedThemeVariant = theme; }

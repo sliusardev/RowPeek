@@ -1,4 +1,13 @@
 {
+  "Editable: {0}": "Редагується: {0}",
+  "Cells change rows of this table by its primary key.": "Клітинки змінюють рядки цієї таблиці за первинним ключем.",
+  "Read-only result": "Результат лише для читання",
+  "Columns come from several tables or expressions": "Колонки з кількох таблиць або вирази",
+  "The primary key of {0} is not in the result": "Первинного ключа {0} немає в результаті",
+  "{0} is read-only": "{0} лише для читання",
+  "The SQL changes data, so the result cannot be read again": "SQL змінює дані, тому результат не можна перечитати",
+  "Discard unsaved changes in the result?": "Скасувати незбережені зміни в результаті?",
+  "Discard": "Скасувати зміни",
   "Filter builder": "Конструктор фільтра",
   "+ Condition": "+ Умова",
   "Remove condition": "Видалити умову",

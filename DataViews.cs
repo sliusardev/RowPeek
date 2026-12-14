@@ -23,7 +23,12 @@ namespace RowPeek;
 
 /// One result set read for the console grid.
 /// Rows hold the grid's text; Values the values as read (null for NULL), which exports write.
-internal sealed record ResultSet(string[] Names, bool[] Numeric, List<string?[]> Rows, bool More, List<object?[]> Values, Func<object, string>[] Formats);
+internal sealed record ResultSet(string[] Names, bool[] Numeric, List<string?[]> Rows, bool More, List<object?[]> Values, Func<object, string>[] Formats)
+{
+    internal DbColumn[] Schema { get; init; } = [];
+    internal Type[] Types { get; init; } = [];
+    internal string[] SqlTypes { get; init; } = [];
+}
 
 internal sealed class ResultGrid : DataGrid
 {
@@ -99,10 +104,16 @@ internal sealed class ResultGrid : DataGrid
 
     /// The first rows of the reader's current result set (100 for the grid); touches no control, so it may run off the UI thread.
     /// Without display only the values are kept, for an export of the whole result.
-    public static async Task<ResultSet> Read(DbDataReader reader, CancellationToken token, int limit = 100, bool display = true)
+    public static async Task<ResultSet> Read(DbDataReader reader, CancellationToken token, int limit = 100, bool display = true, bool metadata = false)
     {
         var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
         var formats = Enumerable.Range(0, names.Length).Select(i => TableSql.FormatterFor(reader.GetDataTypeName(i))).ToArray();
+        DbColumn[] schema = [];
+        if (metadata)
+        {
+            try { schema = (await reader.GetColumnSchemaAsync(token)).ToArray(); }
+            catch (Exception) when (!token.IsCancellationRequested) { /* Display without editing. */ }
+        }
         var numeric = Enumerable.Range(0, names.Length).Select(i => TableSql.IsNumeric(reader.GetFieldType(i))).ToArray();
         var rows = new List<string?[]>();
         var values = new List<object?[]>();
@@ -114,7 +125,12 @@ internal sealed class ResultGrid : DataGrid
             if (display) rows.Add(row.Select((v, i) => v == null ? null : formats[i](v)).ToArray());
         }
         bool more = values.Count == limit && await reader.ReadAsync(token);
-        return new ResultSet(names, numeric, rows, more, values, formats);
+        return new ResultSet(names, numeric, rows, more, values, formats)
+        {
+            Schema = schema,
+            Types = Enumerable.Range(0, names.Length).Select(reader.GetFieldType).ToArray(),
+            SqlTypes = Enumerable.Range(0, names.Length).Select(reader.GetDataTypeName).ToArray()
+        };
     }
 
     public async Task<(int Count, bool More)> Display(DbDataReader reader, CancellationToken token) => Show(await Read(reader, token));
@@ -160,7 +176,11 @@ internal sealed class ConsolePage : Grid
     private CompletionWindow? completionWindow;
     private bool completionsLoaded;
     private readonly TextBlock completionStatus = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(0, 0, 10, 0) };
-    private readonly Profile profile;
+    internal DataPage? ResultEditor { get; private set; }
+    internal bool HasChanges => ResultEditor is { } page && (page.HasChanges || page.value.Changed);
+    internal Func<Task<bool>> ConfirmDiscard { get; set; }
+    private Profile profile;
+    internal Action<Profile> UpdateProfile { get; }
     private readonly DbConnection db;
     private readonly Func<Func<CancellationToken, Task>, Task> work;
     private static readonly string[] SqlKeywords =
@@ -179,7 +199,8 @@ internal sealed class ConsolePage : Grid
     internal Func<SafeModeRequest, Task<bool>> ConfirmRun { get; set; }
 
     public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null,
-        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null)
+        string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null,
+        Func<TableName, Func<LogOperation?, CancellationToken, Task>, Task>? saveResult = null)
     {
         this.profile = profile;
         ConfirmRun = r => TopLevel.GetTopLevel(this) is Window owner
@@ -223,6 +244,7 @@ internal sealed class ConsolePage : Grid
         lockedBadge.Res(TextBlock.ForegroundProperty, "Text.Warning");
         lockedBadge.Bind(TextBlock.TextProperty, Lang.Label("Read-only"));
         lockedBadge.Bind(ToolTip.TipProperty, Lang.Label("SQL that changes data is not run in this database; reading works as usual."));
+        UpdateProfile = updated => { this.profile = profile = updated; ShowLock(); };
         void ShowLock() => lockedBadge.IsVisible = profile.ReadOnly || (Database ?? ConsoleGuard.DefaultSchema(profile)) is { } at && profile.IsReadOnly(at);
         ShowLock();
         database.SelectionChanged += (_, _) => ShowLock();
@@ -269,8 +291,18 @@ internal sealed class ConsolePage : Grid
         AttachedToVisualTree += (_, _) => { UiSettings.Changed += ApplyDensity; ApplyDensity(); };
         DetachedFromVisualTree += (_, _) => UiSettings.Changed -= ApplyDensity;
         var resultArea = ValuePanel.Beside(results, value, showValue);
-        SetRow(resultArea, 3);
-        Children.Add(resultArea);
+        var reason = new TextBlock { Margin = new Thickness(8, 3), IsVisible = false };
+        reason.Res(TextBlock.ForegroundProperty, "Text.Secondary");
+        reason.Bind(TextBlock.TextProperty, Lang.Label("Read-only result"));
+        DockPanel.SetDock(reason, Dock.Top);
+        var readOnly = new DockPanel { Children = { reason, resultArea } };
+        var host = new ContentControl { Content = readOnly, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch };
+        SetRow(host, 3);
+        Children.Add(host);
+        ConfirmDiscard = () => TopLevel.GetTopLevel(this) is Window owner
+            ? Dialogs.Confirm(owner, Lang.T("SQL console"), Lang.T("Discard unsaved changes in the result?"), "Discard")
+            : Task.FromResult(false);
         value.Refresh = ShowValue;
         results.CurrentCellChanged += (_, _) => ShowValue();
         results.SelectionChanged += (_, _) => ShowValue();
@@ -309,6 +341,60 @@ internal sealed class ConsolePage : Grid
             if (visible) editor.ScrollToVerticalOffset(top); else editor.ScrollToLine(firstLine);
         }
         format.Click += (_, _) => { FormatSql(); editor.Focus(); };
+        async Task<((int Count, bool More)? Shown, int Sets, int Changed)> Display(DbCommand cmd, string sql, string? targetSchema, CancellationToken token)
+        {
+            string commandText = cmd.CommandText;
+            var (last, sets, changed, source, why) = await DbWork.Run(db, async () =>
+            {
+                var behavior = profile.Engine == Engine.PostgreSQL ? System.Data.CommandBehavior.KeyInfo : System.Data.CommandBehavior.Default;
+                using var reader = await cmd.ExecuteReaderAsync(behavior, token);
+                ResultSet? found = null;
+                int count = 0;
+                do
+                {
+                    if (reader.FieldCount > 0) { found = await ResultGrid.Read(reader, token, metadata: true); count++; }
+                } while (await reader.NextResultAsync(token));
+                int affected = Math.Max(0, reader.RecordsAffected);
+                await reader.DisposeAsync();
+                var info = found == null ? default : await ResultSource.Find(db, this.profile, found, sql, token);
+                return (found, count, affected, info.Source, info.Reason);
+            }, token);
+            // MySQL may end an interrupted statement normally (SLEEP returns 1), so a stopped run is checked here too.
+            token.ThrowIfCancellationRequested();
+            (int Count, bool More)? shown = last == null ? null : results.Show(last);
+            if (shown == null) results.Clear();
+            showValue.IsVisible = source == null;
+            reason.IsVisible = why != null;
+            ToolTip.SetTip(reason, why);
+            ResultEditor = null;
+            if (source == null) host.Content = readOnly;
+            if (source != null && last != null)
+            {
+                var page = new DataPage(this.profile, db, source.Table, work, saveWork: saveResult == null ? null : job => saveResult(source.Table, job), resultOnly: true);
+                page.ShowResult(last, source, async (applied, ct) =>
+                {
+                    results.Clear();
+                    lastRun = null;
+                    export.IsEnabled = false;
+                    using var repeat = db.CreateCommand();
+                    repeat.CommandText = commandText;
+                    if (targetSchema != null)
+                    {
+                        using var use = db.CreateCommand();
+                        use.CommandText = UseStatement(profile, targetSchema);
+                        await use.ExecuteNonQueryAsync(ct);
+                    }
+                    await Display(repeat, sql, targetSchema, ct);
+                    message.Text = Lang.T("Changes applied: {0}", applied);
+                });
+                host.Content = ResultEditor = page;
+            }
+            ShowValue();
+            lastRun = shown == null ? null : (sql, targetSchema);
+            export.IsEnabled = shown != null;
+            return (shown, sets, changed);
+        }
+
         Task Execute(bool all = false) => work(async stop =>
         {
             string sql;
@@ -348,6 +434,7 @@ internal sealed class ConsolePage : Grid
                 message.Text = reason;
                 return;
             }
+            if (HasChanges && !await ConfirmDiscard()) return;
             var op = log?.Start(Lang.T("SQL console"), profile.Name);
             // The connection's query timeout stops a run the same way the Stop button does.
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -377,26 +464,7 @@ internal sealed class ConsolePage : Grid
                 using var cmd = db.CreateCommand();
                 cmd.CommandText = single ? sql : await CommandText(profile, sql, token);
                 // Show the last result set that returns columns; statements without columns only add to the affected count.
-                var (last, sets, changed) = await DbWork.Run(db, async () =>
-                {
-                    using var reader = await cmd.ExecuteReaderAsync(token);
-                    ResultSet? found = null;
-                    int count = 0;
-                    do
-                    {
-                        if (reader.FieldCount > 0) { found = await ResultGrid.Read(reader, token); count++; }
-                    } while (await reader.NextResultAsync(token));
-                    int affected = Math.Max(0, reader.RecordsAffected);
-                    await reader.DisposeAsync();
-                    return (found, count, affected);
-                }, token);
-                // MySQL may end an interrupted statement normally (SLEEP returns 1), so a stopped run is checked here too.
-                token.ThrowIfCancellationRequested();
-                (int Count, bool More)? shown = last == null ? null : results.Show(last);
-                if (shown == null) results.Clear();
-                ShowValue();
-                lastRun = shown == null ? null : (sql, Database);
-                export.IsEnabled = shown != null;
+                var (shown, sets, changed) = await Display(cmd, sql, at, token);
                 await FollowCurrentDatabase(token); // a USE in the script moves the picker along
                 op?.Statement(sql, clock.Elapsed, shown?.Count ?? changed);
                 Remember(QueryOutcome.Succeeded, shown?.Count ?? changed);
@@ -459,6 +527,9 @@ internal sealed class ConsolePage : Grid
         };
         AddHandler(KeyDownEvent, async (_, e) =>
         {
+            if (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control && HasChanges)
+            { e.Handled = true; await ResultEditor!.Submit(); return; }
+            if (ResultEditor?.value.IsKeyboardFocusWithin == true) return;
             if (e.Key == Key.L && (e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt)))
             { e.Handled = true; FormatSql(); return; }
             if (e.Key == Key.Enter && (e.KeyModifiers & ~KeyModifiers.Shift) is KeyModifiers.Control or KeyModifiers.Meta)

@@ -172,6 +172,27 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task Pending_result_edits_block_closing_and_disconnecting()
+    {
+        var (window, s) = await Connected();
+        window.NewConsole(s, null);
+        var tab = window.tabs.Items.OfType<TabItem>().Single();
+        var console = (ConsolePage)tab.Content!;
+        await console.UseHistory(new(new(DateTimeOffset.Now, s.Profile.Id, s.Profile.Name, null,
+            "SELECT * FROM users", 0, 2, QueryOutcome.Succeeded), true));
+        var page = Assert.IsType<DataPage>(console.ResultEditor);
+        page.Rows()[0][1].Set("Grace");
+        window.CloseTab(tab);
+        await window.Disconnect(s);
+        Assert.Single(window.tabs.Items);
+        Assert.NotNull(s.Database);
+        page.undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await window.Disconnect(s);
+        Assert.Empty(window.tabs.Items);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Pending_edits_block_closing_and_disconnecting()
     {
         var (window, s) = await Connected();
