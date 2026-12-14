@@ -51,6 +51,11 @@ public class ConnectionUrlTests
     }
 
     [Theory]
+    [InlineData("postgres://app:pw@my_db:5432/app", "my_db")]
+    [InlineData("mysql://root@Db-1.internal/shop", "Db-1.internal")]
+    public void Compose_service_hosts(string url, string host) => Assert.Equal(host, ConnectionUrl.Parse(url).Host);
+
+    [Theory]
     [InlineData("http://host")]
     [InlineData("postgres://")]
     [InlineData("mysql://:pw@host")]

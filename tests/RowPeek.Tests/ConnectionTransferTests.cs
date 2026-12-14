@@ -60,6 +60,41 @@ public class ConnectionTransferTests
         Assert.Contains("test-app", json);
     }
 
+    [Fact]
+    public void Parameters_the_driver_refuses_are_dropped_not_fatal()
+    {
+        // SslCa became reserved with client certificates; an older profile may still hold it.
+        var profile = p with { DriverParameters = new Dictionary<string, string> { ["SslCa"] = "/old/ca.pem", ["Keep Alive"] = "10" } };
+        var json = ConnectionTransfer.Export([profile], true);
+        Assert.DoesNotContain("/old/ca.pem", json);
+        var imported = Assert.Single(ConnectionTransfer.Plan(json.Replace("\"Keep Alive\"", "\"No Such Key\": \"1\", \"Keep Alive\""), []).Items).Profile;
+        Assert.Equal(["Keep Alive"], imported.DriverParameters!.Keys);
+    }
+
+    [Fact]
+    public void Import_drops_local_infile_and_never_probes_network_paths()
+    {
+        var profile = p with { DriverParameters = new Dictionary<string, string> { ["AllowLoadLocalInfile"] = "true", ["Keep Alive"] = "10" } };
+        var imported = Assert.Single(ConnectionTransfer.Plan(ConnectionTransfer.Export([profile], true), []).Items).Profile;
+        Assert.Equal(["Keep Alive"], imported.DriverParameters!.Keys);
+        // Probing \\host\share sends the Windows login hash to that host before the user agreed to anything.
+        foreach (var path in new[] { @"\\evil\share\k", "//evil/share/k", @"\\?\UNC\evil\share\k" })
+            Assert.True(ConnectionTransfer.IsNetworkPath(path), path);
+        foreach (var path in new[] { @"C:\keys\id", "/home/me/.ssh/id", "id_rsa" })
+            Assert.False(ConnectionTransfer.IsNetworkPath(path), path);
+        var json = ConnectionTransfer.Export([p with { Ssh = p.Ssh! with { KeyFile = @"\\evil\share\k" } }], true);
+        Assert.Equal(@"\\evil\share\k", Assert.Single(ConnectionTransfer.Plan(json, []).Items).Note);
+    }
+
+    [Theory, InlineData("\"ConnectTimeout\": 15", "\"ConnectTimeout\": 0"), InlineData("\"ConnectTimeout\": 15", "\"ConnectTimeout\": 2147483647"),
+     InlineData("\"QueryTimeout\": 0", "\"QueryTimeout\": 86401")]
+    public void Rejects_timeouts_the_dialog_refuses(string from, string to)
+    {
+        var json = ConnectionTransfer.Export([p], true);
+        Assert.Contains(from, json);
+        Assert.Throws<FormatException>(() => ConnectionTransfer.Plan(json.Replace(from, to), []));
+    }
+
     [AvaloniaFact]
     public void Filter_limits_selection()
     {

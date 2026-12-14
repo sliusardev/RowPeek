@@ -19,9 +19,12 @@ internal static class ConnectionTransfer
         {
             var canonical = DriverParameters.Canonical(profile.Engine, key) ?? key;
             if (canonical.Contains("password", StringComparison.OrdinalIgnoreCase)
-                || canonical.Equals("pwd", StringComparison.OrdinalIgnoreCase)) continue;
-            if (value == null || DriverParameters.Problem(profile.Engine, key, value) != null) throw new FormatException();
-            safe.Add(key, value);
+                || canonical.Equals("pwd", StringComparison.OrdinalIgnoreCase)
+                // Lets a server read local files; a shared file must not switch it on unnoticed.
+                || canonical.Replace(" ", "").Equals("AllowLoadLocalInfile", StringComparison.OrdinalIgnoreCase)) continue;
+            if (value == null) throw new FormatException();
+            // Unknown or reserved keys are skipped when connecting too; a stale one must not block the whole file.
+            if (DriverParameters.Problem(profile.Engine, key, value) == null) safe.Add(key, value);
         }
         return profile with { DriverParameters = safe };
     }
@@ -58,7 +61,7 @@ internal static class ConnectionTransfer
                     || (p.Engine == Engine.SQLite ? string.IsNullOrWhiteSpace(p.Database)
                         : string.IsNullOrWhiteSpace(p.Host) || p.Port is < 1 or > 65535)
                     || p.Ssh is { } ssh && (string.IsNullOrWhiteSpace(ssh.Host) || ssh.User == null || ssh.Port is < 1 or > 65535)
-                    || p.ReadOnlySchemas?.Any(x => x == null) == true || p.ConnectTimeout < 0 || p.QueryTimeout < 0
+                    || p.ReadOnlySchemas?.Any(x => x == null) == true || p.ConnectTimeout is < 1 or > 600 || p.QueryTimeout is < 0 or > 86400
                     || !Enum.IsDefined(p.Color) || !Enum.IsDefined(p.Tier) || p.Safety is { } mode && !Enum.IsDefined(mode))
                     throw new FormatException();
                 p = WithoutSecrets(p) with { Id = Guid.NewGuid() };
@@ -73,7 +76,7 @@ internal static class ConnectionTransfer
                 known.Add(p);
                 var key = p.Ssh?.KeyFile;
                 items.Add(new(p, p.Name == original ? ImportStatus.New : ImportStatus.Renamed, original,
-                    !string.IsNullOrWhiteSpace(key) && !File.Exists(key) ? key : null));
+                    !string.IsNullOrWhiteSpace(key) && (IsNetworkPath(key) || !File.Exists(key)) ? key : null));
             }
             return new(items, version > 1);
         }
@@ -82,6 +85,10 @@ internal static class ConnectionTransfer
             throw new FormatException(null, ex);
         }
     }
+
+    /// UNC paths are never probed: touching \\host\share sends the Windows login hash to that host.
+    public static bool IsNetworkPath(string path) =>
+        path.Length > 1 && path[0] is '\\' or '/' && path[1] is '\\' or '/';
 
     public static bool SameServer(Profile a, Profile b) =>
         a.Engine == b.Engine && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase)
