@@ -10,6 +10,37 @@ namespace RowPeek.Tests;
 public class ConsolePageTests
 {
     [AvaloniaFact]
+    public async Task Saved_selection_inserts_and_opened_query_updates_in_place()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var store = new SavedQueries(SavedQueriesTests.FileName());
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, text: "SELECT 1; SELECT 2", saved: store);
+        ui.Window.Content = page;
+        await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
+        await page.UseSaved(new(SavedQueriesTests.Sample(db.Profile.Id) with { Sql = " " }, true, false));
+        Assert.Equal("SELECT 1; SELECT 2", editor.Text);
+        Assert.Null(page.results.Shown);
+        editor.Select(10, 8);
+        void Save() => editor.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+            Key = Avalonia.Input.Key.S, KeyModifiers = Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift });
+        Save();
+        await ui.Idle();
+        await ui.Click(Assert.Single(ui.Window.OwnedWindows.OfType<Window>()).GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault));
+        var q = Assert.Single(store.All());
+        Assert.Equal("SELECT 2", q.Sql);
+        await page.UseSaved(new(q, false, false));
+        Assert.Equal(q.Sql, editor.SelectedText);
+        page = new ConsolePage(db.Profile, db.Db, null, ui.Work, text: q.Sql, saved: store, source: q);
+        ui.Window.Content = page;
+        await ui.Idle();
+        editor = page.GetVisualDescendants().OfType<TextEditor>().First();
+        editor.Text = "SELECT 3";
+        Save();
+        Assert.Equal("SELECT 3", Assert.Single(store.All()).Sql);
+    }
+
+    [AvaloniaFact]
     public async Task Result_conflict_keeps_edits_and_writes_nothing()
     {
         using var db = new Sqlite(); using var ui = new Ui();

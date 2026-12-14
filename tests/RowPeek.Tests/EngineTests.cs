@@ -24,6 +24,19 @@ public sealed class EngineTheoryAttribute : TheoryAttribute
 
 public class EngineTests
 {
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Saved_query_runs_on_remembered_database(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        var page = new ConsolePage(s.Profile, s.Db, null, ui.Work, schemas: ["other", Scratch], schema: "other");
+        ui.Window.Content = page;
+        await ui.Idle();
+        await page.UseSaved(new(SavedQueriesTests.Sample(s.Profile.Id) with { Sql = "SELECT 42", Database = Scratch }, true, false));
+        Assert.Null(ui.Failure);
+        Assert.Equal(Scratch, page.Database);
+        Assert.Equal("42", page.results.Shown!.Rows.Single()[0]?.ToString());
+    }
+
     private const string Scratch = "rowpeek_check";
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]

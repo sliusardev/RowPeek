@@ -459,6 +459,11 @@ public class ScreenshotTests
         Shoot(SqlPreviewDialog.Create(Lang.T("Review changes"), "1 update · table public.stock", review, danger: true, warning: "Production database"), dir, "review-danger");
         Shoot(Dialogs.ConfirmWindow(Lang.T("Disconnect"), "Close the connection to shop-production? Unsaved changes in 2 tabs will be lost.", "Disconnect", true), dir, "confirm");
         Shoot(Dialogs.PasswordWindow(ssh, "Access denied for user 'root'@'localhost' (using password: NO)"), dir, "password");
+        var saved = new SavedQueries(SavedQueriesTests.FileName());
+        var query = saved.Save(SavedQueriesTests.Sample(mysql.Id));
+        saved.Save(SavedQueriesTests.Sample(null) with { Name = "Customers", Folder = "", Sql = "SELECT * FROM customers" });
+        Shoot(SaveQueryDialog.Create(saved, mysql, query.Sql, "shop", query), dir, "save-query");
+        Shoot(new SavedQueriesWindow(saved, mysql), dir, "saved-queries");
         var history = SampleHistory(mysql, pg);
         Shoot(new HistoryWindow(history, mysql), dir, "history");
         // Ukrainian labels are longer: they must still fit beside their fields.

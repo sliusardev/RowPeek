@@ -64,10 +64,19 @@ internal sealed partial class MainWindow : Window
     private readonly Button console = ButtonIcons.Tool("Open SQL console", ButtonIcons.Terminal);
     internal Session? current;
 
+    private void SavedWarning(string message)
+    {
+        var operation = log.Start(Lang.T("Saved queries"), "");
+        operation.Add(LogKind.Warning, message);
+        operation.Finish(OperationState.Succeeded);
+    }
+
     public MainWindow()
     {
         InitializeComponent();
         ConfigureTitleBar();
+        SavedQueries.Default.Warning += SavedWarning;
+        Closed += (_, _) => SavedQueries.Default.Warning -= SavedWarning;
         sessionSwitch.Click += (_, _) => ShowSessionMenu();
         ButtonIcons.Set(settingsButton, ButtonIcons.Settings);
         ButtonIcons.Set(backToWorkspace, ButtonIcons.Back);
@@ -430,6 +439,17 @@ internal sealed partial class MainWindow : Window
         Add(open ? "Disconnect" : "Connect", () => Toggle(s), idle);
         Add("Refresh", () => RefreshTree(s), open && idle);
         Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
+        Add("Saved queries…", async () =>
+        {
+            SavedQueriesWindow window;
+            try { window = new SavedQueriesWindow(SavedQueries.Default, s.Profile); }
+            catch (Exception ex) { status.Text = ex.Message; return; }
+            if (await window.ShowDialog<SavedChoice?>(this) is not { } choice) return;
+            if (!choice.NewConsole && tabs.SelectedItem is TabItem { Tag: Document doc, Content: ConsolePage page } && doc.Session == s)
+                await page.UseSaved(choice);
+            else if (NewConsole(s, null, source: choice.Query) is { } fresh && choice.Run)
+                await fresh.RunSaved();
+        }, open && idle);
         Add(NewSchemaKey(s), () => CreateSchema(s), open && idle && !s.Profile.ReadOnly);
         Add("Run SQL file…", () => ImportFile(s, null), open && idle && !s.Profile.ReadOnly);
         Add("Export database…", () => ExportTables(s, [], null, true), open && idle);
@@ -971,12 +991,19 @@ internal sealed partial class MainWindow : Window
     {
         if (s.Busy || Pending(s)) return;
         if (s.Jobs.Count > 0) { Warn(s, Lang.T("Wait for the import or export to finish.")); return; }
-        if (!await Dialogs.Confirm(this, Lang.T("Delete profile"),
-                Lang.T("Delete the connection profile \"{0}\"? The database itself is not changed.", s.Profile.Name), "Delete", true))
+        int count;
+        try { count = SavedQueries.Default.Search(null, s.Profile.Id, false).Count; }
+        catch (Exception ex) { status.Text = ex.Message; return; }
+        string prompt = count == 0
+            ? Lang.T("Delete the connection profile \"{0}\"? The database itself is not changed.", s.Profile.Name)
+            : Lang.T("Delete the connection profile \"{0}\" and {1} saved queries? The database itself is not changed.", s.Profile.Name, count);
+        if (!await Dialogs.Confirm(this, Lang.T("Delete profile"), prompt, "Delete", true))
             return;
         try
         {
             ProfileStore.Delete(s.Profile.Id);
+            try { SavedQueries.Default.ForgetConnection(s.Profile.Id); }
+            catch (Exception ex) { SavedWarning(ex.Message); }
             var id = s.Profile.Id;
             try { await Task.Run(() => Secrets.Forget(id)); } catch (Exception) { /* the profile is gone; a stale entry is harmless */ }
             CloseSession(s);
@@ -1183,10 +1210,11 @@ internal sealed partial class MainWindow : Window
 
     /// A SQL console whose database picker starts on <paramref name="schema"/>, the table's database, or the one
     /// selected in the tree.
-    internal void NewConsole(Session s, TableName? table, string? text = null, string? schema = null)
+    internal ConsolePage? NewConsole(Session s, TableName? table, string? text = null, string? schema = null, SavedQuery? source = null)
     {
-        if (s.Database is not { } db || s.Busy) return;
+        if (s.Database is not { } db || s.Busy) return null;
         var schemas = s.Node.Items.OfType<TreeViewItem>().Select(i => i.Tag).OfType<SchemaNode>().Select(n => n.Schema).ToList();
+        if (source?.ConnectionId == null || source.ConnectionId == s.Profile.Id) schema ??= source?.Database;
         schema ??= table?.Schema ?? (tree.SelectedItem as TreeViewItem)?.Tag switch
         {
             SchemaNode n when n.Session == s => n.Schema,
@@ -1194,8 +1222,10 @@ internal sealed partial class MainWindow : Window
             ColumnNode c when c.Session == s => c.Table.Schema,
             _ => null
         };
-        AddTab(s, null, new ConsolePage(s.Profile, db, table, job => Work(s, job), log, text, schemas, schema, QueryHistory.Default,
-            (name, job) => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job)));
+        var page = new ConsolePage(s.Profile, db, table, job => Work(s, job), log, source?.Sql ?? text, schemas, schema, QueryHistory.Default,
+            (name, job) => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), source: source, openSaved: q => NewConsole(s, null, source: q));
+        AddTab(s, null, page, source?.Name);
+        return page;
     }
 
     /// "Generate DDL": a structure-only export of the tables (and, for a schema, its views and routines) on a job
@@ -1245,9 +1275,9 @@ internal sealed partial class MainWindow : Window
         if (Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
     }
 
-    private TabItem AddTab(Session s, TableName? table, Control page)
+    private TabItem AddTab(Session s, TableName? table, Control page, string? caption = null)
     {
-        string title = table?.Table ?? (s.Consoles++ == 0 ? "console" : $"console_{s.Consoles - 1}");
+        string title = caption ?? table?.Table ?? (s.Consoles++ == 0 ? "console" : $"console_{s.Consoles - 1}");
         var close = new Button { Content = "", Classes = { "tabClose" } };
         ButtonIcons.Set(close, "M7,7 L17,17 M17,7 L7,17");
         close.Bind(ToolTip.TipProperty, Lang.Label("Close tab"));

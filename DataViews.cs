@@ -200,7 +200,8 @@ internal sealed class ConsolePage : Grid
 
     public ConsolePage(Profile profile, DbConnection db, TableName? activeTable, Func<Func<CancellationToken, Task>, Task> work, OperationLog? log = null,
         string? text = null, IReadOnlyList<string>? schemas = null, string? schema = null, QueryHistory? history = null,
-        Func<TableName, Func<LogOperation?, CancellationToken, Task>, Task>? saveResult = null)
+        Func<TableName, Func<LogOperation?, CancellationToken, Task>, Task>? saveResult = null, SavedQueries? saved = null,
+        SavedQuery? source = null, Action<SavedQuery>? openSaved = null)
     {
         this.profile = profile;
         ConfirmRun = r => TopLevel.GetTopLevel(this) is Window owner
@@ -215,6 +216,11 @@ internal sealed class ConsolePage : Grid
         executeAll.Classes.Add("runAll");
         var format = ButtonIcons.Tool("Format SQL (Ctrl+Alt+L)", ButtonIcons.Format);
         format.Classes.Add("format");
+        saved ??= SavedQueries.Default;
+        var saveQuery = ButtonIcons.Tool("Save query (Ctrl+Shift+S)", "M6,3 H18 V21 L12,16 L6,21 Z");
+        var browse = ButtonIcons.Tool("Saved queries", "M4,6 H15 V21 L9.5,17 L4,21 Z M8,3 H19 V18");
+        var saveAs = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Save as…") };
+        saveQuery.ContextMenu = new ContextMenu { Items = { saveAs } };
         var showHistory = ButtonIcons.Tool("Query history", ButtonIcons.History);
         showHistory.Classes.Add("history");
         showHistory.IsVisible = history != null;
@@ -253,7 +259,7 @@ internal sealed class ConsolePage : Grid
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { execute, executeAll, format, showHistory, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
+            Children = { execute, executeAll, format, showHistory, saveQuery, browse, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
         if (ConnectionColors.TierBadge(profile.Tier) is { } badge) left.Children.Add(badge);
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
@@ -499,12 +505,21 @@ internal sealed class ConsolePage : Grid
         executeAll.Click += async (_, _) => await Execute(all: true);
         // A run from the history goes to the end of the console, selected, so Run executes just it; the console's
         // own text stays (Ctrl+Z takes the insert back). The run's database is picked again on the same connection.
-        UseHistory = async choice =>
+        RunSaved = () => Execute(all: true);
+        UseHistory = choice => InsertSql(choice.Record.Sql, choice.Record.Database, choice.Record.ConnectionId, choice.Run);
+        UseSaved = choice =>
         {
-            var r = choice.Record;
-            if (r.ConnectionId == profile.Id && r.Database is { } d && database.ItemsSource is IReadOnlyList<string> names && names.Contains(d))
+            var q = choice.Query;
+            if (!choice.NewConsole) return InsertSql(q.Sql, q.Database, q.ConnectionId ?? profile.Id, choice.Run);
+            openSaved?.Invoke(q);
+            return Task.CompletedTask;
+        };
+        async Task InsertSql(string sql, string? remembered, Guid connectionId, bool run)
+        {
+            if (string.IsNullOrWhiteSpace(sql)) return;
+            if (connectionId == profile.Id && remembered is { } d && database.ItemsSource is IReadOnlyList<string> names && names.Contains(d))
                 database.SelectedItem = d;
-            string body = r.Sql.Trim();
+            string body = sql.Trim();
             var doc = editor.Document;
             if (string.IsNullOrWhiteSpace(doc.Text) || doc.Text == StarterSql) doc.Text = body;
             else doc.Insert(doc.TextLength, (doc.Text.EndsWith('\n') ? "\n" : "\n\n") + body);
@@ -513,7 +528,40 @@ internal sealed class ConsolePage : Grid
             editor.TextArea.Caret.Offset = doc.TextLength;
             editor.ScrollTo(doc.GetLineByOffset(start).LineNumber, 1);
             editor.Focus();
-            if (choice.Run) await Execute();
+            if (run) await Execute();
+        }
+        async Task SaveQuery(bool asNew)
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            try
+            {
+                bool selected = editor.SelectionLength > 0;
+                string sql = selected ? editor.SelectedText : editor.Text;
+                if (string.IsNullOrWhiteSpace(sql)) return;
+                SavedQuery? result;
+                if (!asNew && source != null && editor.Text != source.Sql &&
+                    saved.All().FirstOrDefault(q => q.Id == source.Id) is { } current && current.Sql == source.Sql)
+                    result = saved.Save(current with { Sql = sql });
+                else
+                    result = await SaveQueryDialog.Create(saved, profile, sql, Database, source).ShowDialog<SavedQuery?>(owner);
+                if (result == null) return;
+                if (source != null) source = selected && sql != editor.Text ? null : result;
+                message.Text = Lang.T("Saved „{0}“", result.Name);
+                message.Res(TextBlock.ForegroundProperty, "Text.Success");
+            }
+            catch (Exception ex) { message.Text = ex.Message; message.Res(TextBlock.ForegroundProperty, "Text.Error"); }
+        }
+        saveQuery.Click += async (_, _) => await SaveQuery(false);
+        saveAs.Click += async (_, _) => await SaveQuery(true);
+        browse.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            try
+            {
+                if (await new SavedQueriesWindow(saved, profile).ShowDialog<SavedChoice?>(owner) is { } choice)
+                    await UseSaved(choice);
+            }
+            catch (Exception ex) { message.Text = ex.Message; message.Res(TextBlock.ForegroundProperty, "Text.Error"); }
         };
         showHistory.Click += async (_, _) =>
         {
@@ -527,6 +575,8 @@ internal sealed class ConsolePage : Grid
         };
         AddHandler(KeyDownEvent, async (_, e) =>
         {
+            if (e.Key == Key.S && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+            { e.Handled = true; await SaveQuery(false); return; }
             if (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control && HasChanges)
             { e.Handled = true; await ResultEditor!.Submit(); return; }
             if (ResultEditor?.value.IsKeyboardFocusWithin == true) return;
@@ -713,6 +763,8 @@ internal sealed class ConsolePage : Grid
     /// What a new, empty console starts with.
     internal const string StarterSql = "SELECT 1 AS result;";
     /// Puts a run from the history into this console (and runs it when asked).
+    internal Func<Task> RunSaved { get; }
+    internal Func<SavedChoice, Task> UseSaved { get; }
     internal Func<HistoryChoice, Task> UseHistory { get; }
     /// The history window while it is open, for tests.
     internal HistoryWindow? OpenHistory { get; private set; }
