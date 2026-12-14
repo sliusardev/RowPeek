@@ -22,7 +22,7 @@ public sealed class EngineTheoryAttribute : TheoryAttribute
     }
 }
 
-public class EngineTests
+public partial class EngineTests
 {
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Imported_profile_reconnects_with_session_password(string engine)

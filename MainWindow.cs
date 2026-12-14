@@ -455,6 +455,11 @@ internal sealed partial class MainWindow : Window
         Add(open ? "Disconnect" : "Connect", () => Toggle(s), idle);
         Add("Refresh", () => RefreshTree(s), open && idle);
         Add("Open SQL console", () => { NewConsole(s, null); return Task.CompletedTask; }, open && idle);
+        if (s.Profile.Engine != Engine.SQLite)
+        {
+            Add("Server sessions", () => OpenServer(s, false), open && idle);
+            Add("Users and roles", () => OpenServer(s, true), open && idle);
+        }
         Add("Saved queries…", async () =>
         {
             SavedQueriesWindow window;
@@ -1327,13 +1332,23 @@ internal sealed partial class MainWindow : Window
         if (Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
     }
 
+    internal Task OpenServer(Session s, bool users)
+    {
+        if (s.Database == null || s.Profile.Engine == Engine.SQLite) return Task.CompletedTask;
+        ServerPage page = users ? new UsersPage(this, s) : new SessionsPage(this, s);
+        AddTab(s, null, page, page.Title);
+        return page.Refresh();
+    }
+
     private TabItem AddTab(Session s, TableName? table, Control page, string? caption = null)
     {
         string title = caption ?? table?.Table ?? (s.Consoles++ == 0 ? "console" : $"console_{s.Consoles - 1}");
         var close = new Button { Content = "", Classes = { "tabClose" } };
         ButtonIcons.Set(close, "M7,7 L17,17 M17,7 L7,17");
         close.Bind(ToolTip.TipProperty, Lang.Label("Close tab"));
-        var icon = table == null ? ButtonIcons.Themed(ButtonIcons.Terminal, "Icon.Console") : ButtonIcons.Themed(ButtonIcons.Table, "Icon.Table");
+        var icon = table == null ? ButtonIcons.Themed(page switch {
+            SessionsPage => ButtonIcons.Sessions, UsersPage => ButtonIcons.Users, _ => ButtonIcons.Terminal
+        }, "Icon.Console") : ButtonIcons.Themed(ButtonIcons.Table, "Icon.Table");
         var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         text.Inlines!.Add(new Run(title));
         text.Inlines.Add(new Run($" [@{s.Profile.Name}]").Res(TextElement.ForegroundProperty, "Text.Secondary"));
@@ -1344,7 +1359,7 @@ internal sealed partial class MainWindow : Window
         Grid.SetColumn(text, 1); header.Children.Add(text);
         Grid.SetColumn(close, 2); header.Children.Add(close);
         var tab = new TabItem { Tag = new Document(s, table), Content = page, Header = header };
-        ToolTip.SetTip(tab, table == null ? $"{s.Profile.Name} · SQL" : $"{s.Profile.Name} · {table.Schema}.{table.Table}");
+        ToolTip.SetTip(tab, table == null ? $"{s.Profile.Name} · {(page is ServerPage ? title : "SQL")}" : $"{s.Profile.Name} · {table.Schema}.{table.Table}");
         close.Click += (_, _) => CloseTab(tab);
         tab.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Middle) CloseTab(tab); };
         RegisterDocument(tab);

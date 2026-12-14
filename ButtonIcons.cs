@@ -12,6 +12,9 @@ namespace RowPeek;
 /// Stroke icons drawn on a 24×24 canvas, shared by toolbars, the explorer tree and tabs.
 internal static class ButtonIcons
 {
+    public const string Sessions = "M2,12 H7 L10,4 L14,20 L17,12 H22";
+    public const string Users = "M10,3 A4,4 0 1 0 10,11 A4,4 0 1 0 10,3 M3,21 V18 Q3,14 10,14 Q17,14 17,18 V21 M17,4 Q23,7 17,10 M19,14 Q22,15 22,20";
+    public const string CopyQuery = "M8,8 H20 V21 H8 Z M5,16 H3 V3 H15 V5";
     public const string Back = "M19,12 H5 M11,5 L4,12 11,19";
     public const string New = "M12,5 V19 M5,12 H19";
     public const string Minus = "M5,12 H19";

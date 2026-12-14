@@ -14,6 +14,44 @@ namespace RowPeek.Tests;
 public class ScreenshotTests
 {
     [AvaloniaFact]
+    public void Server_pages()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(TestApp.RepoRoot, "TestResults", "screens")).FullName;
+        var previous = Application.Current!.RequestedThemeVariant;
+        var owner = new MainWindow();
+        var session = new MainWindow.Session(new Profile(Guid.NewGuid(), "Reporting", Engine.PostgreSQL, "", 0, "alex", "", false));
+        var host = new Window { Width = 1320, Height = 480 };
+        host.Res(Window.BackgroundProperty, "Bg.Panel").Res(Window.ForegroundProperty, "Text.Primary");
+        host.Show();
+        try
+        {
+            foreach (var (variant, theme) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+            {
+                Application.Current.RequestedThemeVariant = variant;
+                var sessions = new SessionsPage(owner, session);
+                host.Content = sessions;
+                sessions.Display([
+                    new(485, "alex", "localhost", "sales", "RowPeek", "active", "", 0.1, "SELECT * FROM pg_stat_activity", true, false, true),
+                    new(503, "service", "10.0.0.7", "sales", "worker", "active", "IO", 82, "SELECT count(*) FROM orders", false, false, false),
+                    new(701, "analyst", "10.0.0.9", "sales", "psql", "active", "Lock", 720, "UPDATE orders SET state = 1", false, false, false)]);
+                Capture(host).Save(Path.Combine(dir, $"sessions-{theme}.png"));
+                var users = new UsersPage(owner, session);
+                host.Content = users;
+                var user = new Account("analyst", "", "LOGIN=true  CREATEDB=false  SUPERUSER=false");
+                users.DisplayAccounts([user, new("service",""), new("alex","")]);
+                var table = new GrantTarget("TABLE","public","orders");
+                users.Display([new(table.ToString(), "SELECT", table)]);
+                var form = users.Grant(user, [table]);
+                form.Show(host);
+                Capture(host).Save(Path.Combine(dir, $"users-{theme}.png"));
+                Capture(form).Save(Path.Combine(dir, $"grant-{theme}.png"));
+                form.Close();
+            }
+        }
+        finally { host.Close(); owner.Close(); Application.Current.RequestedThemeVariant = previous; }
+    }
+
+    [AvaloniaFact]
     public async Task Build_apply_and_clear_a_table_filter()
     {
         using var db = new Sqlite(); using var ui = new Ui();
