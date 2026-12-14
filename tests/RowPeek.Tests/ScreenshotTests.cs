@@ -114,6 +114,12 @@ public class ScreenshotTests
         }
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         ((DataPage)window.tabs.SelectedContent!).undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var table = (DataPage)window.tabs.SelectedContent!;
+        table.builder.IsVisible = true;
+        var conditions = (ScrollViewer)table.builder.Children[1];
+        var inputs = ((StackPanel)((StackPanel)conditions.Content!).Children[0]).Children;
+        ((ComboBox)inputs[1]).SelectedItem = "id";
+        ((ComboBox)inputs[2]).SelectedItem = "BETWEEN";
         window.NewConsole(s, null, "SELECT id, name FROM users ORDER BY name;");
         foreach (bool down in new[] { false, true })
         {
@@ -122,6 +128,10 @@ public class ScreenshotTests
             {
                 Application.Current!.RequestedThemeVariant = variant;
                 Capture(window).Save(Path.Combine(dir, $"split-{(down ? "down" : "right")}-{name}.png"));
+                Assert.True(inputs[5].IsEffectivelyVisible && inputs[5].Bounds.Width > 0);
+                var end = inputs[5].TranslatePoint(new Point(inputs[5].Bounds.Width, 0), conditions);
+                Assert.NotNull(end);
+                Assert.True(end.Value.X <= conditions.Bounds.Width + conditions.ScrollBarMaximum.X + 1);
             }
         }
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;

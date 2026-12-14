@@ -82,6 +82,9 @@ public class ConsolePageTests
         Assert.Null(await Source("SELECT site,sku,site+1 FROM stock"));
         Assert.Null(await Source("SELECT a.* FROM stock a JOIN stock b ON a.site=b.site"));
         Assert.Null(await Source("SELECT * FROM stock UNION SELECT * FROM stock"));
+        Assert.Null(await Source("SELECT a.site,a.sku,b.title FROM stock a, stock b WHERE a.site=1 AND b.site=2"));
+        Assert.Null(await Source("SELECT a.site,a.sku,b.title FROM (stock a, stock b)"));
+        Assert.NotNull(await Source("SELECT site,sku,title FROM stock WHERE site IN (1,2) ORDER BY site,sku"));
     }
 
     [AvaloniaFact]

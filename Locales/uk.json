@@ -22,6 +22,7 @@
   "Save query": "Зберегти запит",
   "Editable: {0}": "Редагується: {0}",
   "Cells change rows of this table by its primary key.": "Клітинки змінюють рядки цієї таблиці за первинним ключем.",
+  "Saved target {0} is unavailable on this connection. Choose a target before running.": "Збережена база або схема {0} недоступна в цьому підключенні. Перед запуском виберіть базу або схему.",
   "Read-only result": "Результат лише для читання",
   "Columns come from several tables or expressions": "Колонки з кількох таблиць або вирази",
   "The primary key of {0} is not in the result": "Первинного ключа {0} немає в результаті",

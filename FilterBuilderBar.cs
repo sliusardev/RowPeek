@@ -39,7 +39,8 @@ internal sealed class FilterBuilderBar : StackPanel
             if (e.Key == Key.Enter && apply.IsEnabled) { e.Handled = true; await Apply(); }
         };
         Children.Add(manual);
-        Children.Add(new ScrollViewer { MaxHeight = 180, Content = rows });
+        Children.Add(new ScrollViewer { MaxHeight = 180, Content = rows,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto });
         Children.Add(precedence);
         Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { add, apply, clear } });
         AddRow();

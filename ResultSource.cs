@@ -25,6 +25,14 @@ internal static class ResultSource
             }
             if (!Regex.IsMatch(code, @"^\s*SELECT\b", RegexOptions.IgnoreCase) ||
                 Regex.IsMatch(code, @"\b(JOIN|UNION|EXCEPT|INTERSECT)\b", RegexOptions.IgnoreCase)) return (null, unknown);
+            // Providers expose the base table, not which alias supplied each column.
+            // Reject nested selects and comma joins, including parenthesized table lists.
+            var from = Regex.Match(code, @"\bFROM\b", RegexOptions.IgnoreCase);
+            if (!from.Success || from.NextMatch().Success || Regex.Count(code, @"\bSELECT\b", RegexOptions.IgnoreCase) != 1)
+                return (null, unknown);
+            var tail = code[(from.Index + from.Length)..];
+            var end = Regex.Match(tail, @"\b(WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|OFFSET|FETCH|WINDOW)\b", RegexOptions.IgnoreCase);
+            if (tail.AsSpan(0, end.Success ? end.Index : tail.Length).Contains(',')) return (null, unknown);
             var schema = set.Schema;
             if (schema.Length == 0) return (null, unknown);
             string? Schema(DbColumn c) => p.Engine == Engine.SQLite ? c.BaseCatalogName ?? c.BaseSchemaName : c.BaseSchemaName;

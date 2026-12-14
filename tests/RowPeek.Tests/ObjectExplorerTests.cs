@@ -46,6 +46,26 @@ public class ObjectExplorerTests
     }
 
     [AvaloniaFact]
+    public async Task Console_edits_protect_tables_and_clean_results_are_invalidated()
+    {
+        var (w, s) = await Connected();
+        var console = w.NewConsole(s, null, "SELECT * FROM users")!;
+        await console.RunSaved();
+        var result = Assert.IsType<DataPage>(console.ResultEditor);
+        result.Rows()[0][1].Set("Grace");
+        TableName[] tables = [new("main", "users")];
+        foreach (bool truncate in new[] { true, false })
+            await w.DropTables(s, tables, truncate, _ => throw new Exception("Unexpected confirmation"));
+        Assert.True(console.HasChanges);
+        result.Revert();
+        await w.DropTables(s, tables, true, d => Task.FromResult<IReadOnlyList<string>?>(d.Statements));
+        Assert.Null(console.ResultEditor);
+        Assert.Null(console.results.Shown);
+        Assert.Single(w.tabs.Items);
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Dropping_a_table_closes_its_tab_and_refreshes_the_tree()
     {
         var (w, s) = await Connected();
@@ -105,7 +125,21 @@ public class ObjectExplorerTests
         var main = s.Node.Items.OfType<TreeViewItem>().Single(i => i.Tag is MainWindow.SchemaNode { Schema: "main" });
         var drop = w.ContextMenuFor(main).Items.OfType<MenuItem>().Single(m => (string?)m.Header == Lang.T("Drop schema…"));
         Assert.False(drop.IsEnabled);
+        var console = w.NewConsole(s, null, "SELECT * FROM spare.items")!;
+        await w.Work(s, async token =>
+        {
+            using var cmd = s.Database!.CreateCommand();
+            cmd.CommandText = "CREATE TABLE spare.items(id INTEGER PRIMARY KEY, title TEXT); INSERT INTO spare.items VALUES (1,'a')";
+            await cmd.ExecuteNonQueryAsync(token);
+        });
+        await console.RunSaved();
+        var result = Assert.IsType<DataPage>(console.ResultEditor);
+        result.Rows()[0][1].Set("b");
+        await w.DropSchema(s, "spare", _ => throw new Exception("Unexpected confirmation"));
+        Assert.True(console.HasChanges);
+        result.Revert();
         await w.DropSchema(s, "spare", d => Task.FromResult<IReadOnlyList<string>?>(d.Statements));
+        Assert.Null(console.ResultEditor);
         Assert.DoesNotContain(s.Node.Items.OfType<TreeViewItem>(), i => i.Tag is MainWindow.SchemaNode { Schema: "spare" });
         }
         finally { w.Close(); Cleanup(file); }

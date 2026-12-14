@@ -62,6 +62,23 @@ public class EngineTests
         Assert.Null(ui.Failure);
         Assert.Equal(Scratch, page.Database);
         Assert.Equal("42", page.results.Shown!.Rows.Single()[0]?.ToString());
+        var missing = SavedQueriesTests.Sample(s.Profile.Id) with { Sql = "SELECT 99", Database = "missing_schema" };
+        await page.UseSaved(new(missing, true, false));
+        Assert.Equal("42", page.results.Shown!.Rows.Single()[0]?.ToString());
+        Assert.Null(page.Database);
+        var fresh = new ConsolePage(s.Profile, s.Db, null, ui.Work, text: missing.Sql,
+            schemas: [Scratch], schema: missing.Database, source: missing);
+        ui.Window.Content = fresh;
+        await ui.Idle();
+        Assert.Null(fresh.Database);
+        await ui.Click(fresh.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        Assert.Null(fresh.results.Shown);
+        await fresh.RunSaved();
+        Assert.Null(fresh.results.Shown);
+        fresh.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Items.Contains(Scratch)).SelectedItem = Scratch;
+        await ui.Click(fresh.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        Assert.Equal("99", fresh.results.Shown!.Rows.Single()[0]?.ToString());
+        Assert.Null(ui.Failure);
     }
 
     private const string Scratch = "rowpeek_check";
@@ -363,6 +380,10 @@ public class EngineTests
         Assert.Null(ui.Failure);
         Assert.Equal("after", page.ResultEditor!.Rows()[0][1].Display);
         Assert.Equal("[2]", s.Scalar($"SELECT data FROM {t}"));
+        await page.UseHistory(new(new(DateTimeOffset.Now, s.Profile.Id, s.Profile.Name, null,
+            $"SELECT a.id,b.title FROM {t} a, {t} b", 0, 1, QueryOutcome.Succeeded), true));
+        Assert.Null(ui.Failure);
+        Assert.Null(page.ResultEditor);
         await page.UseHistory(new(new(DateTimeOffset.Now, s.Profile.Id, s.Profile.Name, null,
             $"SELECT a.*, b.title FROM {t} a JOIN {t} b ON a.id=b.id", 0, 1, QueryOutcome.Succeeded), true));
         Assert.Null(ui.Failure);

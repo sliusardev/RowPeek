@@ -1,5 +1,12 @@
 # Code review findings (2026-12-08)
 
+## Follow-up review, 2026-12-14
+
+- A comma join could combine a key from one row with a value from another alias of the same table. SQLite reproduced a write to the wrong row when the original values matched. Results with comma joins, multiple SELECTs in a statement or ambiguous FROM clauses now open read-only.
+- A saved query could run against the current database when its remembered target was unavailable. RowPeek keeps the SQL, cancels automatic execution and asks for a target on MySQL and PostgreSQL.
+- The explorer now blocks dropping or emptying a table and dropping a schema while an affected console has pending edits. Successful operations clear stale editable results and preserve the SQL.
+- A narrow editor pane clipped the second BETWEEN input. The filter builder now scrolls horizontally.
+
 ## Follow-up review, 2026-12-10
 
 - The release job downloaded the unsigned SignPath input alongside the distribution artifacts. It now downloads the Windows and Linux packages by name. Only the publishing job has permission to write repository contents.

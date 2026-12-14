@@ -177,6 +177,7 @@ internal sealed class ConsolePage : Grid
     private bool completionsLoaded;
     private readonly TextBlock completionStatus = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(0, 0, 10, 0) };
     internal DataPage? ResultEditor { get; private set; }
+    internal Action ClearEditableResult { get; }
     internal bool HasChanges => ResultEditor is { } page && (page.HasChanges || page.value.Changed);
     internal Func<Task<bool>> ConfirmDiscard { get; set; }
     private Profile profile;
@@ -306,6 +307,17 @@ internal sealed class ConsolePage : Grid
             VerticalContentAlignment = VerticalAlignment.Stretch };
         SetRow(host, 3);
         Children.Add(host);
+        ClearEditableResult = () =>
+        {
+            ResultEditor = null;
+            results.Clear();
+            lastRun = null;
+            export.IsEnabled = false;
+            reason.IsVisible = false;
+            showValue.IsVisible = true;
+            host.Content = readOnly;
+            ShowValue();
+        };
         ConfirmDiscard = () => TopLevel.GetTopLevel(this) is Window owner
             ? Dialogs.Confirm(owner, Lang.T("SQL console"), Lang.T("Discard unsaved changes in the result?"), "Discard")
             : Task.FromResult(false);
@@ -401,8 +413,21 @@ internal sealed class ConsolePage : Grid
             return (shown, sets, changed);
         }
 
+        string? missingTarget = null;
+        void WarnMissingTarget(string name)
+        {
+            message.Text = Lang.T("Saved target {0} is unavailable on this connection. Choose a target before running.", name);
+            message.Res(TextBlock.ForegroundProperty, "Text.Warning");
+        }
+        database.SelectionChanged += (_, _) =>
+        {
+            if (missingTarget == null || Database == null) return;
+            missingTarget = null;
+            message.Text = "";
+        };
         Task Execute(bool all = false) => work(async stop =>
         {
+            if (missingTarget != null) { WarnMissingTarget(missingTarget); return; }
             string sql;
             bool single = false;
             if (all) { sql = editor.Text; highlight.Show(0, sql.Length); }
@@ -505,12 +530,34 @@ internal sealed class ConsolePage : Grid
         executeAll.Click += async (_, _) => await Execute(all: true);
         // A run from the history goes to the end of the console, selected, so Run executes just it; the console's
         // own text stays (Ctrl+Z takes the insert back). The run's database is picked again on the same connection.
-        RunSaved = () => Execute(all: true);
+        bool SelectSavedTarget(SavedQuery? query)
+        {
+            if (query?.Database is not { } name) return true;
+            if ((query.ConnectionId == null || query.ConnectionId == profile.Id) &&
+                database.ItemsSource is IReadOnlyList<string> names && names.Contains(name))
+            {
+                database.SelectedItem = name;
+                return true;
+            }
+            if (profile.Engine != Engine.SQLite)
+            {
+                database.SelectedItem = null;
+                missingTarget = name;
+            }
+            WarnMissingTarget(name);
+            return false;
+        }
+        bool autoRun = SelectSavedTarget(source);
+        RunSaved = () => autoRun ? Execute(all: true) : Task.CompletedTask;
         UseHistory = choice => InsertSql(choice.Record.Sql, choice.Record.Database, choice.Record.ConnectionId, choice.Run);
         UseSaved = choice =>
         {
             var q = choice.Query;
-            if (!choice.NewConsole) return InsertSql(q.Sql, q.Database, q.ConnectionId ?? profile.Id, choice.Run);
+            if (!choice.NewConsole)
+            {
+                bool available = SelectSavedTarget(q);
+                return InsertSql(q.Sql, null, profile.Id, choice.Run && available);
+            }
             openSaved?.Invoke(q);
             return Task.CompletedTask;
         };

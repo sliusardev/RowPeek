@@ -551,6 +551,19 @@ internal sealed partial class MainWindow : Window
         return DropTables(tn.Session, selected.Count > 0 ? selected : [tn.Table], false, ask);
     }
 
+    private List<ConsolePage>? AffectedConsoles(Session s, Func<TableName, bool> matches)
+    {
+        var affected = tabs.Items.OfType<TabItem>()
+            .Where(tab => tab.Tag is Document d && d.Session == s)
+            .Select(tab => tab.Content).OfType<ConsolePage>()
+            .Where(console => console.ResultEditor is { } page && matches(page.TargetTable)).ToList();
+        if (affected.FirstOrDefault(console => console.HasChanges) is not { } dirty) return affected;
+        Activate(tabs.Items.OfType<TabItem>().First(tab => tab.Content == dirty));
+        var table = dirty.ResultEditor!.TargetTable;
+        Warn(s, Lang.T("Submit or undo the changes in {0} first.", $"{table.Schema}.{table.Table}"));
+        return null;
+    }
+
     internal async Task DropTables(Session s, IReadOnlyList<TableName> tables, bool truncate,
         Func<DropDialog, Task<IReadOnlyList<string>?>>? ask = null)
     {
@@ -563,6 +576,7 @@ internal sealed partial class MainWindow : Window
             foreach (var t in tables) targets.Add(new DropTarget(qualify ? $"{t.Schema}.{t.Table}" : t.Table, await SchemaOps.Rows(db, s.Profile, t, token)));
         });
         if (targets.Count != tables.Count) return; // counting failed; Work already reported it
+        if (AffectedConsoles(s, tables.Contains) is not { } consoles) return;
         var open = TabsOf(s, tables.Contains);
         var unsaved = open.Where(t => t.Content is DataPage { HasChanges: true }).Select(t => ((Document)t.Tag!).Table!.Table).ToList();
         var dialog = new DropDialog(s.Profile, truncate ? DropKind.TruncateTables : DropKind.DropTables, null, tables, targets, unsaved, qualify);
@@ -575,6 +589,7 @@ internal sealed partial class MainWindow : Window
             try
             {
                 await SchemaOps.Execute(db, statements, op, token);
+                foreach (var console in consoles) console.ClearEditableResult();
                 if (truncate)
                     foreach (var tab in open)
                         if (tab.Content is DataPage page) { page.Revert(); await page.Load(0, token); }
@@ -629,7 +644,9 @@ internal sealed partial class MainWindow : Window
         int count = -1;
         await Work(s, async token => count = (await s.Profile.Tables(db, token)).Count(t => SameSchema(s.Profile.Engine, t.Schema, schema)));
         if (count < 0) return; // counting failed; Work already reported it
-        var open = TabsOf(s, t => SameSchema(s.Profile.Engine, t.Schema, schema));
+        bool InSchema(TableName t) => SameSchema(s.Profile.Engine, t.Schema, schema);
+        if (AffectedConsoles(s, InSchema) is not { } consoles) return;
+        var open = TabsOf(s, InSchema);
         var unsaved = open.Where(t => t.Content is DataPage { HasChanges: true }).Select(t => ((Document)t.Tag!).Table!.Table).ToList();
         var dialog = new DropDialog(s.Profile, DropKind.DropSchema, schema, [], [new DropTarget(schema, new SchemaOps.RowInfo(count > 0, count))], unsaved);
         var statements = await (ask ?? (d => d.Show(this)))(dialog);
@@ -640,7 +657,11 @@ internal sealed partial class MainWindow : Window
             try { await SchemaOps.Execute(db, statements, op, token); }
             catch (Exception ex) { failure = ex; }
             if (failure != null) await RefreshAfterFailure(s, open);
-            else await Refresh(s, token, open);
+            else
+            {
+                foreach (var console in consoles) console.ClearEditableResult();
+                await Refresh(s, token, open);
+            }
             if (failure != null) ExceptionDispatchInfo.Throw(failure);
             op.Add(LogKind.Success, Lang.T("Done"));
         });
