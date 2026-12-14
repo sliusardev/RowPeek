@@ -47,12 +47,13 @@ internal static class TableExport
 {
     /// ORDER BY items: the chosen column first, then the key (or a physical row id), so every read of the table agrees.
     internal static async Task<List<string>> Order(DbConnection db, Profile profile, string target, string[] keys, string? sortBy,
-        bool descending, CancellationToken token)
+        bool descending, CancellationToken token, bool view = false)
     {
         var order = new List<string>();
         if (sortBy != null) order.Add(profile.Quote(sortBy) + (descending ? " DESC" : " ASC"));
         order.AddRange(keys.Where(k => k != sortBy).Select(profile.Quote));
-        if (keys.Length > 0) return order;
+        // Views have no physical row identifiers. Some projected types also have no ordering operator.
+        if (view || keys.Length > 0) return order;
         if (profile.Engine == Engine.PostgreSQL) order.AddRange(["tableoid", "ctid"]);
         else
         {
@@ -77,7 +78,7 @@ internal static class TableExport
     /// Every row of the table that matches the filter, in the order the page shows. The command has no timeout:
     /// a big table may take as long as it takes.
     internal static async Task<RowStream> Open(DbConnection db, Profile profile, TableName table, string predicate, string? sortBy,
-        bool descending, CancellationToken token)
+        bool descending, CancellationToken token, bool view = false)
     {
         string target = $"{profile.Quote(table.Schema)}.{profile.Quote(table.Table)}";
         var keys = await TableSql.Keys(db, profile, table, token);
@@ -93,7 +94,7 @@ internal static class TableExport
         {
             cmd.CommandTimeout = 0;
             string condition = TableSql.Predicate(cmd, profile, predicate, known);
-            cmd.CommandText = SelectText(target, condition, await Order(db, profile, target, keys, sortBy, descending, token));
+            cmd.CommandText = SelectText(target, condition, await Order(db, profile, target, keys, sortBy, descending, token, view));
             return new RowStream(cmd, await cmd.ExecuteReaderAsync(token));
         }
         catch

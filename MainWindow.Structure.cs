@@ -37,7 +37,13 @@ internal sealed partial class MainWindow
         using var source = new CancellationTokenSource();
         s.Operation = source;
         TableStructure structure;
-        try { structure = await DbWork.Run(db, () => TableStructure.Load(db, s.Profile, table, source.Token), source.Token); }
+        IReadOnlyList<SchemaObject> triggers = [];
+        try
+        {
+            structure = await DbWork.Run(db, () => TableStructure.Load(db, s.Profile, table, source.Token), source.Token);
+            if (s.Counts.GetValueOrDefault(table.Schema)?.ContainsKey("triggers") == true)
+                triggers = await DbWork.Run(db, () => SchemaObjects.List(db, s.Profile, table.Schema, "triggers", source.Token), source.Token);
+        }
         catch (Exception ex)
         {
             item.IsExpanded = false;
@@ -47,6 +53,12 @@ internal sealed partial class MainWindow
         }
         finally { s.Operation = null; UpdateChrome(); }
         FillStructure(s, item, table, structure);
+        var owned = triggers.Where(o => o.Table == table.Table).ToList();
+        if (owned.Count > 0)
+        {
+            var folder = AddFolder(s, item, table.Schema, "triggers", owned.Count, lazy: false);
+            foreach (var obj in owned) folder.Items.Add(ObjectItem(s, obj));
+        }
     }
 
     internal void FillStructure(Session s, TreeViewItem item, TableName table, TableStructure structure)

@@ -36,6 +36,8 @@ internal sealed partial class MainWindow
     private SchemaNode? SelectedSchema() => (tree.SelectedItem as TreeViewItem)?.Tag switch
     {
         SchemaNode n => n,
+        ObjectNode o => new SchemaNode(o.Session, o.Object.Schema),
+        ObjectFolder f => new SchemaNode(f.Session, f.Schema),
         TableNode t => new SchemaNode(t.Session, t.Table.Schema),
         _ => null
     };
@@ -121,7 +123,7 @@ internal sealed partial class MainWindow
         var visible = sessions.Where(s => s.Node.IsVisible)
             .SelectMany(s => s.Node.Items.OfType<TreeViewItem>().Where(i => i.IsVisible))
             .ToList();
-        return visible.SelectMany(i => i.Items.OfType<TreeViewItem>()).FirstOrDefault(i => i.IsVisible && i.Tag is TableNode && Highlighted(i))
+        return visible.SelectMany(ChildrenOfSchema).FirstOrDefault(i => i.IsVisible && i.Tag is (TableNode or ObjectNode) && Highlighted(i))
             ?? visible.FirstOrDefault(i => i.Tag is SchemaNode)
             ?? sessions.Select(s => s.Node).FirstOrDefault(n => n.IsVisible);
     }
@@ -171,8 +173,17 @@ internal sealed partial class MainWindow
                 // Inside the chosen database only table names count; an empty search lists all of its tables.
                 bool schemaHit = scope != null ? q.Length == 0 : q.Length > 0 && NameMatches(n.Schema, q);
                 int total = 0, matched = 0;
-                foreach (var table in schema.Items.OfType<TreeViewItem>())
+                foreach (var table in ChildrenOfSchema(schema))
                 {
+                    if (table.Tag is ObjectNode o)
+                    {
+                        total++;
+                        bool match = q.Length > 0 && NameMatches(o.Object.Label, q);
+                        if (match) matched++;
+                        table.IsVisible = !on || match || schemaHit || sessionHit;
+                        SetHeader(table, ButtonIcons.Table, "Icon.Table", o.Object.Label, null, match ? q : "", false);
+                        continue;
+                    }
                     if (table.Tag is not TableNode t) continue;
                     total++;
                     var columnHits = columns && s.ColumnNames?.GetValueOrDefault(t.Table) is { } names
@@ -181,6 +192,16 @@ internal sealed partial class MainWindow
                     if (hit) matched++;
                     table.IsVisible = !on || hit || schemaHit || sessionHit;
                     SetHeader(table, ButtonIcons.Table, "Icon.Table", t.Table.Table, ColumnList(columnHits), hit ? q : "", false); // the lock shows on the database
+                }
+                foreach (var folder in schema.Items.OfType<TreeViewItem>().Where(i => i.Tag is ObjectFolder))
+                {
+                    bool hit = folder.Items.OfType<TreeViewItem>().Any(i => i.IsVisible && Highlighted(i));
+                    folder.IsVisible = !on || hit || schemaHit || sessionHit;
+                    if (on && hit)
+                    {
+                        expansionBeforeSearch?.TryAdd(folder, folder.IsExpanded);
+                        folder.IsExpanded = true;
+                    }
                 }
                 schema.IsVisible = !on || matched > 0 || schemaHit || sessionHit;
                 SetHeader(schema, ButtonIcons.Schema, "Icon.Schema", n.Schema,
@@ -214,7 +235,7 @@ internal sealed partial class MainWindow
     private async Task ReadColumnNames(Session s)
     {
         if (s.Busy || s.ReadingColumns || s.Database is not { } db) return;
-        var tables = s.Node.Items.OfType<TreeViewItem>().SelectMany(i => i.Items.OfType<TreeViewItem>())
+        var tables = s.Node.Items.OfType<TreeViewItem>().SelectMany(ChildrenOfSchema)
             .Select(i => i.Tag).OfType<TableNode>().Select(t => t.Table).ToList();
         using var source = new CancellationTokenSource();
         s.Operation = source;

@@ -299,6 +299,35 @@ public class ScreenshotTests
     }
 
     [AvaloniaFact]
+    public async Task Render_objects()
+    {
+        using var f = new Sqlite();
+        f.Exec("CREATE VIEW inventory AS\nSELECT id, note FROM many\nWHERE n > 10");
+        var window = new MainWindow { Width = 1280, Height = 720 };
+        window.Show();
+        var s = window.AddSession(f.Profile);
+        s.Database = f.Db;
+        var (schemas, tables) = await window.Catalog(s, default);
+        window.FillTree(s, schemas, tables);
+        var schema = (TreeViewItem)s.Node.Items[0]!;
+        schema.IsExpanded = true;
+        var folder = (TreeViewItem)schema.Items[1]!;
+        await window.ReadFolder(s, folder);
+        folder.IsExpanded = true;
+        await window.ShowDdl(s, ((MainWindow.ObjectNode)((TreeViewItem)folder.Items[0]!).Tag!).Object);
+        var dir = Directory.CreateDirectory(Path.Combine(TestApp.RepoRoot, "TestResults", "screens"));
+        var old = Application.Current!.RequestedThemeVariant;
+        foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+        {
+            Application.Current.RequestedThemeVariant = variant;
+            Dispatcher.UIThread.RunJobs();
+            Capture(window).Save(Path.Combine(dir.FullName, $"objects-{name}.png"));
+        }
+        Application.Current.RequestedThemeVariant = old;
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void Render_table_structure()
     {
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");

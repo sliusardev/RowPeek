@@ -63,14 +63,21 @@ all in a quiet DataGrip-style workspace that stays out of your way.
 
 ### Database explorer
 
-- Connection, then schema, then table, with columns, keys, foreign keys and indexes right in the tree
-- Instant search across tables (and optionally columns), scoped to one schema if you like
+- Expand a schema to see its tables. If it also contains views, routines, triggers, sequences or events, RowPeek groups objects into folders. Expand a table to see its columns, keys, indexes and triggers.
+- Double-click a view to browse, filter, sort or export its rows in read-only mode. Use **Show DDL** to inspect an object, copy its SQL or open it in a new console.
+- On PostgreSQL, refresh materialized views and restart sequences after reviewing the SQL. **Show DDL** includes the last sequence value when available.
+- Press **Ctrl+F** to search tables, optionally columns, and objects in folders you have already opened. Search leaves unopened folders alone.
 - Create and drop schemas, empty and drop tables, with a typed-name confirmation and the SQL shown first
 - Per-connection colour stripe and environment badge (*Production*, *Staging*, ...)
 
 <p align="center">
   <img width="49%" alt="Explorer with table structure: columns, keys, foreign keys and indexes" src="docs/screenshots/structure-dark.png">
   <img width="49%" alt="Explorer search highlighting matching tables" src="docs/screenshots/search-dark.png">
+</p>
+
+<p align="center">
+  <img width="49%" alt="View definition and schema folders in dark mode" src="docs/screenshots/objects-dark.png">
+  <img width="49%" alt="View definition and schema folders in light mode" src="docs/screenshots/objects-light.png">
 </p>
 
 ### Connections
@@ -187,7 +194,7 @@ For optional mutual TLS tests, follow the [Docker setup and cleanup instructions
 
 ## Roadmap
 
-Upcoming features include server processes and users, a table structure editor, views and routines in the tree, `EXPLAIN` plans and schema comparison. See [`SPEC.md`](SPEC.md) and [`docs/specs`](docs/specs/README.md) for details.
+Upcoming features include `EXPLAIN` plans and schema comparison. See [`SPEC.md`](SPEC.md) and [`docs/specs`](docs/specs/README.md) for details.
 
 Known gaps: MariaDB and Percona have not yet run through the live test suite, and clean-machine packages for macOS and Linux have not been verified.
 

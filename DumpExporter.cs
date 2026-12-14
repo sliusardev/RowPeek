@@ -12,7 +12,7 @@ internal enum ExportContent { StructureAndData, StructureOnly, DataOnly }
 
 internal sealed record ExportOptions(IReadOnlyList<TableName> Tables, ExportContent Content = ExportContent.StructureAndData,
     bool DropTables = true, InsertStyle Insert = InsertStyle.Plain, int RowsPerInsert = 1000, bool FilePerTable = false,
-    bool Compress = false, IReadOnlyList<string>? ExtrasSchemas = null);
+    bool Compress = false, IReadOnlyList<string>? ExtrasSchemas = null, bool ForConsole = false);
 
 /// Writes tables (structure and/or rows) and schema objects as an SQL dump that DumpImporter reads back.
 /// Streams: one row in memory at a time. No Avalonia here: it runs in Task.Run on its own connection.
@@ -94,6 +94,7 @@ internal sealed class DumpExporter(Profile profile, DbConnection db, LogOperatio
             foreach (string schema in o.ExtrasSchemas ?? [])
             {
                 var e = await DumpStructure.Extras(db, profile, schema, qualify, token);
+                if (o.ForConsole) e = await SchemaObjects.ForConsole(db, profile, schema, e, token);
                 foreach (string skipped in e.Skipped)
                     op.Add(LogKind.Warning, Lang.T("{0} in {1} skipped: the server does not show its definition to this user.", skipped, schema));
                 extras.Add((schema, e));

@@ -37,6 +37,7 @@ internal sealed partial class MainWindow : Window
         public Func<string>? Status { get; set; }
         public string StatusTone { get; set; } = "Text.Secondary";
         public TreeViewItem Node { get; } = new();
+        public Dictionary<string, Dictionary<string, int>> Counts { get; set; } = [];
         public int Consoles { get; set; }
         public bool Busy => Operation != null;
         public Task WhenIdle => idle?.Task ?? Task.CompletedTask;
@@ -259,7 +260,7 @@ internal sealed partial class MainWindow : Window
     private static Session? SessionOf(object? item) => (item as TreeViewItem)?.Tag switch
     {
         Session s => s, SchemaNode n => n.Session, TableNode t => t.Session,
-        FolderNode f => f.Session, ColumnNode c => c.Session, KeyNode k => k.Session, _ => null
+        ObjectNode o => o.Session, ObjectFolder g => g.Session, FolderNode f => f.Session, ColumnNode c => c.Session, KeyNode k => k.Session, _ => null
     };
 
     private void Select(Session s)
@@ -364,6 +365,7 @@ internal sealed partial class MainWindow : Window
     {
         switch (item.Tag)
         {
+            case ObjectNode o: await OpenObject(o.Session, o.Object); break;
             case TableNode t: await OpenTable(t.Session, t.Table); break;
             case ColumnNode c when fromDoubleClick: await OpenTable(c.Session, c.Table); break;
             case Session s when s.Database == null: await Connect(s); break;
@@ -384,6 +386,24 @@ internal sealed partial class MainWindow : Window
         MenuItem Add(string key, Func<Task> action, bool enabled = true) => AddText(Lang.T(key), action, enabled);
         var s = SessionOf(item)!;
         bool open = s.Database != null, idle = !s.Busy;
+        if (item.Tag is ObjectFolder) return menu;
+        if (item.Tag is ObjectNode node)
+        {
+            var o = node.Object;
+            if (o.View) Add("Open", () => OpenObject(s, o), open && idle);
+            Add("Show DDL", () => ShowDdl(s, o), open && idle);
+            bool writable = !s.Profile.IsReadOnly(o.Schema);
+            void Change(string key, Func<Task> action)
+            {
+                var entry = Add(key, action, open && idle && writable);
+                if (!writable) ToolTip.SetTip(entry, Lang.T("Read-only"));
+            }
+            if (o.Kind == "materialized views")
+                Change("Refresh materialized view", () => ChangeObject(s, o, SchemaObjects.RefreshSql(s.Profile, o)));
+            if (o.Kind == "sequences") Change("Reset…", () => ResetSequence(s, o));
+            Change(o.View ? "Drop view…" : "Drop…", () => ChangeObject(s, o, SchemaObjects.DropSql(s.Profile, o), true));
+            return menu;
+        }
         if (item.Tag is ColumnNode or KeyNode or FolderNode)
         {
             var (owner, name) = item.Tag switch
@@ -631,8 +651,8 @@ internal sealed partial class MainWindow : Window
     internal async Task SchemaSettings(Session s, string schema, Func<SchemaSettingsDialog, Task<bool?>>? ask = null)
     {
         if (s.Busy) return;
-        int count = s.Node.Items.OfType<TreeViewItem>().FirstOrDefault(i => i.Tag is SchemaNode n && SameSchema(s.Profile.Engine, n.Schema, schema))
-            ?.Items.Count ?? 0;
+        int count = s.Node.Items.OfType<TreeViewItem>().Where(i => i.Tag is SchemaNode n && SameSchema(s.Profile.Engine, n.Schema, schema))
+            .SelectMany(ChildrenOfSchema).Count(i => i.Tag is TableNode);
         var dialog = new SchemaSettingsDialog(s.Profile, schema, count);
         if (await (ask ?? (d => d.Show(this)))(dialog) is not { } readOnly || readOnly == s.Profile.IsReadOnly(schema)) return;
         var pages = tabs.Items.OfType<TabItem>()
@@ -790,6 +810,10 @@ internal sealed partial class MainWindow : Window
         // MySQL schema names from the table list may differ in case from schemata on case-insensitive servers.
         foreach (var t in tables)
             if (!schemas.Contains(t.Schema, SchemaOps.SchemaComparer(s.Profile.Engine))) schemas.Add(t.Schema);
+        var counts = new Dictionary<string, Dictionary<string, int>>(SchemaOps.SchemaComparer(s.Profile.Engine));
+        foreach (var schema in schemas)
+            counts[schema] = await DbWork.Run(db, () => SchemaObjects.Counts(db, s.Profile, schema, token), token);
+        s.Counts = counts;
         return (schemas, tables);
     }
 
@@ -808,11 +832,16 @@ internal sealed partial class MainWindow : Window
                 Header = NodeHeader(ButtonIcons.Schema, "Icon.Schema", name, group.Count.ToString(), locked: SchemaLocked(s.Profile, name)),
                 IsExpanded = expanded.Contains(name)
             };
+            var counts = s.Counts.GetValueOrDefault(name);
+            var parent = counts?.Count > 0 && group.Count > 0 ? AddFolder(s, schema, name, "tables", group.Count) : schema;
+            if (counts != null)
+                foreach (var kind in SchemaObjects.Kinds)
+                    if (counts.TryGetValue(kind, out int count)) AddFolder(s, schema, name, kind, count);
             foreach (var table in group)
             {
                 var row = new TreeViewItem { Tag = new TableNode(s, table), Header = NodeHeader(ButtonIcons.Table, "Icon.Table", table.Table) };
                 AttachStructure(s, row, table);
-                schema.Items.Add(row);
+                parent.Items.Add(row);
             }
             s.Node.Items.Add(schema);
         }
@@ -1265,21 +1294,19 @@ internal sealed partial class MainWindow : Window
 
     /// Opens the table, or selects its open tab; with <paramref name="where"/> (foreign key navigation) shows the
     /// rows matching it.
-    internal async Task OpenTable(Session s, TableName name, string? where = null, bool structure = false)
+    internal async Task OpenTable(Session s, TableName name, string? where = null, bool structure = false, bool view = false)
     {
         if (s.Database is not { } db) return;
         foreach (var item in tabs.Items.OfType<TabItem>())
-            if (item.Tag is Document d && d.Session == s && Equals(d.Table, name))
+            if (item.Tag is Document d && d.Session == s && Equals(d.Table, name)
+                && item.Content is DataPage open && open.IsView == view)
             {
                 tabs.SelectedItem = item;
-                if (item.Content is DataPage open)
+                if (structure) await open.ShowStructure();
+                else
                 {
-                    if (structure) await open.ShowStructure();
-                    else
-                    {
-                        await open.ShowData();
-                        if (where != null && open.Structure == null) await Work(s, token => open.Show(where, token));
-                    }
+                    await open.ShowData();
+                    if (where != null && open.Structure == null) await Work(s, token => open.Show(where, token));
                 }
                 return;
             }
@@ -1288,7 +1315,7 @@ internal sealed partial class MainWindow : Window
             var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenFromLink(s, t, w),
                 job => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), (title, job) => RunJob(s, title, job),
                 () => ImportCsv(s, name))
-                { Locked = s.Profile.IsReadOnly(name.Schema) };
+                { IsView = view, Locked = view || s.Profile.IsReadOnly(name.Schema) };
             page.StructureWork = job => Run(s, Lang.T("Structure") + " · " + name.Table, job);
             page.RefreshStructure = token => Refresh(s, token);
             var tab = AddTab(s, name, page);
@@ -1339,7 +1366,7 @@ internal sealed partial class MainWindow : Window
             {
                 if (tables.Count > 0 || schema != null)
                     await new DumpExporter(s.Profile, db, op).Run(file, new ExportOptions(tables, ExportContent.StructureOnly, DropTables: false,
-                        ExtrasSchemas: schema != null ? [schema] : null), token);
+                        ExtrasSchemas: schema != null ? [schema] : null, ForConsole: true), token);
                 ddl = File.Exists(file) ? await File.ReadAllTextAsync(file, token) : "";
                 op.Add(LogKind.Success, Lang.T("Done"));
             }

@@ -104,7 +104,7 @@ internal static partial class DumpStructure
     private sealed record PgSequence(string Schema, string Name, string Type, string Options, bool Readable, string? Last);
 
     /// Options of a sequence as CREATE SEQUENCE / identity clauses, and its last value (NULL: never used, or not readable).
-    private const string SequenceColumns = """
+    internal const string SequenceColumns = """
         sn.nspname, s.relname, format_type(q.seqtypid, NULL),
         'START WITH ' || q.seqstart || ' INCREMENT BY ' || q.seqincrement || ' MINVALUE ' || q.seqmin || ' MAXVALUE ' || q.seqmax
           || ' CACHE ' || q.seqcache || CASE WHEN q.seqcycle THEN ' CYCLE' ELSE ' NO CYCLE' END,
@@ -330,7 +330,9 @@ internal static partial class DumpStructure
                     JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = rw.oid AND d.refclassid = 'pg_class'::regclass
                     WHERE rw.ev_class = c.oid AND d.refobjid <> c.oid)
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = @v0 AND c.relkind IN ('v', 'm') ORDER BY c.oid
+            WHERE n.nspname = @v0 AND c.relkind IN ('v', 'm')
+              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+            ORDER BY c.oid
             """, token, schema);
         var ordered = TopoOrder(views, r => Convert.ToInt64(r[0]), r => ((long[])r[4]!).AsEnumerable())
             .Select(r =>
@@ -373,7 +375,7 @@ internal static partial class DumpStructure
         foreach (var r in await Rows(db, "SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = @v0 ORDER BY TABLE_NAME", token, schema))
         {
             string name = Str(r[0]);
-            viewRows.Add((name, NoDefiner(Str((await Rows(db, $"SHOW CREATE VIEW {Of(name)}", token))[0][1]))));
+            viewRows.Add((name, NoDefiner(Str((await SchemaObjects.ShowCreate(db, p, schema, name, "VIEW", token))[0][1]))));
         }
         var uses = await MySqlViewUsage(db, schema, token);
         var views = TopoOrder(viewRows, v => v.Name.ToLowerInvariant(),
@@ -385,7 +387,7 @@ internal static partial class DumpStructure
         foreach (var r in await Rows(db, "SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = @v0 ORDER BY ROUTINE_TYPE, ROUTINE_NAME", token, schema))
         {
             string name = Str(r[0]), kind = Str(r[1]).ToUpperInvariant();
-            var show = (await Rows(db, $"SHOW CREATE {kind} {Of(name)}", token))[0];
+            var show = (await SchemaObjects.ShowCreate(db, p, schema, name, kind, token))[0];
             if (show[2] is { } sql)
                 routines.Add(new DumpObject(kind, Name(name), Qualify(NoDefiner(Str(sql)), kind, name)) { SqlMode = Str(show[1]) });
             else skipped.Add($"{kind} {p.Quote(name)}");
@@ -394,7 +396,7 @@ internal static partial class DumpStructure
         foreach (var r in await Rows(db, "SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = @v0 ORDER BY EVENT_OBJECT_TABLE, ACTION_ORDER", token, schema))
         {
             string name = Str(r[0]), table = Str(r[1]);
-            var show = (await Rows(db, $"SHOW CREATE TRIGGER {Of(name)}", token))[0];
+            var show = (await SchemaObjects.ShowCreate(db, p, schema, name, "TRIGGER", token))[0];
             if (show[2] is { } sql)
                 triggers.Add(new DumpObject("TRIGGER", Name(name), Qualify(Qualify(NoDefiner(Str(sql)), "TRIGGER", name), "ON", table))
                     { Table = table, SqlMode = Str(show[1]) });

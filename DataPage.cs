@@ -98,11 +98,18 @@ internal sealed partial class DataPage : DockPanel
     internal Task RefreshAfterImport(CancellationToken token) => HasChanges ? Task.CompletedTask : Load(offset, token);
 
     /// The connection or database is read-only in RowPeek: rows can be read, filtered and copied, not changed.
+    internal bool IsView
+    {
+        get;
+        init { field = value; structureView.IsVisible = !value; }
+    }
+
     internal bool Locked
     {
         get => locked;
         set
         {
+            value |= IsView;
             if (locked == value) return;
             locked = value;
             Structure?.SetLocked(value);
@@ -455,7 +462,7 @@ internal sealed partial class DataPage : DockPanel
         var shown = notice;
         state.Bind(TextBlock.TextProperty, Lang.Live(() => pending > 0 ? Lang.T("Pending changes: {0}", pending) :
             shown is { } n ? n.Text :
-            locked ? Lang.T("Read-only") : !Writable ? Lang.T("Read-only · no primary key") : transactional ? "" : Lang.T("No transactions · changes cannot be rolled back")));
+            IsView ? Lang.T("Views are read-only in RowPeek.") : locked ? Lang.T("Read-only") : !Writable ? Lang.T("Read-only · no primary key") : transactional ? "" : Lang.T("No transactions · changes cannot be rolled back")));
         state.Res(TextBlock.ForegroundProperty, pending > 0 ? "Text.Warning" : shown is { } m ? m.Tone
             : Writable && !transactional ? "Text.Warning" : "Text.Muted");
         ToolTip.SetTip(state, Writable && !transactional
@@ -480,6 +487,7 @@ internal sealed partial class DataPage : DockPanel
     private async Task<PageRead> Query(int start, int size, string predicate, string? sortBy, bool descending, string[] known, bool recount,
         CancellationToken token)
     {
+        if (IsView) keys = [];
         if (keys == null)
         {
             var loadedKeys = await TableSql.Keys(db, profile, table, token);
@@ -507,7 +515,7 @@ internal sealed partial class DataPage : DockPanel
             countCmd.CommandText = $"SELECT COUNT(*) FROM {Target}" + (countCondition.Length == 0 ? "" : " WHERE (" + countCondition + ")");
             counted = Convert.ToInt64(await countCmd.ExecuteScalarAsync(token));
         }
-        var order = await TableExport.Order(db, profile, Target, keys!, sortBy, descending, token);
+        var order = await TableExport.Order(db, profile, Target, keys!, sortBy, descending, token, IsView);
         cmd.CommandText = TableExport.SelectText(Target, condition, order) + $" LIMIT {size + 1} OFFSET {start}";
         using var reader = await cmd.ExecuteReaderAsync(token);
         var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
@@ -923,7 +931,7 @@ internal sealed partial class DataPage : DockPanel
         long? exported = null;
         await runJob(Lang.T("Export {0} to {1}", name, Path.GetFileName(request.Path)), async (op, jobDb, token) =>
         {
-            await using var rows = await TableExport.Open(jobDb, profile, table, predicate, sortBy, descending, token);
+            await using var rows = await TableExport.Open(jobDb, profile, table, predicate, sortBy, descending, token, IsView);
             exported = await ExportFile.Run(op, request, profile, rows, token);
         });
         if (exported is not { } count) return;

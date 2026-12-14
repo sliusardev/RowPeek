@@ -25,6 +25,59 @@ public sealed class EngineTheoryAttribute : TheoryAttribute
 public partial class EngineTests
 {
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Catalog_objects(string engine)
+    {
+        using var s = new Server(engine);
+        string N(string name) => s.Table(name);
+        s.Exec($"CREATE TABLE {N("base")} (id int PRIMARY KEY)");
+        s.Exec($"CREATE VIEW {N("v")} AS SELECT * FROM {N("base")}");
+        var kinds = new List<string> { "triggers", "procedures", "functions", "views" };
+        if (s.MySql)
+        {
+            s.Exec($"CREATE FUNCTION {N("f")}(a int) RETURNS int DETERMINISTIC RETURN a");
+            s.Exec($"CREATE PROCEDURE {N("p")}() SELECT 1");
+            s.Exec($"CREATE TRIGGER {N("tr")} BEFORE INSERT ON {N("base")} FOR EACH ROW SET NEW.id = 1");
+        }
+        else
+        {
+            if (s.Scalar("SELECT count(*) FROM pg_available_extensions WHERE name='pgcrypto'") == "1")
+                s.Exec($"CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA {Scratch}");
+            s.Exec($"CREATE FUNCTION {N("f")}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$");
+            s.Exec($"CREATE TRIGGER tr BEFORE INSERT ON {N("base")} FOR EACH ROW EXECUTE FUNCTION {N("f")}()");
+            s.Exec($"CREATE PROCEDURE {N("p")}() LANGUAGE sql AS $$ SELECT 1 $$");
+            s.Exec($"CREATE MATERIALIZED VIEW {N("mv")} AS SELECT 1 AS id");
+            s.Exec($"CREATE SEQUENCE {N("seq")}");
+            kinds.AddRange(["materialized views", "sequences"]);
+        }
+        var counts = await SchemaObjects.Counts(s.Db, s.Profile, Scratch, default);
+        Assert.All(kinds, kind => Assert.Equal(1, counts[kind]));
+        using var ui = new Ui();
+        var page = new DataPage(s.Profile, s.Db, new(Scratch, "v"), ui.Work) { IsView = true, Locked = true };
+        await page.Load(0, default);
+        page.Locked = false;
+        Assert.True(page.Locked);
+        var extras = await SchemaObjects.ForConsole(s.Db, s.Profile, Scratch, DumpExtras.None, default);
+        if (!s.MySql)
+        {
+            Assert.Equal(2, extras.Routines.Count);
+            Assert.Single(extras.Triggers);
+        }
+        foreach (var kind in kinds)
+        {
+            var obj = Assert.Single(await SchemaObjects.List(s.Db, s.Profile, Scratch, kind, default));
+            Assert.Contains(obj.Name, await SchemaObjects.Ddl(s.Db, s.Profile, obj, default));
+            if (kind == "materialized views") s.Exec(SchemaObjects.RefreshSql(s.Profile, obj));
+            if (kind == "sequences")
+            {
+                s.Exec(SchemaObjects.ResetSql(s.Profile, obj, 42));
+                Assert.Equal("42", s.Scalar($"SELECT nextval('{Scratch}.seq')"));
+                Assert.Contains("last_value = 42", await SchemaObjects.Ddl(s.Db, s.Profile, obj, default));
+            }
+            s.Exec(SchemaObjects.DropSql(s.Profile, obj));
+        }
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Imported_profile_reconnects_with_session_password(string engine)
     {
         using var server = new Server(engine);

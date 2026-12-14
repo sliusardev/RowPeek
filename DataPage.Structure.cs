@@ -43,6 +43,7 @@ internal sealed partial class DataPage
 
     internal async Task ShowStructure()
     {
+        if (IsView) return;
         UpdateViews();
         if (Structure != null) return;
         grid.CommitEdit();
