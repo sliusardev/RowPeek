@@ -143,7 +143,7 @@ public class MainWindowTests
         Assert.StartsWith("SQLite 3.", window.FindControl<TextBlock>("workspaceDetail")!.Text);
         var menu = window.SessionMenu();
         var items = menu.Items.OfType<MenuItem>().ToList();
-        Assert.Equal(3, items.Count); // two connections and "New connection…"
+        Assert.Equal(5, items.Count);
         items[1].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         Assert.Same(other, window.current);
         Assert.Equal("second", window.FindControl<TextBlock>("workspaceTitle")!.Text);

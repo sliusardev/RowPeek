@@ -25,6 +25,18 @@ public sealed class EngineTheoryAttribute : TheoryAttribute
 public class EngineTests
 {
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Imported_profile_reconnects_with_session_password(string engine)
+    {
+        using var server = new Server(engine);
+        var json = ConnectionTransfer.Export([server.Profile], true);
+        var profile = ConnectionTransfer.Plan(json, []).Items.Single().Profile;
+        Assert.Empty(profile.Password);
+        profile.Password = server.Profile.Password;
+        using var db = profile.CreateConnection();
+        await profile.Open(db, default);
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Copied_url_reconnects_with_session_password(string engine)
     {
         using var server = new Server(engine);

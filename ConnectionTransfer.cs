@@ -1,0 +1,91 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace RowPeek;
+
+internal enum ImportStatus { New, Exists, Renamed }
+internal sealed record ImportCandidate(Profile Profile, ImportStatus Status, string OriginalName, string? Note);
+internal sealed record ImportPlan(List<ImportCandidate> Items, bool Newer);
+
+internal static class ConnectionTransfer
+{
+    private const string Format = "rowpeek-connections";
+
+    private static Profile WithoutSecrets(Profile profile)
+    {
+        if (profile.DriverParameters is not { } parameters) return profile;
+        var safe = new Dictionary<string, string>();
+        foreach (var (key, value) in parameters)
+        {
+            var canonical = DriverParameters.Canonical(profile.Engine, key) ?? key;
+            if (canonical.Contains("password", StringComparison.OrdinalIgnoreCase)
+                || canonical.Equals("pwd", StringComparison.OrdinalIgnoreCase)) continue;
+            if (value == null || DriverParameters.Problem(profile.Engine, key, value) != null) throw new FormatException();
+            safe.Add(key, value);
+        }
+        return profile with { DriverParameters = safe };
+    }
+
+    public static string Export(IEnumerable<Profile> profiles, bool includeSsh)
+    {
+        var connections = profiles.Select(p =>
+        {
+            var node = JsonSerializer.SerializeToNode(WithoutSecrets(includeSsh ? p : p with { Ssh = null }))!.AsObject();
+            node.Remove(nameof(Profile.Id));
+            return node;
+        });
+        return JsonSerializer.Serialize(new { format = Format, version = 1, exported = DateTimeOffset.Now, connections },
+            new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    public static ImportPlan Plan(string json, IReadOnlyList<Profile> existing)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.GetProperty("format").GetString() != Format ||
+                !root.GetProperty("version").TryGetInt32(out int version) || version < 1) throw new FormatException();
+
+            var known = existing.ToList();
+            var names = existing.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var items = new List<ImportCandidate>();
+            foreach (var element in root.GetProperty("connections").EnumerateArray())
+            {
+                var p = element.Deserialize<Profile>() ?? throw new FormatException();
+                if (!element.TryGetProperty(nameof(Profile.Engine), out _) || !Enum.IsDefined(p.Engine)
+                    || string.IsNullOrWhiteSpace(p.Name) || p.Database == null || p.User == null || p.Host == null
+                    || (p.Engine == Engine.SQLite ? string.IsNullOrWhiteSpace(p.Database)
+                        : string.IsNullOrWhiteSpace(p.Host) || p.Port is < 1 or > 65535)
+                    || p.Ssh is { } ssh && (string.IsNullOrWhiteSpace(ssh.Host) || ssh.User == null || ssh.Port is < 1 or > 65535)
+                    || p.ReadOnlySchemas?.Any(x => x == null) == true || p.ConnectTimeout < 0 || p.QueryTimeout < 0
+                    || !Enum.IsDefined(p.Color) || !Enum.IsDefined(p.Tier) || p.Safety is { } mode && !Enum.IsDefined(mode))
+                    throw new FormatException();
+                p = WithoutSecrets(p) with { Id = Guid.NewGuid() };
+                string original = p.Name;
+                if (known.Any(other => SameServer(p, other)))
+                {
+                    items.Add(new(p, ImportStatus.Exists, original, null));
+                    continue;
+                }
+                for (int suffix = 2; !names.Add(p.Name); suffix++)
+                    p = p with { Name = $"{original} ({suffix})" };
+                known.Add(p);
+                var key = p.Ssh?.KeyFile;
+                items.Add(new(p, p.Name == original ? ImportStatus.New : ImportStatus.Renamed, original,
+                    !string.IsNullOrWhiteSpace(key) && !File.Exists(key) ? key : null));
+            }
+            return new(items, version > 1);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException)
+        {
+            throw new FormatException(null, ex);
+        }
+    }
+
+    public static bool SameServer(Profile a, Profile b) =>
+        a.Engine == b.Engine && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase)
+        && a.Port == b.Port && a.User == b.User && a.Database == b.Database
+        && string.Equals(a.Ssh?.Host, b.Ssh?.Host, StringComparison.OrdinalIgnoreCase)
+        && a.Ssh?.Port == b.Ssh?.Port && a.Ssh?.User == b.Ssh?.User;
+}

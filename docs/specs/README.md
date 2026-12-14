@@ -23,7 +23,7 @@
 | 19 | [Збережені запити](19-saved-queries.md) | M | — | Готово |
 | 20 | [Кілька редакторів поруч](20-split-editors.md) | L | — | Готово |
 | 21 | [Підключення з URL](21-connection-url.md) | S | — | Готово |
-| 22 | [Імпорт та експорт підключень](22-connections-import-export.md) | S | 21 (необов'язково) | |
+| 22 | [Імпорт та експорт підключень](22-connections-import-export.md) | S | 21 (необов'язково) | Готово |
 | 23 | [TLS з клієнтським сертифікатом](23-tls-client-certificates.md) | M | — | |
 | 24 | [Процеси й користувачі сервера](24-server-processes-and-users.md) | L | — | |
 

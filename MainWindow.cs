@@ -144,7 +144,7 @@ internal sealed partial class MainWindow : Window
                 if (!tree.SelectedItems.Contains(item)) { tree.SelectedItems.Clear(); tree.SelectedItem = item; }
                 tree.ContextMenu = ContextMenuFor(item);
             }
-            else tree.ContextMenu = null;
+            else tree.ContextMenu = ConnectionActions(new ContextMenu());
         };
         tabs.SelectionChanged += (_, _) =>
         {
@@ -313,9 +313,20 @@ internal sealed partial class MainWindow : Window
             menu.Items.Add(item);
         }
         if (sessions.Count > 0) menu.Items.Add(new Separator());
+        return ConnectionActions(menu);
+    }
+
+    private ContextMenu ConnectionActions(ContextMenu menu)
+    {
         var add = new MenuItem { Header = Lang.T("New connection…") };
         add.Click += async (_, _) => await Edit(null);
         menu.Items.Add(add);
+        var import = new MenuItem { Header = Lang.T("Import connections…") };
+        import.Click += async (_, _) => await ImportConnections();
+        menu.Items.Add(import);
+        var export = new MenuItem { Header = Lang.T("Export connections…"), IsEnabled = sessions.Count > 0 };
+        export.Click += async (_, _) => await ExportConnections();
+        menu.Items.Add(export);
         return menu;
     }
 
@@ -1367,7 +1378,6 @@ internal sealed partial class MainWindow : Window
         workspaceMark.IsVisible = color != ConnectionColor.None;
         if (ConnectionColors.Key(color) is { } colorKey) { workspaceMark.Res(Border.BackgroundProperty, colorKey); ToolTip.SetTip(workspaceMark, ConnectionColors.Name(color)); }
         titleBar.Res(Border.BackgroundProperty, ConnectionColors.TitleBackground(color));
-        sessionChevron.IsVisible = sessionSwitch.IsEnabled = sessions.Count > 0 || s != null;
         string? version = null;
         try { version = s?.Database?.ServerVersion; } catch (Exception) { /* a closing connection has none */ }
         string where = s == null ? "" : s.Profile.Engine == Engine.SQLite ? Path.GetFileName(s.Profile.Database) : s.Profile.Endpoint;

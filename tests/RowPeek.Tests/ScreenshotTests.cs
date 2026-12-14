@@ -438,6 +438,10 @@ public class ScreenshotTests
         fromUrl.ApplyUrl("postgres://demo@primary,backup/shop?sslmode=require");
         Shoot(fromUrl, dir, "profile-url");
         Shoot(new ProfileDialog(mysql), dir, "profile-mysql");
+        Profile[] connections = [mysql, sqlite, mysql with { Host = "staging" }];
+        Shoot(new ConnectionExportDialog(connections).Window, dir, "connections-export");
+        var plan = ConnectionTransfer.Plan(ConnectionTransfer.Export(connections, true), [mysql]);
+        Shoot(new ConnectionImportDialog(plan).Window, dir, "connections-import");
         Shoot(new ProfileDialog(sqlite with { Tier = DeploymentTier.Production }), dir, "profile-production");
         var production = mysql with { Tier = DeploymentTier.Production };
         var guarded = SafeModeGate.Check(production, "SELECT 1; DELETE FROM orders", "shop")!;

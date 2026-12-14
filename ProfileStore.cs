@@ -19,6 +19,21 @@ internal static class ProfileStore
         else profiles.Add(profile);
     });
 
+    public static List<Profile> Import(IEnumerable<Profile> selected)
+    {
+        var added = new List<Profile>();
+        Update(profiles =>
+        {
+            foreach (var profile in selected)
+            {
+                if (profiles.Any(p => ConnectionTransfer.SameServer(p, profile))) continue;
+                profiles.Add(profile);
+                added.Add(profile);
+            }
+        });
+        return added;
+    }
+
     public static void Delete(Guid id)
     {
         Update(profiles => profiles.RemoveAll(p => p.Id == id));
