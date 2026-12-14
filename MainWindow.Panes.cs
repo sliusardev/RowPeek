@@ -43,6 +43,11 @@ internal sealed partial class MainWindow
             {
                 if (visibleTabs[index] is { } tab) Activate(tab);
             }, RoutingStrategies.Tunnel, true);
+            // Keyboard focus entering a pane (Tab) makes it the focused pane, so links open where the user is.
+            frames[i].AddHandler(GotFocusEvent, (_, _) =>
+            {
+                if (visibleTabs[index] is { } tab && tabs.SelectedItem != tab) Activate(tab);
+            }, RoutingStrategies.Bubble, true);
         }
         grip.DragCompleted += (_, _) =>
         {

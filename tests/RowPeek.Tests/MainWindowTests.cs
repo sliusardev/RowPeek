@@ -72,10 +72,14 @@ public class MainWindowTests
         var page = (DataPage)left.Content!;
         Assert.True(page.IsAttachedToVisualTree());
         Assert.True(((DataPage)right.Content!).IsAttachedToVisualTree());
-        var p = page.TranslatePoint(new Point(5, 5), w)!.Value;
-        w.MouseDown(p, MouseButton.Left);
-        w.MouseUp(p, MouseButton.Left);
+        Click(w, page, new Point(5, 5));
         Assert.Same(left, w.tabs.SelectedItem);
+        // Keyboard focus moving into a pane (Tab) makes it the focused pane too.
+        Assert.True(((DataPage)right.Content!).GetVisualDescendants().OfType<TextBox>().First(t => t.IsEffectivelyVisible).Focus(NavigationMethod.Tab));
+        Assert.Same(right, w.tabs.SelectedItem);
+        page.GetVisualDescendants().OfType<TextBox>().First(t => t.IsEffectivelyVisible).Focus(NavigationMethod.Tab);
+        Assert.Same(left, w.tabs.SelectedItem);
+        while (s.Busy) await s.WhenIdle;
         Assert.NotNull(w.NewConsole(s, null));
         var tab = (TabItem)w.tabs.SelectedItem!;
         Assert.Equal(0, w.PaneOf(tab));
@@ -114,16 +118,21 @@ public class MainWindowTests
         var (w, s) = await Connected();
         await w.OpenTable(s, new("main", "users"));
         var first = (TabItem)w.tabs.SelectedItem!;
-        w.NewConsole(s, null);
+        // A busy session opens no console; under load the table may still be loading here.
+        while (s.Busy) await s.WhenIdle;
+        Assert.NotNull(w.NewConsole(s, null));
         var tab = (TabItem)w.tabs.SelectedItem!;
         void Drag(Control destination, Point point)
         {
             Dispatcher.UIThread.RunJobs();
+            w.UpdateLayout();
+            var mouse = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
             var start = tab.TranslatePoint(new Point(20, 12), w)!.Value;
             var end = destination.TranslatePoint(point, w)!.Value;
-            w.MouseDown(start, MouseButton.Left);
-            w.MouseMove(end);
-            w.MouseUp(end, MouseButton.Left);
+            tab.RaiseEvent(new PointerPressedEventArgs(tab, mouse, w, start, 0, Left(PointerUpdateKind.LeftButtonPressed), KeyModifiers.None));
+            tab.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, tab, mouse, w, end, 0, Left(PointerUpdateKind.Other), KeyModifiers.None));
+            tab.RaiseEvent(new PointerReleasedEventArgs(tab, mouse, w, end, 0, new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                KeyModifiers.None, MouseButton.Left));
         }
         Dispatcher.UIThread.RunJobs();
         var page = (Control)tab.Content!;
@@ -133,6 +142,21 @@ public class MainWindowTests
         Drag(first, new Point(20, 12));
         Assert.False(w.IsSplit);
         w.Close();
+    }
+
+    // The headless compositor sometimes stops producing frames in a full run, and with it hit testing and layout
+    // passes; so layout is forced and pointer events go straight to their target.
+    private static PointerPointProperties Left(PointerUpdateKind kind) => new(RawInputModifiers.LeftMouseButton, kind);
+
+    private static void Click(Window w, Control target, Point at)
+    {
+        Dispatcher.UIThread.RunJobs();
+        w.UpdateLayout();
+        var mouse = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
+        var point = target.TranslatePoint(at, w)!.Value;
+        target.RaiseEvent(new PointerPressedEventArgs(target, mouse, w, point, 0, Left(PointerUpdateKind.LeftButtonPressed), KeyModifiers.None));
+        target.RaiseEvent(new PointerReleasedEventArgs(target, mouse, w, point, 0, new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+            KeyModifiers.None, MouseButton.Left));
     }
 
     internal static Profile FileDatabase(string name = "local")
