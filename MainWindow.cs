@@ -92,8 +92,13 @@ internal sealed partial class MainWindow : Window
         {
             var row = documentArea.RowDefinitions[2];
             row.Height = logPanel.IsOpen ? new GridLength(UiSettings.LogHeight) : GridLength.Auto;
+            // An open log keeps its list visible; the documents keep room for a toolbar and a few rows.
+            row.MinHeight = logPanel.IsOpen ? 100 : 0;
+            row.MaxHeight = logPanel.IsOpen ? Math.Max(100, documentArea.Bounds.Height - 160) : double.PositiveInfinity;
+            documentArea.RowDefinitions[0].MinHeight = 160;
             logSplitter.IsVisible = logPanel.IsOpen;
         }
+        documentArea.SizeChanged += (_, _) => LayoutLog();
         logPanel.OpenChanged += open => { UiSettings.SaveLog(open, UiSettings.LogHeight); LayoutLog(); };
         logSplitter.DragCompleted += (_, _) => UiSettings.SaveLog(true, documentArea.RowDefinitions[2].ActualHeight);
         LayoutLog();
@@ -105,10 +110,18 @@ internal sealed partial class MainWindow : Window
             if (e.NameScope.Find<Grid>("PART_Layout") is not { } layout || e.NameScope.Find<GridSplitter>("PART_TabsSplitter") is not { } splitter) return;
             AttachPanes(e.NameScope);
             layout.ColumnDefinitions[2].Width = new GridLength(UiSettings.TabsWidth);
+            // The empty-workspace hint is centred over the editor pane, not over the pane and the document list.
+            if (e.NameScope.Find<Grid>("Panes") is { } panes)
+                panes.SizeChanged += (_, _) => hintPanel.Margin = new Thickness(12, 0, 12 + Math.Max(0, layout.Bounds.Width - panes.Bounds.Width), 0);
             splitter.DragCompleted += (_, _) => UiSettings.SaveTabsWidth(layout.ColumnDefinitions[2].ActualWidth);
         };
         ConfigureSettings();
         ConfigureTreeSearch();
+        // Row heights of the tree, the document list and the log follow the data density (styles in MainWindow.axaml).
+        void Density() => Classes.Set("compact", UiSettings.Compact);
+        Density();
+        UiSettings.Changed += Density;
+        Closed += (_, _) => UiSettings.Changed -= Density;
 
         addProfile.Click += async (_, _) => await Edit(null);
         treeHintAdd.Click += async (_, _) => await Edit(null);
@@ -844,6 +857,9 @@ internal sealed partial class MainWindow : Window
                 AttachStructure(s, row, table);
                 parent.Items.Add(row);
             }
+            // An empty database says so when expanded, instead of opening onto nothing.
+            if (schema.Items.Count == 0)
+                schema.Items.Add(new TreeViewItem { IsEnabled = false, Header = new TextBlock { Text = Lang.T("No tables"), Classes = { "muted" }, FontSize = 12 } });
             s.Node.Items.Add(schema);
         }
         if (s.Node.Items.Count == 1 && s.Node.Items[0] is TreeViewItem only) only.IsExpanded = true;

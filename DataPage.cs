@@ -184,9 +184,10 @@ internal sealed partial class DataPage : DockPanel
             Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center,
             Children = { state, addRow, removeRow, ButtonIcons.Separator(), undo, save, ButtonIcons.Separator() }
         };
+        Button? sql = null;
         if (openConsole != null)
         {
-            var sql = new Button { Content = "SQL", Classes = { "tool", "text" } };
+            sql = new Button { Content = "SQL", Classes = { "tool", "text" } };
             sql.Bind(ToolTip.TipProperty, Lang.Label("Open SQL console for this table"));
             sql.Click += (_, _) => openConsole();
             right.Children.Add(sql);
@@ -202,9 +203,8 @@ internal sealed partial class DataPage : DockPanel
         ButtonIcons.Set(showForm, "M3,5 H6 M9,5 H21 M3,12 H6 M9,12 H21 M3,19 H6 M9,19 H21");
         showForm.Bind(ToolTip.TipProperty, Lang.Label("Row form"));
         right.Children.Add(showForm);
-        var toolbarRow = new DockPanel { Children = { right, left } };
-        SetDock(right, Dock.Right);
-        var toolbar = new Border { Classes = { "toolbar" }, Child = toolbarRow };
+        // Narrow: button labels go first, then the SQL and CSV import shortcuts (both also in the explorer menu) and the page size, then the title is trimmed.
+        var toolbar = new Border { Classes = { "toolbar" } };
         SetDock(toolbar, Dock.Top);
         if (resultOnly)
         {
@@ -219,6 +219,7 @@ internal sealed partial class DataPage : DockPanel
             right.Children.Add(save);
             right.Children.Add(showValue);
         }
+        toolbar.Child = resultOnly ? new ToolbarRow(left, right, title) : new ToolbarRow(left, right, title, [.. new Control?[] { sql, import != null ? importCsv : null, sizeSelector }.OfType<Control>()]);
         Children.Add(toolbar);
 
         // WHERE | ORDER BY

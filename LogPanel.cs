@@ -14,8 +14,9 @@ namespace RowPeek;
 internal sealed class LogPanel : DockPanel
 {
     private readonly OperationLog log;
-    internal readonly ListBox operations = new() { Width = 260 };
-    internal readonly ListBox entries = new();
+    internal readonly ListBox operations = new() { Width = 260, Classes = { "log" } };
+    internal readonly ListBox entries = new() { Classes = { "log" } };
+    private readonly TextBlock empty = new() { Classes = { "caption" }, Margin = new Thickness(12, 8), IsHitTestVisible = false };
     internal readonly Button toggle = ButtonIcons.Tool("Show the log", ButtonIcons.ChevronUp);
     internal readonly Button clear = ButtonIcons.Tool("Clear finished operations", ButtonIcons.Delete);
     internal readonly Button stop = ButtonIcons.Tool("Stop the operation", ButtonIcons.Stop);
@@ -39,7 +40,8 @@ internal sealed class LogPanel : DockPanel
         title.Bind(TextBlock.TextProperty, Lang.Label("Log"));
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Children = { stop, clear, toggle } };
         DockPanel.SetDock(tools, Dock.Right);
-        var header = new Border { Height = 28, Padding = new Thickness(12, 0, 6, 0), BorderThickness = new Thickness(0, 1, 0, 1),
+        // As tall as the explorer header and the page toolbars.
+        var header = new Border { Height = 34, Padding = new Thickness(12, 0, 6, 0), BorderThickness = new Thickness(0, 1, 0, 1),
             Child = new DockPanel { Children = { tools, new StackPanel { Orientation = Orientation.Horizontal, Children = { title, headline } } } } }
             .Res(Border.BackgroundProperty, "Bg.Panel").Res(Border.BorderBrushProperty, "Border.Divider");
         DockPanel.SetDock(header, Dock.Top);
@@ -53,6 +55,8 @@ internal sealed class LogPanel : DockPanel
         split.Res(GridSplitter.BackgroundProperty, "Border.Divider");
         Grid.SetColumn(split, 1); body.Children.Add(split);
         Grid.SetColumn(entries, 2); body.Children.Add(entries);
+        empty.Bind(TextBlock.TextProperty, Lang.Label("No operations yet. Queries, saves, imports and exports appear here."));
+        Grid.SetColumnSpan(empty, 3); body.Children.Add(empty);
         Children.Add(body);
         entries.ItemsSource = rows;
         body.IsVisible = UiSettings.LogOpen;
@@ -108,6 +112,9 @@ internal sealed class LogPanel : DockPanel
         var op = operations.SelectedItem as LogOperation;
         if (op != shownOp || op != null && op.Resets != shownResets) Rebuild(op);
         else if (op != null && op.LastSeq > shownSeq) Append(op.EntriesAfter(shownSeq));
+        bool none = log.Operations.Count == 0;
+        empty.IsVisible = none;
+        operations.IsVisible = entries.IsVisible = !none;
         stop.IsEnabled = op is { State: OperationState.Running, Stop: not null };
         clear.IsEnabled = log.Operations.Any(o => o.State != OperationState.Running);
         headline.Text = op == null ? "" : $"{op.Title} · {op.Summary ?? StateText(op.State)}";
@@ -179,12 +186,16 @@ internal sealed class LogPanel : DockPanel
         var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         text.Inlines!.Add(new Run(op.Title));
         text.Inlines.Add(new Run($"  {op.Started:HH:mm:ss} · {op.Connection}") { FontSize = 11 }.Res(TextElement.ForegroundProperty, "Text.Muted"));
-        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { mark, text } };
+        ToolTip.SetTip(text, op.Title);
+        // A grid, not a stack panel: the title gets the row's width and is trimmed instead of running under the list's edge.
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 4, Children = { mark, text } };
+        Grid.SetColumn(text, 1);
+        return row;
     }
 
     private static Control EntryRow(LogEntry e)
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
         var time = new TextBlock { Text = e.Time.ToString("HH:mm:ss.fff"), FontFamily = DataPage.Mono, FontSize = 12 }
             .Res(TextBlock.ForegroundProperty, "Text.Muted");
         var text = new TextBlock { Text = (e.Line is { } line ? Lang.T("line {0}: ", line) : "") + e.Text, FontFamily = DataPage.Mono, FontSize = 12,

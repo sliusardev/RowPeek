@@ -21,7 +21,7 @@ public class DumpExplorerTests
     }
 
     internal static List<string> Tables(MainWindow.Session s) => s.Node.Items.OfType<TreeViewItem>()
-        .SelectMany(i => i.Items.OfType<TreeViewItem>()).Select(i => ((MainWindow.TableNode)i.Tag!).Table.Table).ToList();
+        .SelectMany(i => i.Items.OfType<TreeViewItem>()).Select(i => i.Tag).OfType<MainWindow.TableNode>().Select(t => t.Table.Table).ToList();
 
     private static List<string> Menu(ContextMenu menu) => menu.Items.OfType<MenuItem>().Select(m => (string)m.Header!).ToList();
 

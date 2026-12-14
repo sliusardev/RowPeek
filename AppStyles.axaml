@@ -46,6 +46,8 @@
   <Style Selector=":is(Button).tool:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent"/></Style>
   <Style Selector="ToggleButton.tool:checked /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Bg.Selected}"/></Style>
 
+  <!-- A toolbar too narrow for everything (ToolbarRow) drops the text of icon buttons first; the tooltip still names them. -->
+  <Style Selector=".squeezed Border.toolLabel"><Setter Property="IsVisible" Value="False"/></Style>
   <!-- Highlighted call to action inside a toolbar (e.g. Submit with pending edits) -->
   <Style Selector=":is(Button).tool.accent"><Setter Property="Foreground" Value="{DynamicResource Text.OnAccent}"/><Setter Property="Padding" Value="8,4"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="12"/></Style>
   <Style Selector=":is(Button).tool.accent /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent}"/></Style>

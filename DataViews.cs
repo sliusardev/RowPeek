@@ -251,7 +251,7 @@ internal sealed class ConsolePage : Grid
             target = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { icon, database } };
         }
         else
-            target = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(8, 0),
+            target = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(8, 0), MaxWidth = 360,
                 TextTrimming = TextTrimming.CharacterEllipsis, [!TextBlock.TextProperty] = Lang.Live(() => Lang.T("SQL target: connection {0}", profile.Name)) };
         // Warns before running: SQL that changes data is refused in a read-only database.
         var lockedBadge = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(8, 0, 0, 0) };
@@ -265,11 +265,11 @@ internal sealed class ConsolePage : Grid
         var message = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Margin = new Thickness(10, 0) };
         completionStatus.Bind(TextBlock.TextProperty, Lang.Label("SQL hints: Ctrl+Space"));
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
-        DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
             Children = { execute, executeAll, explain, format, showHistory, saveQuery, browse, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
         if (ConnectionColors.TierBadge(profile.Tier) is { } badge) left.Children.Add(badge);
-        Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
+        // Narrow: the hints line goes first, then the target text is trimmed.
+        Children.Add(new Border { Classes = { "toolbar" }, Child = new ToolbarRow(left, right, target as TextBlock, completionStatus) });
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
         UseSqlColors(editor);

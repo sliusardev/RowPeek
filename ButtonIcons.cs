@@ -97,14 +97,16 @@ internal static class ButtonIcons
             var canvas = new Canvas { Width = 24, Height = 24, Children = { stroke } };
             var label = new TextBlock
             {
-                VerticalAlignment = VerticalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0),
                 [!TextBlock.TextProperty] = new Binding(".") { Converter = new FuncValueConverter<object?, string>(v => v?.ToString() ?? "") },
                 [!Visual.IsVisibleProperty] = new Binding(".") { Converter = new FuncValueConverter<object?, bool>(v => !string.IsNullOrEmpty(v?.ToString())) }
             };
             return new StackPanel
             {
-                Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
-                Children = { new Viewbox { Width = 15, Height = 15, Child = canvas }, label }
+                // No spacing: the label's own margin keeps it off the icon, so an icon-only button stays as narrow as before.
+                Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
+                // The label sits in its own border so a narrow toolbar (ToolbarRow) can hide it while the text binding stays.
+                Children = { new Viewbox { Width = 15, Height = 15, Child = canvas }, new Border { Classes = { "toolLabel" }, Child = label } }
             };
         });
     }

@@ -139,7 +139,7 @@ public class ScreenshotTests
         window.AddSession(new Profile(Guid.NewGuid(), "prod-replica", Engine.PostgreSQL, "10.0.4.12", 5432, "postgres", "crm", true, Color: ConnectionColor.Red));
         window.AddSession(new Profile(Guid.NewGuid(), "legacy-shop", Engine.MySQL, "127.0.0.1", 3306, "root", "shop", false));
         await window.Connect(s);
-        await window.OpenTable(s, new TableName("main", "posts"));
+        await window.OpenTable(s, new TableName("main", "customer_subscription_billing_history"));
         await window.OpenTable(s, new TableName("main", "users"));
         ((DataPage)window.tabs.SelectedContent!).Rows()[0][1].Set("Grace");
         window.current = s;
@@ -209,6 +209,117 @@ public class ScreenshotTests
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         window.Close();
     }
+
+    /// The main window at a small laptop, a common desktop and a large monitor size, in both themes and both languages.
+    [AvaloniaFact]
+    public async Task Render_main_window_sizes()
+    {
+        string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens", "main-window");
+        Directory.CreateDirectory(dir);
+        string language = Lang.Current;
+        try
+        {
+            foreach (var lang in new[] { "en", "uk" })
+            {
+                Lang.Save(lang);
+                var window = await MainWindowScene();
+                try
+                {
+                    foreach (var (w, h) in new[] { (1024, 640), (1440, 900), (2560, 1440) })
+                    {
+                        window.Width = w; window.Height = h;
+                        foreach (var (tab, page) in new[] { (2, "console"), (1, "table") })
+                        {
+                            window.tabs.SelectedIndex = tab;
+                            foreach (var (variant, theme) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+                            {
+                                Application.Current!.RequestedThemeVariant = variant;
+                                using var image = Capture(window);
+                                image.Save(Path.Combine(dir, $"{w}x{h}-{page}-{theme}-{lang}.png"));
+                            }
+                        }
+                    }
+                }
+                finally { window.Close(); }
+                // Empty states: no connections at all, then a connected database without tables.
+                var empty = new MainWindow { Width = 1024, Height = 640 };
+                empty.Show();
+                try
+                {
+                    Shoot(empty, dir, $"empty-{lang}");
+                    string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.db");
+                    using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={file};Pooling=False")) c.Open();
+                    var blank = empty.AddSession(new Profile(Guid.NewGuid(), "scratch", Engine.SQLite, "", 0, "", file, false));
+                    await empty.Connect(blank);
+                    await blank.WhenIdle;
+                    empty.current = blank;
+                    blank.Node.IsExpanded = true;
+                    empty.UpdateChrome();
+                    empty.logPanel.Open(null);
+                    Dispatcher.UIThread.RunJobs();
+                    Shoot(empty, dir, $"empty-database-{lang}");
+                    await empty.Disconnect(blank);
+                }
+                finally { empty.Close(); Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); }
+            }
+        }
+        finally { Lang.Save(language); Application.Current!.RequestedThemeVariant = ThemeVariant.Dark; }
+    }
+
+    /// Two connections (one expanded to a table's columns), an open table, a console with a result and the log open.
+    internal static async Task<MainWindow> MainWindowScene()
+    {
+        var window = new MainWindow { Width = 1440, Height = 900 };
+        window.Show();
+        var profile = MainWindowTests.FileDatabase("localhost") with { Color = ConnectionColor.Green };
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={profile.Database};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "CREATE TABLE customer_subscription_billing_history(id INTEGER PRIMARY KEY)";
+            cmd.ExecuteNonQuery();
+        }
+        var s = window.AddSession(profile);
+        window.AddSession(new Profile(Guid.NewGuid(), "prod-replica-eu-central-analytics", Engine.PostgreSQL, "10.0.4.12", 5432, "postgres", "crm", true,
+            Color: ConnectionColor.Red, Tier: DeploymentTier.Production));
+        await window.Connect(s);
+        window.current = s;
+        async Task Idle() { await s.WhenIdle; Dispatcher.UIThread.RunJobs(); await s.WhenIdle; }
+        await Idle();
+        var users = Descendants(s.Node).First(i => i.Tag is MainWindow.TableNode { Table.Table: "users" });
+        for (var parent = users.Parent as TreeViewItem; parent != null; parent = parent.Parent as TreeViewItem) parent.IsExpanded = true;
+        users.IsExpanded = true;
+        await Idle();
+        if (users.Items is [TreeViewItem { IsEnabled: false }]) await window.LoadStructure(s, users, new TableName("main", "users"));
+        users.IsExpanded = true;
+        await Idle();
+        await window.OpenTable(s, new TableName("main", "customer_subscription_billing_history"));
+        await Idle();
+        await window.OpenTable(s, new TableName("main", "users"));
+        await Idle();
+        var console = window.NewConsole(s, null, "SELECT id, name FROM users ORDER BY name;")!;
+        Dispatcher.UIThread.RunJobs();
+        console.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run"))
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 100 && console.ResultEditor == null; i++) { await Task.Delay(20); Dispatcher.UIThread.RunJobs(); }
+        await Idle();
+        await window.Run(s, "Drop tables: archive", (op, _) =>
+        {
+            op.Statement("DROP TABLE \"main\".\"archive\"", TimeSpan.FromMilliseconds(4), 0);
+            op.Statement("SELECT u.id, u.name, p.title FROM users u JOIN posts p ON p.id = u.id WHERE u.name LIKE 'A%' AND p.title IS NOT NULL ORDER BY u.name, p.title DESC LIMIT 500",
+                TimeSpan.FromMilliseconds(12), 2);
+            op.Add(LogKind.Success, Lang.T("Done"));
+            return Task.CompletedTask;
+        });
+        await window.Run(s, "SQL console", (op, _) => throw new InvalidOperationException("no such table: nope"));
+        window.logPanel.Open(null);
+        Dispatcher.UIThread.RunJobs();
+        window.logPanel.Refresh();
+        return window;
+    }
+
+    private static IEnumerable<TreeViewItem> Descendants(TreeViewItem item) =>
+        item.Items.OfType<TreeViewItem>().SelectMany(c => new[] { c }.Concat(Descendants(c)));
 
     [AvaloniaFact]
     public void Render_connection_dialog_with_ssh()
