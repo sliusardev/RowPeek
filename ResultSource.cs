@@ -24,7 +24,7 @@ internal static class ResultSource
                 code = ConsoleGuard.Scan(statement.Text, p.Engine).Code;
             }
             if (!Regex.IsMatch(code, @"^\s*SELECT\b", RegexOptions.IgnoreCase) ||
-                Regex.IsMatch(code, @"\b(JOIN|UNION|EXCEPT|INTERSECT)\b", RegexOptions.IgnoreCase)) return (null, unknown);
+                Regex.IsMatch(code, @"\b(JOIN|STRAIGHT_JOIN|UNION|EXCEPT|INTERSECT)\b", RegexOptions.IgnoreCase)) return (null, unknown);
             // Providers expose the base table, not which alias supplied each column.
             // Reject nested selects and comma joins, including parenthesized table lists.
             var from = Regex.Match(code, @"\bFROM\b", RegexOptions.IgnoreCase);
@@ -42,6 +42,8 @@ internal static class ResultSource
                 schema.Any(c => c.IsExpression == true || c.BaseTableName != name || Schema(c) != owner ||
                     string.IsNullOrEmpty(c.BaseColumnName))) return (null, unknown);
             if (p.IsReadOnly(owner)) return (null, Lang.T("{0} is read-only", owner));
+            if (p.Engine != Engine.SQLite && SchemaOps.IsProtected(p.Engine, owner))
+                return (null, Lang.T("{0} is a system schema", owner));
             var table = new TableName(owner, name);
             var columns = schema.Select(c => c.BaseColumnName!).ToArray();
             if (columns.Distinct().Count() != columns.Length) return (null, unknown);

@@ -631,7 +631,7 @@ internal sealed class ConsolePage : Grid
                 string sql = selected ? editor.SelectedText : editor.Text;
                 if (string.IsNullOrWhiteSpace(sql)) return;
                 SavedQuery? result;
-                if (!asNew && source != null && editor.Text != source.Sql &&
+                if (!asNew && !selected && source != null && editor.Text != source.Sql &&
                     saved.All().FirstOrDefault(q => q.Id == source.Id) is { } current && current.Sql == source.Sql)
                     result = saved.Save(current with { Sql = sql });
                 else

@@ -65,6 +65,13 @@ public class ConsolePageTests
         editor.Text = "SELECT 3";
         Save();
         Assert.Equal("SELECT 3", Assert.Single(store.All()).Sql);
+        // A selection never silently replaces the whole saved query: it asks first.
+        editor.Text = "SELECT 3; SELECT 4";
+        editor.Select(10, 8);
+        Save();
+        await ui.Idle();
+        Assert.Equal("SELECT 3", Assert.Single(store.All()).Sql);
+        Assert.Single(ui.Window.OwnedWindows.OfType<Window>()).Close();
     }
 
     [AvaloniaFact]

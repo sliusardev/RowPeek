@@ -486,6 +486,19 @@ public partial class EngineTests
             $"SELECT a.*, b.title FROM {t} a JOIN {t} b ON a.id=b.id", 0, 1, QueryOutcome.Succeeded), true));
         Assert.Null(ui.Failure);
         Assert.Null(page.ResultEditor);
+        if (s.MySql)
+        {
+            // STRAIGHT_JOIN is a join too: the title shown next to id 1 belongs to row 2.
+            await page.UseHistory(new(new(DateTimeOffset.Now, s.Profile.Id, s.Profile.Name, null,
+                $"SELECT a.id, b.title FROM {t} a STRAIGHT_JOIN {t} b ON b.id=a.id", 0, 1, QueryOutcome.Succeeded), true));
+            Assert.Null(ui.Failure);
+            Assert.Null(page.ResultEditor);
+            // System tables have keys, but editing mysql.user from a result grid is never intended.
+            await page.UseHistory(new(new(DateTimeOffset.Now, s.Profile.Id, s.Profile.Name, null,
+                "SELECT Host, User FROM mysql.user", 0, 1, QueryOutcome.Succeeded), true));
+            Assert.Null(ui.Failure);
+            Assert.Null(page.ResultEditor);
+        }
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
