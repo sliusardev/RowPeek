@@ -31,6 +31,19 @@ public class ServerOpsTests
         owner.Close();
     }
 
+    [AvaloniaFact]
+    public async Task Refreshing_sessions_does_not_fill_the_operation_log()
+    {
+        // Auto refresh every 2 s would otherwise push every other operation out of the capped log.
+        using var sqlite = new Sqlite();
+        var owner = new MainWindow();
+        var server = owner.AddSession(sqlite.Profile with { Id = Guid.NewGuid(), Engine = Engine.MySQL });
+        var page = new SessionsPage(owner, server);
+        for (int i = 0; i < 3; i++) await page.Refresh();
+        Assert.Empty(owner.log.Operations);
+        owner.Close();
+    }
+
     [Theory, InlineData(true), InlineData(false)]
     public void Quotes_accounts_and_masks_secrets(bool mysql)
     {
@@ -74,6 +87,8 @@ public partial class EngineTests
         var sleep = cmd.ExecuteScalarAsync();
         for (int i = 0; i < 40 && !(await ops.Sessions(db, default)).Any(x => x.Id == id && x.Query == cmd.CommandText); i++)
             await Task.Delay(50);
+        // The page stops sessions over a side connection, so the session's own connection is named explicitly.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ops.Stop(db, id, false, default, protectedId: id));
         await ops.Stop(db, id, false, default);
         await Assert.ThrowsAnyAsync<DbException>(() => sleep.WaitAsync(TimeSpan.FromSeconds(5)));
         cmd.CommandText = "SELECT 1";

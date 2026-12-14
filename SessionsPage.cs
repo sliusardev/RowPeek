@@ -159,7 +159,8 @@ internal sealed class SessionsPage : ServerPage
         grid.SelectedItem = shown.FirstOrDefault(r => r.Id == id);
     }
 
-    public override Task Refresh() => Owner.Run(Session, Title, async (_, token) =>
+    // Work, not Run: auto refresh would otherwise evict the rest of the capped operation log.
+    public override Task Refresh() => Owner.Work(Session, async token =>
         Display(await Ops.Sessions(Db, token)));
 
     async Task Stop(ServerSession row, bool kill)
@@ -168,9 +169,9 @@ internal sealed class SessionsPage : ServerPage
         string message = kill ? Lang.T("Close session {0} ({1})? Its open transaction is rolled back.", row.Id, row.User)
             : Lang.T("Cancel the query of session {0} ({1})?", row.Id, row.User);
         if (row.Self || !await Dialogs.Confirm(Owner, Lang.T(key), message, key, true)) return;
-        await Owner.Run(Session, $"{Lang.T(key)} {row.Id}", async (_, token) => {
-            await Ops.Stop(Db, row.Id, kill, token);
-            Display(await Ops.Sessions(Db, token));
-        });
+        // A side connection: the session's own queue may be stuck behind the very query being cancelled.
+        long? own = rows.FirstOrDefault(r => r.Self)?.Id;
+        await Owner.RunJob(Session, $"{Lang.T(key)} {row.Id}", (_, db, token) => Ops.Stop(db, row.Id, kill, token, own));
+        await Refresh();
     }
 }

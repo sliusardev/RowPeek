@@ -64,11 +64,12 @@ internal sealed class ServerOps(Profile p)
 
     static string S(DbDataReader r, int i) => r[i].ToString() ?? "";
 
-    public async Task Stop(DbConnection db, long id, bool kill, CancellationToken token)
+    /// <paramref name="protectedId"/>: the session's own connection when <paramref name="db"/> is a side connection.
+    public async Task Stop(DbConnection db, long id, bool kill, CancellationToken token, long? protectedId = null)
     {
         using var cmd = db.CreateCommand();
         cmd.CommandText = My ? "SELECT CONNECTION_ID()" : "SELECT pg_backend_pid()";
-        if (id <= 0 || id == Convert.ToInt64(await cmd.ExecuteScalarAsync(token)))
+        if (id <= 0 || id == protectedId || id == Convert.ToInt64(await cmd.ExecuteScalarAsync(token)))
             throw new InvalidOperationException(Lang.T("Cannot stop this connection."));
         if (My)
         {
