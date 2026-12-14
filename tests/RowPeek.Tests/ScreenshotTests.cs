@@ -154,6 +154,19 @@ public class ScreenshotTests
         ((DataPage)window.tabs.SelectedContent!).undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         var table = (DataPage)window.tabs.SelectedContent!;
         await table.ShowStructure();
+        window.Width = 1400;
+        using (Capture(window))
+        {
+            var bars = table.Structure!.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
+                .Where(b => b.IsVisible && b.Orientation == Avalonia.Layout.Orientation.Horizontal && b.Bounds.Height > 0).ToList();
+            Assert.True(bars.Count >= 2);
+            foreach (var bar in bars)
+            {
+                var viewer = bar.FindAncestorOfType<ScrollViewer>()!;
+                var content = (Control)viewer.Content!;
+                Assert.True(content.TranslatePoint(new Point(0, content.Bounds.Height), bar)!.Value.Y <= 0);
+            }
+        }
         table.Structure!.AddColumn("manager_id");
         table.Structure.AddIndex(new("users_name", KeyKind.Index, ["name ASC"]));
         table.Structure.AddForeign(new("users_manager", KeyKind.Foreign, ["manager_id"], table.Table, ["id"]) { Delete = "SET NULL" });
@@ -163,6 +176,7 @@ public class ScreenshotTests
             Capture(window).Save(Path.Combine(dir, $"structure-{suffix}.png"));
         }
         table.Structure.Revert();
+        window.Width = 1600;
         await table.ShowData();
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         table.builder.IsVisible = true;

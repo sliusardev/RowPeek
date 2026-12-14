@@ -290,7 +290,7 @@ internal sealed class StructurePage : DockPanel
         body.Children.Add(new ScrollViewer
         {
             Content = list,
-            Padding = new Thickness(0, 0, 0, 8),
+            AllowAutoHide = false,
             MaxHeight = title == "Columns" ? 300 : 175,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
         });
