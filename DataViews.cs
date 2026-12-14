@@ -181,6 +181,7 @@ internal sealed class ConsolePage : Grid
     internal Action ClearEditableResult { get; }
     internal bool HasChanges => ResultEditor is { } page && (page.HasChanges || page.value.Changed);
     internal Func<Task<bool>> ConfirmDiscard { get; set; }
+    internal readonly PlanView Plan = new() { IsVisible = false };
     private Profile profile;
     internal Action<Profile> UpdateProfile { get; }
     private readonly DbConnection db;
@@ -216,6 +217,11 @@ internal sealed class ConsolePage : Grid
         execute.Classes.Add("run");
         var executeAll = ButtonIcons.Tool("Run all (Ctrl+Shift+Enter)", ButtonIcons.RunAll);
         executeAll.Classes.Add("runAll");
+        var explain = ButtonIcons.Tool("Explain (Ctrl+Shift+E)", "M3,2 H9 V8 H3 Z M6,8 V19 H13 M6,12 H13 M13,9 H21 V15 H13 Z M13,17 H21 V22 H13 Z");
+        explain.Classes.Add("explain");
+        var estimate = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Explain") };
+        var analyzeItem = new MenuItem { [!MenuItem.HeaderProperty] = Lang.Label("Explain analyze"), IsEnabled = profile.Engine != Engine.SQLite };
+        explain.ContextMenu = new ContextMenu { Items = { estimate, analyzeItem } };
         var format = ButtonIcons.Tool("Format SQL (Ctrl+Alt+L)", ButtonIcons.Format);
         format.Classes.Add("format");
         saved ??= SavedQueries.Default;
@@ -261,7 +267,7 @@ internal sealed class ConsolePage : Grid
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { completionStatus } };
         DockPanel.SetDock(right, Dock.Right);
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { execute, executeAll, format, showHistory, saveQuery, browse, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
+            Children = { execute, executeAll, explain, format, showHistory, saveQuery, browse, export, showValue, ButtonIcons.Separator(), target, lockedBadge } };
         if (ConnectionColors.TierBadge(profile.Tier) is { } badge) left.Children.Add(badge);
         Children.Add(new Border { Classes = { "toolbar" }, Child = new DockPanel { Children = { right, left } } });
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
@@ -306,8 +312,21 @@ internal sealed class ConsolePage : Grid
         var readOnly = new DockPanel { Children = { reason, resultArea } };
         var host = new ContentControl { Content = readOnly, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch };
-        SetRow(host, 3);
-        Children.Add(host);
+        var resultTab = new ToggleButton { [!ToggleButton.ContentProperty] = Lang.Label("Result"), IsChecked = true };
+        var planTab = new ToggleButton { [!ToggleButton.ContentProperty] = Lang.Label("Plan") };
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, IsVisible = false, Children = { resultTab, planTab } };
+        DockPanel.SetDock(tabs, Dock.Top);
+        var output = new DockPanel { Children = { tabs, new Grid { Children = { host, Plan } } } };
+        SetRow(output, 3);
+        Children.Add(output);
+        void SelectPlan(bool selected)
+        {
+            tabs.IsVisible = true;
+            resultTab.IsChecked = host.IsVisible = !selected;
+            planTab.IsChecked = Plan.IsVisible = selected;
+        }
+        resultTab.Click += (_, _) => SelectPlan(false);
+        planTab.Click += (_, _) => SelectPlan(true);
         ClearEditableResult = () =>
         {
             ResultEditor = null;
@@ -426,7 +445,7 @@ internal sealed class ConsolePage : Grid
             missingTarget = null;
             message.Text = "";
         };
-        Task Execute(bool all = false) => work(async stop =>
+        Task Execute(bool all = false, bool? analyze = null) => work(async stop =>
         {
             if (missingTarget != null) { WarnMissingTarget(missingTarget); return; }
             string sql;
@@ -457,28 +476,39 @@ internal sealed class ConsolePage : Grid
             var clock = System.Diagnostics.Stopwatch.StartNew();
             void Remember(QueryOutcome outcome, long? rows, string? error = null)
             {
-                if (!profile.NoHistory) history?.Add(new QueryRecord(started, profile.Id, profile.Name, at, sql, clock.ElapsedMilliseconds, rows, outcome, error));
+                if (analyze == null && !profile.NoHistory) history?.Add(new QueryRecord(started, profile.Id, profile.Name, at, sql, clock.ElapsedMilliseconds, rows, outcome, error));
             }
-            if (SafeModeGate.Check(profile, sql, at) is { } request && !await ConfirmRun(request))
+            if (analyze != false && SafeModeGate.Check(profile, sql, at) is { } request && !await ConfirmRun(request))
             {
                 string reason = Lang.T("Not confirmed (safe mode).");
                 Remember(QueryOutcome.Cancelled, null, reason);
                 message.Text = reason;
                 return;
             }
-            if (HasChanges && !await ConfirmDiscard()) return;
-            var op = log?.Start(Lang.T("SQL console"), profile.Name);
+            if (analyze == null && HasChanges && !await ConfirmDiscard()) return;
+            var op = log?.Start(analyze == null ? Lang.T("SQL console") : Lang.T("Explain"), profile.Name);
             // The connection's query timeout stops a run the same way the Stop button does.
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
             if (profile.QueryTimeout > 0) limit.CancelAfter(TimeSpan.FromSeconds(profile.QueryTimeout));
             var token = limit.Token;
             try
             {
-                if (profile.ReadOnly && Profile.SwitchesReadOnly(sql))
+                if (analyze != null) sql = await QueryPlan.Single(sql, profile.Engine, token);
+                if (analyze != false && profile.ReadOnly && Profile.SwitchesReadOnly(sql))
                     throw new InvalidOperationException(Lang.T("This connection is read-only; SQL that switches it to read write is not run."));
-                if (await ConsoleGuard.ReadOnlyTarget(profile, sql, Database, token) is { } locked)
+                if (analyze != false && await ConsoleGuard.ReadOnlyTarget(profile, sql, at, token) is { } locked)
                     throw new InvalidOperationException(Lang.T("{0} is marked read-only in RowPeek, so SQL that changes it is not run: {1}",
                         locked.Schema, LogOperation.OneLine(locked.Statement, 200)));
+                if (analyze == true && ConsoleGuard.Changes(sql, profile.Engine))
+                {
+                    if (profile.ReadOnly) throw new InvalidOperationException(Lang.T("This connection is read-only."));
+                    if (TopLevel.GetTopLevel(this) is not Window owner || !await Dialogs.Confirm(owner, Lang.T("Explain analyze"),
+                        Lang.T("EXPLAIN ANALYZE runs the statement. Its changes are rolled back."), "Explain analyze", true))
+                    {
+                        op?.Finish(OperationState.Cancelled, Lang.T("Cancelled"));
+                        return;
+                    }
+                }
                 if (profile.ReadOnlyReset is { } reset)
                 {
                     using var again = db.CreateCommand();
@@ -487,11 +517,22 @@ internal sealed class ConsolePage : Grid
                     try { await again.ExecuteNonQueryAsync(token); }
                     catch (Npgsql.PostgresException ex) when (ex.SqlState == "25P02") { }
                 }
-                if (Database is { } chosen)
+                if (at is { } chosen)
                 {
                     using var use = db.CreateCommand();
                     use.CommandText = UseStatement(profile, chosen);
                     await use.ExecuteNonQueryAsync(token);
+                }
+                if (analyze is bool run)
+                {
+                    var plan = await DbWork.Run(db, () => QueryPlan.Explain(db, profile, sql, run, token), token);
+                    token.ThrowIfCancellationRequested();
+                    Plan.Show(plan.Root, plan.Text, run);
+                    SelectPlan(true);
+                    message.Bind(TextBlock.TextProperty, Lang.Label("Plan"));
+                    op?.Statement(sql, clock.Elapsed, null);
+                    op?.Finish(OperationState.Succeeded, Lang.T("Plan"));
+                    return;
                 }
                 using var cmd = db.CreateCommand();
                 cmd.CommandText = single ? sql : await CommandText(profile, sql, token);
@@ -528,6 +569,9 @@ internal sealed class ConsolePage : Grid
             }
         });
         execute.Click += async (_, _) => await Execute();
+        explain.Click += async (_, _) => await Execute(analyze: false);
+        estimate.Click += async (_, _) => await Execute(analyze: false);
+        analyzeItem.Click += async (_, _) => await Execute(analyze: true);
         executeAll.Click += async (_, _) => await Execute(all: true);
         // A run from the history goes to the end of the console, selected, so Run executes just it; the console's
         // own text stays (Ctrl+Z takes the insert back). The run's database is picked again on the same connection.
@@ -628,6 +672,8 @@ internal sealed class ConsolePage : Grid
             if (e.Key == Key.S && e.KeyModifiers == KeyModifiers.Control && HasChanges)
             { e.Handled = true; await ResultEditor!.Submit(); return; }
             if (ResultEditor?.value.IsKeyboardFocusWithin == true) return;
+            if (e.Key == Key.E && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+            { e.Handled = true; await Execute(analyze: false); return; }
             if (e.Key == Key.L && (e.KeyModifiers is (KeyModifiers.Control | KeyModifiers.Alt) or (KeyModifiers.Meta | KeyModifiers.Alt)))
             { e.Handled = true; FormatSql(); return; }
             if (e.Key == Key.Enter && (e.KeyModifiers & ~KeyModifiers.Shift) is KeyModifiers.Control or KeyModifiers.Meta)

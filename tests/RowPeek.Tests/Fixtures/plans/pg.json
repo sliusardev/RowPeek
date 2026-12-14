@@ -1,0 +1,1 @@
+[{"Plan":{"Node Type":"Hash Join","Total Cost":120,"Hash Cond":"(orders.id = items.id)","Plans":[{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":90,"Plan Rows":2000,"Actual Rows":200,"Actual Total Time":2,"Actual Loops":1},{"Node Type":"Hash","Plans":[{"Node Type":"Index Scan","Index Name":"items_pk","Relation Name":"items","Total Cost":10}]}]}}]

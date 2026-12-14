@@ -441,6 +441,24 @@ public partial class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Explain_and_analyze_leave_data_unchanged(string engine)
+    {
+        using var s = new Server(engine);
+        string t = s.Table("items");
+        s.Exec($"CREATE TABLE {t}(id INT PRIMARY KEY, n INT)");
+        s.Exec($"INSERT INTO {t} VALUES(1,2)");
+        foreach (string column in new[] { "id", "n" })
+            foreach (bool analyze in new[] { false, true })
+            {
+                var plan = await QueryPlan.Explain(s.Db, s.Profile, $"SELECT * FROM {t} WHERE {column}=1", analyze, default);
+                Assert.NotEmpty(plan.Text);
+            }
+        string update = engine == "mysql" ? $"UPDATE {t} a JOIN {t} b ON a.id=b.id SET a.n=9" : $"UPDATE {t} SET n=9";
+        await QueryPlan.Explain(s.Db, s.Profile, update, true, default);
+        Assert.Equal("2", s.Scalar($"SELECT n FROM {t}"));
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Console_updates_base_columns_by_key(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();

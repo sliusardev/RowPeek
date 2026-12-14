@@ -1,0 +1,1 @@
+{"query_block":{"cost_info":{"query_cost":"25"},"nested_loop":[{"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":40}},{"table":{"table_name":"items","access_type":"ref","key":"idx"}}]}}

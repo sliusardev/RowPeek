@@ -268,6 +268,14 @@ public class ScreenshotTests
                 page.ResultEditor!.Rows()[0][2].Set("Updated");
                 await ui.Idle();
                 Capture(ui.Window).Save(Path.Combine(dir, $"editable-{name}.png"));
+                ui.Window.Width = 1200;
+                await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("explain")));
+                page.Plan.Show(QueryPlan.FromPostgresJson(QueryPlanTests.Fixture("pg.json")), "plan", true);
+                await ui.Idle();
+                Capture(ui.Window).Save(Path.Combine(dir, $"plan-{name}.png"));
+                await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == Lang.T("Result")));
+                ui.Window.Width = 900;
+                await ui.Idle();
             }
         }
         finally { Application.Current.RequestedThemeVariant = theme; }

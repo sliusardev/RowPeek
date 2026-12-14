@@ -10,6 +10,33 @@ namespace RowPeek.Tests;
 public class ConsolePageTests
 {
     [AvaloniaFact]
+    public async Task Explain_uses_caret_then_selection()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var log = new OperationLog();
+        var history = QueryHistoryTests.Fresh();
+        var page = new ConsolePage(db.Profile, db.Db, null, ui.Work, log, history: history,
+            text: "SELECT * FROM stock; SELECT * FROM stock WHERE site=1");
+        ui.Window.Content = page;
+        await ui.Idle();
+        var editor = page.GetVisualDescendants().OfType<TextEditor>().First();
+        var button = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("explain"));
+        editor.CaretOffset = 4;
+        await ui.Click(button);
+        Assert.Contains("SCAN stock", page.Plan.Text);
+        editor.Select(21, editor.Text.Length - 21);
+        await ui.Click(button);
+        Assert.Contains("SEARCH stock USING INDEX", page.Plan.Text);
+        Assert.Empty(history.Load());
+        Assert.All(log.Operations, op => Assert.Equal(Lang.T("Explain"), op.Title));
+        Assert.False(((MenuItem)button.ContextMenu!.Items[1]!).IsEnabled);
+        Assert.True(page.Plan.IsVisible);
+        await ui.Click(page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("run")));
+        Assert.True(page.Plan.IsVisible);
+        Assert.Null(ui.Failure);
+    }
+
+    [AvaloniaFact]
     public async Task Saved_selection_inserts_and_opened_query_updates_in_place()
     {
         using var db = new Sqlite(); using var ui = new Ui();
