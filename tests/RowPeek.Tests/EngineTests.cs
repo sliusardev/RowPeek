@@ -25,6 +25,19 @@ public sealed class EngineTheoryAttribute : TheoryAttribute
 public class EngineTests
 {
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Copied_url_reconnects_with_session_password(string engine)
+    {
+        using var server = new Server(engine);
+        var d = new ProfileDialog(null);
+        d.ApplyUrl(ConnectionUrl.Format(server.Profile));
+        var profile = d.Read(false)!;
+        profile.Password = server.Profile.Password;
+        using var db = profile.CreateConnection();
+        await profile.Open(db, default);
+        d.Close();
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Split_console_keeps_table_visible(string engine)
     {
         using var server = new Server(engine);

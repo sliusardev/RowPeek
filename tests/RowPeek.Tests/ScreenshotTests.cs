@@ -434,6 +434,9 @@ public class ScreenshotTests
         var sqlite = new Profile(Guid.NewGuid(), "notes", Engine.SQLite, "", 0, "", @"D:\data\notes.sqlite", false);
         var ssh = mysql with { Name = "shop-production", Color = ConnectionColor.Red, Ssh = new SshSettings("bastion.example.com", 22, "deploy", null, "SHA256:q3vX0d1mZp7c4Yk2Hn8sW5tR6uJ9aB0eF1gL2iO3pQ4") };
         Shoot(new ProfileDialog(null), dir, "profile-new");
+        var fromUrl = new ProfileDialog(null);
+        fromUrl.ApplyUrl("postgres://demo@primary,backup/shop?sslmode=require");
+        Shoot(fromUrl, dir, "profile-url");
         Shoot(new ProfileDialog(mysql), dir, "profile-mysql");
         Shoot(new ProfileDialog(sqlite with { Tier = DeploymentTier.Production }), dir, "profile-production");
         var production = mysql with { Tier = DeploymentTier.Production };

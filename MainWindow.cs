@@ -460,6 +460,11 @@ internal sealed partial class MainWindow : Window
         Add("Export database…", () => ExportTables(s, [], null, true), open && idle);
         menu.Items.Add(new Separator());
         Add("Connection settings…", () => Edit(s), idle);
+        Add("Copy as URL", async () =>
+        {
+            await CopyText(ConnectionUrl.Format(s.Profile));
+            if (s.Profile.Ssh != null) Warn(s, Lang.T("Copied. The SSH tunnel is not part of the URL."));
+        });
         Add("Delete profile", () => Delete(s), idle);
         return menu;
     }

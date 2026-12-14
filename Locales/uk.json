@@ -1,4 +1,13 @@
 {
+  "Check the connection URL.": "Перевірте URL підключення.",
+  "URL": "URL",
+  "Fill fields": "Заповнити поля",
+  "Not a connection URL: unknown scheme „{0}“.": "Це не URL підключення: невідома схема «{0}».",
+  "The port must be a number from 1 to 65535.": "Порт має бути числом від 1 до 65535.",
+  "Only the first host is used.": "Використано лише перший хост.",
+  "Ignored: {0}": "Пропущено: {0}",
+  "Copy as URL": "Копіювати як URL",
+  "Copied. The SSH tunnel is not part of the URL.": "Скопійовано. SSH-тунель не входить в URL.",
   "Damaged saved queries moved to {0}": "Пошкоджений файл запитів переміщено до {0}",
   "A query with this name already exists.": "Запит із такою назвою вже існує.",
   "Delete „{0}“?": "Видалити «{0}»?",

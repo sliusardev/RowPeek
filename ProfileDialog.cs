@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Input.Platform;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
@@ -12,6 +13,8 @@ internal sealed class ProfileDialog : Window
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..])
         : path;
 
+    internal Action<string> ApplyUrl { get; }
+    internal readonly TextBox url, host;
     internal readonly CheckBox readOnly, noHistory;
     internal readonly ComboBox color;
     internal readonly CheckBox useSsh, savePassword, saveSshPassword;
@@ -55,13 +58,22 @@ internal sealed class ProfileDialog : Window
         };
         CheckBox Option(string text, bool value) => new() { Content = text, IsChecked = value, Padding = new Thickness(8, 0, 0, 0), MinHeight = 22 };
 
+        url = new TextBox { Watermark = "postgres://user:password@host:5432/database", PasswordChar = '●' };
+        var fill = new Button { Content = Lang.T("Fill fields"), Margin = new Thickness(6, 0, 0, 0) };
+        DockPanel.SetDock(fill, Dock.Right);
+        var notice = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 12, IsVisible = false };
+        body.Children.Add(new StackPanel
+        {
+            Spacing = 4,
+            Children = { Dialogs.Labeled(Lang.T("URL"), new DockPanel { Children = { fill, url } }), notice }
+        });
         var name = Input(original?.Name ?? "");
         var engine = new ComboBox { ItemsSource = Enum.GetValues<Engine>(), SelectedItem = original?.Engine ?? Engine.MySQL, HorizontalAlignment = HorizontalAlignment.Stretch };
         body.Children.Add(Pair(Dialogs.Labeled(Lang.T("Connection name"), name), Dialogs.Labeled(Lang.T("Database engine"), engine), 150));
 
         var network = new StackPanel { Spacing = 14 };
         body.Children.Add(network);
-        var host = Input(original?.Host ?? "127.0.0.1");
+        host = Input(original?.Host ?? "127.0.0.1");
         var port = Input((original?.Port ?? 3306).ToString());
         network.Children.Add(Pair(Dialogs.Labeled(Lang.T("Host"), host), Dialogs.Labeled(Lang.T("Port"), port), 96));
         // "Remember" sits under each password: passwords live in the operating system's store, never in RowPeek's own
@@ -171,10 +183,11 @@ internal sealed class ProfileDialog : Window
             network.IsVisible = !local.IsVisible;
         }
         ShowFields();
+        bool filling = false;
         engine.SelectionChanged += (_, _) =>
         {
             ShowFields();
-            if (!network.IsVisible) return;
+            if (filling || !network.IsVisible) return;
             bool mysql = Equals(engine.SelectedItem, Engine.MySQL);
             port.Text = mysql ? "3306" : "5432";
             user.Text = mysql ? "root" : "postgres";
@@ -279,6 +292,70 @@ internal sealed class ProfileDialog : Window
         CheckParameters();
         parameters.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) CheckParameters(); };
         engine.SelectionChanged += (_, _) => CheckParameters();
+
+        void FillUrl(string text)
+        {
+            filling = true;
+            try
+            {
+                var p = ConnectionUrl.Parse(text);
+                engine.SelectedItem = p.Engine;
+                if (p.Engine == Engine.SQLite) file.Text = p.Database;
+                else
+                {
+                    host.Text = p.Host;
+                    port.Text = p.Port.ToString();
+                    if (p.User.Length > 0) user.Text = p.User;
+                    if (p.Password.Length > 0) password.Text = p.Password;
+                    if (p.Database.Length > 0) database.Text = p.Database;
+                    if (p.HasTls)
+                    {
+                        remote.IsChecked = p.Tls;
+                        verify.IsChecked = p.VerifyServer;
+                    }
+                    if (p.ConnectTimeout is int seconds) connectTimeout.Text = seconds.ToString();
+                }
+                if (p.Parameters.Count > 0) parameters.Text = DriverParameters.Format(p.Parameters);
+                if (p.Parameters.Count > 0 || p.ConnectTimeout != null)
+                {
+                    advanced.IsVisible = true;
+                    AdvancedLabel();
+                }
+                url.Text = "";
+                notice.Text = string.Join("\n", p.Warnings);
+                notice.Res(TextBlock.ForegroundProperty, "Text.Warning");
+                notice.IsVisible = p.Warnings.Count > 0;
+            }
+            catch (FormatException ex)
+            {
+                notice.Text = ex.Message;
+                notice.Res(TextBlock.ForegroundProperty, "Text.Error");
+                notice.IsVisible = true;
+            }
+            finally { filling = false; }
+        }
+        fill.Click += (_, _) => FillUrl(url.Text ?? "");
+        url.KeyDown += (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Enter) return;
+            e.Handled = true;
+            FillUrl(url.Text ?? "");
+        };
+        ApplyUrl = FillUrl;
+        foreach (var field in new[] { url, host })
+            field.PastingFromClipboard += async (_, e) =>
+            {
+                if (Clipboard is not { } clipboard) return;
+                e.Handled = true;
+                if (await clipboard.TryGetTextAsync() is not { } text) return;
+                if (field == host && !ConnectionUrl.LooksLikeUrl(text.Trim()))
+                {
+                    host.SelectedText = text;
+                    return;
+                }
+                url.Text = text;
+                FillUrl(text);
+            };
 
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
         void Feedback(string text, string tone) { error.Text = text; error.IsVisible = true; error.Res(TextBlock.ForegroundProperty, tone); }
