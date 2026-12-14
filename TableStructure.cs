@@ -32,6 +32,7 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
 {
     public string[] SchemaSql { get; init; } = [];
     public string[] Checks { get; init; } = [];
+    public string[] CheckNames { get; init; } = [];
     public string[] Triggers { get; init; } = [];
     public string? Source { get; init; }
     public string Storage { get; init; } = "InnoDB";
@@ -131,11 +132,11 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
         List<object?[]> checks = [];
         if (maria || !db.ServerVersion.StartsWith("5.", StringComparison.Ordinal))
             checks = await DumpStructure.Rows(db, """
-            SELECT c.CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS c
+            SELECT c.CHECK_CLAUSE, c.CONSTRAINT_NAME FROM information_schema.CHECK_CONSTRAINTS c
             JOIN information_schema.TABLE_CONSTRAINTS t ON t.CONSTRAINT_SCHEMA=c.CONSTRAINT_SCHEMA AND t.CONSTRAINT_NAME=c.CONSTRAINT_NAME
             WHERE t.TABLE_SCHEMA=@v0 AND t.TABLE_NAME=@v1 AND t.CONSTRAINT_TYPE='CHECK'
             """, token, t.Schema, t.Table);
-        return new TableStructure(columns, keys, fks, indexes) { Checks = checks.Select(r => Text(r[0])).ToArray() };
+        return new TableStructure(columns, keys, fks, indexes) { Checks = checks.Select(r => Text(r[0])).ToArray(), CheckNames = checks.Select(r => Text(r[1])).ToArray() };
     }
 
     private static async Task<TableStructure> Postgres(DbConnection db, TableName t, CancellationToken token)
@@ -157,6 +158,7 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
         var keys = new List<KeyInfo>();
         var fks = new List<KeyInfo>();
         var checks = new List<string>();
+        var checkNames = new List<string>();
         static string Rule(object? code) => Text(code) switch
         {
             "c" => "CASCADE",
@@ -179,7 +181,7 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
             """, token, t.Schema, t.Table))
         {
             string kind = Text(r[1]);
-            if (kind == "c") checks.Add(Text(r[8]));
+            if (kind == "c") { checks.Add(Text(r[8])); checkNames.Add(Text(r[0])); }
             else if (kind == "f") fks.Add(new KeyInfo(Text(r[0]), KeyKind.Foreign, List(r[2]), new TableName(Text(r[3]), Text(r[4])), List(r[5])) { Update = Rule(r[6]), Delete = Rule(r[7]) });
             else keys.Add(new KeyInfo(Text(r[0]), kind == "p" ? KeyKind.Primary : KeyKind.Unique, List(r[2])));
         }
@@ -192,7 +194,7 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
             """, token, t.Schema, t.Table))
             .Select(r => new KeyInfo(Text(r[0]), Flag(r[1]) ? KeyKind.UniqueIndex : KeyKind.Index, List(r[2])) { Method = Text(r[3]), Where = Text(r[4]) })
             .ToList();
-        return new TableStructure(columns, keys, fks, indexes) { Checks = checks.ToArray() };
+        return new TableStructure(columns, keys, fks, indexes) { Checks = checks.ToArray(), CheckNames = checkNames.ToArray() };
     }
 
     /// The short names DataGrip and psql users read: varchar(10), timestamptz, …

@@ -76,14 +76,14 @@ internal sealed partial class TableDdl(Profile p, TableName table)
     }
 
     private string Names(IEnumerable<string> names) => "(" + string.Join(", ", names.Select(Q)) + ")";
-    private string Foreign(KeyInfo k)
+    internal string Foreign(KeyInfo k)
     {
         if (k.Target == null || k.TargetColumns?.Count != k.Columns.Count || !Rules.Contains(k.Update) || !Rules.Contains(k.Delete)) throw Invalid();
         string target = Lite ? Q(k.Target.Table) : Qualified(k.Target);
         return $"CONSTRAINT {Q(k.Name)} FOREIGN KEY {Names(k.Columns)} REFERENCES {target} {Names(k.TargetColumns)} ON UPDATE {k.Update} ON DELETE {k.Delete}";
     }
 
-    private string Index(KeyInfo k, bool alter, TableStructure model)
+    internal string Index(KeyInfo k, bool alter, TableStructure model)
     {
         string Column(string name)
         {
@@ -99,7 +99,7 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         string name = Lite ? Q(table.Schema) + "." + Q(k.Name) : Q(k.Name);
         string on = alter ? "" : " ON " + (Lite ? Q(table.Table) : Target);
         string where = k.Where == "" ? "" : " WHERE " + TableSql.Predicate(p, Fragment(k.Where), model.Columns.Select(c => c.Name).ToArray(), Literal);
-        return (alter ? "ADD " : "CREATE ") + kind + "INDEX " + name + on + method +
+        return (alter ? "ADD " : "CREATE ") + kind + "INDEX " + name + (My ? method + on : on + method) +
             " (" + string.Join(", ", k.Columns.Select(Column)) + ")" + where;
     }
 

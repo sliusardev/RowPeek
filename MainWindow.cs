@@ -461,6 +461,7 @@ internal sealed partial class MainWindow : Window
             if (!writable) ToolTip.SetTip(create, Lang.T("{0} is read-only.", n.Schema));
             Add("Search in this database", () => { SearchIn(n); return Task.CompletedTask; }, true);
             Add("Generate DDL to console", () => GenerateDdl(s, [], n.Schema), open && idle);
+            Add("Compare with…", () => CompareSchemas(s, n.Schema), open && idle);
             Add("Copy name", () => CopyText(n.Schema), true);
             menu.Items.Add(new Separator());
             Add(NewSchemaKey(s), () => CreateSchema(s), open && idle && !s.Profile.ReadOnly);

@@ -81,7 +81,7 @@ internal static class SchemaObjects
 
     private static string Name(Profile p, SchemaObject o) => SchemaOps.Name(p, new(o.Schema, o.Name));
 
-    public static async Task<string> Ddl(DbConnection db, Profile p, SchemaObject o, CancellationToken token)
+    public static async Task<string> Ddl(DbConnection db, Profile p, SchemaObject o, CancellationToken token, bool metadataOnly = false)
     {
         string type = Keyword(o.Kind), name = Name(p, o);
         if (p.Engine == Engine.SQLite)
@@ -96,11 +96,11 @@ internal static class SchemaObjects
         if (o.Kind == "sequences")
         {
             var seq = (await Rows(db, $"""
-                SELECT {SequenceColumns}
+                SELECT {(metadataOnly ? SequenceDefinition : SequenceColumns)}
                 FROM pg_class s JOIN pg_namespace sn ON sn.oid = s.relnamespace JOIN pg_sequence q ON q.seqrelid = s.oid
                 WHERE sn.nspname = @v0 AND s.relname = @v1
                 """, token, o.Schema, o.Name)).Single();
-            return $"CREATE SEQUENCE {name} AS {seq[2]} {seq[3]};" + (seq[5] == null ? "" : $"\n-- last_value = {seq[5]}");
+            return $"CREATE SEQUENCE {name} AS {seq[2]} {seq[3]};" + (metadataOnly || seq[5] == null ? "" : $"\n-- last_value = {seq[5]}");
         }
         var src = Catalog(p, o.Schema, o.Kind)!;
         if (o.Aggregate)

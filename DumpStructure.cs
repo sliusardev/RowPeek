@@ -104,10 +104,12 @@ internal static partial class DumpStructure
     private sealed record PgSequence(string Schema, string Name, string Type, string Options, bool Readable, string? Last);
 
     /// Options of a sequence as CREATE SEQUENCE / identity clauses, and its last value (NULL: never used, or not readable).
-    internal const string SequenceColumns = """
+    internal const string SequenceDefinition = """
         sn.nspname, s.relname, format_type(q.seqtypid, NULL),
         'START WITH ' || q.seqstart || ' INCREMENT BY ' || q.seqincrement || ' MINVALUE ' || q.seqmin || ' MAXVALUE ' || q.seqmax
-          || ' CACHE ' || q.seqcache || CASE WHEN q.seqcycle THEN ' CYCLE' ELSE ' NO CYCLE' END,
+          || ' CACHE ' || q.seqcache || CASE WHEN q.seqcycle THEN ' CYCLE' ELSE ' NO CYCLE' END
+        """;
+    internal const string SequenceColumns = SequenceDefinition + ", " + """
         has_sequence_privilege(s.oid, 'SELECT,USAGE'),
         CASE WHEN has_sequence_privilege(s.oid, 'SELECT,USAGE') THEN pg_sequence_last_value(s.oid)::text END
         """;

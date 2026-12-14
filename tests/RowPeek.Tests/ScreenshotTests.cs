@@ -28,6 +28,14 @@ public class ScreenshotTests
             foreach (var (variant, theme) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
             {
                 Application.Current.RequestedThemeVariant = variant;
+                host.Height = 740;
+                host.Content = new ComparePage(SchemaDiffTests.Sample(), session.Profile, _ => { });
+                Capture(host).Save(Path.Combine(dir, $"compare-{theme}.png"));
+                var picker = new CompareDialog([new(session, "dev"), new(session, "prod")]);
+                picker.Window.Show();
+                Capture(picker.Window).Save(Path.Combine(dir, $"compare-dialog-{theme}.png"));
+                picker.Window.Close();
+                host.Height = 480;
                 var sessions = new SessionsPage(owner, session);
                 host.Content = sessions;
                 sessions.Display([
