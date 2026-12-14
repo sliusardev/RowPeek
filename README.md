@@ -79,6 +79,27 @@ all in a quiet DataGrip-style workspace that stays out of your way.
 - **Passwords live only in the OS store**: Windows Credential Manager, macOS Keychain or Secret Service, never in RowPeek's files
 - Connection and query timeouts, extra driver parameters, read-only databases
 
+#### Connect with a private CA or client certificate
+
+1. Create or edit a MySQL or PostgreSQL connection. Enable **Remote server (TLS)** and leave **Verify server certificate** on. Use the hostname on the server certificate. Through an SSH tunnel, RowPeek checks the certificate chain without matching the hostname.
+2. If your provider supplies a CA, select its `ca.crt` or `ca.pem` under **CA certificate**. Otherwise leave it empty to use system trust. Turning off verification also disables the selected CA.
+3. For mutual TLS, choose one of the following combinations. For server verification alone, leave all client fields empty.
+
+   | Format | Client certificate | Client key | Key password |
+   | --- | --- | --- | --- |
+   | PEM | `client.crt` or `client.pem` | Matching `client.key` or `.pem` | Only for an encrypted key |
+   | PKCS#12 | `client.pfx` or `client.p12` containing the private key | Hidden | Bundle password, if set |
+
+4. Select **Test connection**, then **Save**. Hover over a test failure to see the driver error. If MySQL denies access, check both the database credentials and the client certificate. **Remember** applies to all passwords for this connection. Without it, RowPeek can ask for the key password again when you reconnect.
+
+Paths starting with `~/` are relative to your home directory. Connection exports and URLs carry paths only. Copy the files securely and update the paths on the destination computer. For example, paste this URL and select **Fill fields**.
+
+```text
+postgresql://app@db.example.org/shop?sslmode=verify-full&sslrootcert=~/tls/ca.crt&sslcert=~/tls/client.crt&sslkey=~/tls/client.key
+```
+
+For MySQL use `ssl-mode=VERIFY_IDENTITY`, `ssl-ca`, `ssl-cert` and `ssl-key`. Enter the key password in the dialog only.
+
 ### Dumps and CSV
 
 - **Run SQL file**: plain `.sql` or `.sql.gz` of any size, streamed with MySQL `DELIMITER`, `/*!...*/`, PostgreSQL `COPY ... FROM stdin` and SQLite triggers; errors point to the line in the file
@@ -162,9 +183,11 @@ ROWPEEK_ENGINES=1 dotnet test tests/RowPeek.Tests    # plus live MySQL and Postg
 
 Live tests connect to `root@127.0.0.1:3306` and `postgres@127.0.0.1:5432` by default (override with `ROWPEEK_MYSQL_*` / `ROWPEEK_PG_*`) and create and drop a `rowpeek_check` database. Tests use an isolated data folder, so your real profiles are never touched. Screenshots are written to `TestResults/screens`.
 
+For optional mutual TLS tests, follow the [Docker setup and cleanup instructions](docs/specs/23-tls-client-certificates.md#live-тести-в-docker). They use separate servers on ports 3316 and 5442.
+
 ## Roadmap
 
-Upcoming features include editable console results, saved queries, split editors, connection URLs, TLS client certificates, server processes and users, a table structure editor, views and routines in the tree, `EXPLAIN` plans and schema comparison. See [`SPEC.md`](SPEC.md) and [`docs/specs`](docs/specs/README.md) for details.
+Upcoming features include server processes and users, a table structure editor, views and routines in the tree, `EXPLAIN` plans and schema comparison. See [`SPEC.md`](SPEC.md) and [`docs/specs`](docs/specs/README.md) for details.
 
 Known gaps: MariaDB and Percona have not yet run through the live test suite, and clean-machine packages for macOS and Linux have not been verified.
 

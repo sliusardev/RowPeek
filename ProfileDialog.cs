@@ -77,7 +77,7 @@ internal sealed class ProfileDialog : Window
         var port = Input((original?.Port ?? 3306).ToString());
         network.Children.Add(Pair(Dialogs.Labeled(Lang.T("Host"), host), Dialogs.Labeled(Lang.T("Port"), port), 96));
         // "Remember" sits under each password: passwords live in the operating system's store, never in RowPeek's own
-        // files. One setting covers both passwords of the connection, so the two boxes move together.
+        // files. One setting covers all passwords of the connection.
         var store = Secrets.Store;
         CheckBox Remember()
         {
@@ -117,6 +117,55 @@ internal sealed class ProfileDialog : Window
         remote.IsCheckedChanged += (_, _) => SyncVerify();
         options.Children.Add(remote);
         options.Children.Add(verify);
+
+        var tls = new StackPanel { Spacing = 8, Margin = new Thickness(28, 0, 0, 0) };
+        options.Children.Add(tls);
+        Control PathField(string title, TextBox box, params string[] patterns)
+        {
+            var button = new Button();
+            button.Click += async (_, _) =>
+            {
+                var paths = await StorageProvider.OpenFilePickerAsync(new()
+                {
+                    Title = title, FileTypeFilter = [new FilePickerFileType(title) { Patterns = patterns }, FilePickerFileTypes.All]
+                });
+                if (paths.FirstOrDefault()?.TryGetLocalPath() is string path) box.Text = path;
+            };
+            var field = Dialogs.Labeled(title, WithBrowse(box, button));
+            tls.Children.Add(field);
+            return field;
+        }
+        var ca = new TextBox { Text = original?.TlsCa };
+        var cert = new TextBox { Text = original?.TlsCert };
+        var keyBox = new TextBox { Text = original?.TlsKey };
+        var keyPassword = new TextBox { PasswordChar = '●', Text = original?.TlsKeyPassword };
+        PathField(Lang.T("CA certificate"), ca, "*.pem", "*.crt");
+        var warning = Hint(Lang.T("The CA is not used while server verification is off."));
+        warning.Res(TextBlock.ForegroundProperty, "Text.Warning");
+        tls.Children.Add(warning);
+        PathField(Lang.T("Client certificate"), cert, "*.pem", "*.crt", "*.pfx", "*.p12");
+        var keyField = PathField(Lang.T("Client key"), keyBox, "*.pem", "*.key");
+        var saveTlsPassword = Remember();
+        savePassword.IsCheckedChanged += (_, _) => saveTlsPassword.IsChecked = savePassword.IsChecked;
+        saveTlsPassword.IsCheckedChanged += (_, _) => savePassword.IsChecked = saveTlsPassword.IsChecked;
+        var tlsPasswordField = Dialogs.Labeled(Lang.T("Key password"), keyPassword);
+        tlsPasswordField.Children.Add(saveTlsPassword);
+        tls.Children.Add(tlsPasswordField);
+        void SyncTls()
+        {
+            tls.IsVisible = remote.IsChecked == true;
+            keyField.IsVisible = !Profile.Bundle(cert.Text?.Trim());
+            warning.IsVisible = verify.IsChecked != true && !string.IsNullOrWhiteSpace(ca.Text);
+        }
+        SyncTls();
+        remote.IsCheckedChanged += (_, _) => SyncTls();
+        verify.IsCheckedChanged += (_, _) => SyncTls();
+        foreach (var box in new[] { ca, cert, keyBox })
+            box.TextChanging += (_, _) =>
+            {
+                box.ClearValue(TextBox.BorderBrushProperty);
+                SyncTls();
+            };
 
         // SSH tunnel: the host and port above are then reached from the SSH server (often 127.0.0.1).
         var ssh = original?.Ssh;
@@ -308,6 +357,15 @@ internal sealed class ProfileDialog : Window
                     if (p.User.Length > 0) user.Text = p.User;
                     if (p.Password.Length > 0) password.Text = p.Password;
                     if (p.Database.Length > 0) database.Text = p.Database;
+                    if (p.HasTls || p.TlsCa != null || p.TlsCert != null || p.TlsKey != null)
+                    {
+                        ca.Text = p.TlsCa;
+                        cert.Text = p.TlsCert;
+                        keyBox.Text = p.TlsKey;
+                        keyPassword.Text = "";
+                        remote.IsChecked = true;
+                        verify.IsChecked = true;
+                    }
                     if (p.HasTls)
                     {
                         remote.IsChecked = p.Tls;
@@ -358,7 +416,7 @@ internal sealed class ProfileDialog : Window
             };
 
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
-        void Feedback(string text, string tone) { error.Text = text; error.IsVisible = true; error.Res(TextBlock.ForegroundProperty, tone); }
+        void Feedback(string text, string tone) { ToolTip.SetTip(error, null); error.Text = text; error.IsVisible = true; error.Res(TextBlock.ForegroundProperty, tone); }
         body.Children.Add(error);
         var save = new Button { Content = Lang.T("Save"), Classes = { "primary" } };
 
@@ -393,12 +451,35 @@ internal sealed class ProfileDialog : Window
                 advanced.IsVisible = true;
                 Feedback(Lang.T("Fix the driver parameters marked in red."), "Text.Error"); return null;
             }
+            string? caPath = null, certPath = null, keyPath = null;
+            if (kind != Engine.SQLite && remote.IsChecked == true)
+            {
+                static string? PathOf(TextBox box) => string.IsNullOrWhiteSpace(box.Text) ? null : ExpandHome(box.Text.Trim());
+                caPath = PathOf(ca);
+                certPath = PathOf(cert);
+                keyPath = Profile.Bundle(certPath) ? null : PathOf(keyBox);
+                Profile? InvalidFile(TextBox box, string message)
+                {
+                    box.Res(TextBox.BorderBrushProperty, "Text.Error");
+                    Feedback(message, "Text.Error");
+                    box.Focus();
+                    return null;
+                }
+                if (certPath != null && !Profile.Bundle(certPath) && keyPath == null)
+                    return InvalidFile(keyBox, Lang.T("Choose the client key for this certificate."));
+                if (keyPath != null && certPath == null)
+                    return InvalidFile(cert, Lang.T("Choose a client certificate."));
+                foreach (var (box, path) in new[] { (ca, caPath), (cert, certPath), (keyBox, keyPath) })
+                    if (path != null && !File.Exists(path)) return InvalidFile(box, Lang.T("File not found: {0}", path));
+            }
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
                 kind != Engine.SQLite && remote.IsChecked == true, verify.IsChecked != false, readOnly.IsChecked == true,
                 original?.ReadOnlySchemas, tunnel, kind != Engine.SQLite && (store != null ? savePassword.IsChecked == true : original?.SavePassword ?? false),
                 (ConnectionColor)(color.SelectedItem ?? ConnectionColor.None), connectSeconds, querySeconds,
-                driverValues.Count > 0 ? driverValues : null, noHistory.IsChecked == true, (DeploymentTier)tier.SelectedIndex, explicitSafety) { Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
+                driverValues.Count > 0 ? driverValues : null, noHistory.IsChecked == true, (DeploymentTier)tier.SelectedIndex, explicitSafety,
+                caPath, certPath, keyPath)
+            { TlsKeyPassword = certPath == null ? "" : keyPassword.Text ?? "", Password = password.Text ?? "", SshPassword = sshPassword.Text ?? "" };
         }
         Read = ReadProfile;
         var test = new Button { Content = Lang.T("Test connection") };
@@ -408,7 +489,7 @@ internal sealed class ProfileDialog : Window
         cancel.Click += (_, _) => Close(null);
         Dialogs.Frame(this, body, test, cancel, save);
         void ClearFeedback() { error.Text = ""; error.IsVisible = false; }
-        foreach (var field in new[] { name, host, port, user, password, database, file, sshHost, sshPort, sshUser, sshKey, sshPassword, connectTimeout, queryTimeout, parameters })
+        foreach (var field in new[] { name, host, port, user, password, database, file, sshHost, sshPort, sshUser, sshKey, sshPassword, ca, cert, keyBox, keyPassword, connectTimeout, queryTimeout, parameters })
             field.TextChanged += (_, _) => ClearFeedback();
         remote.IsCheckedChanged += (_, _) => ClearFeedback();
         verify.IsCheckedChanged += (_, _) => ClearFeedback();
@@ -445,7 +526,7 @@ internal sealed class ProfileDialog : Window
                     + (tunnel != null ? "\n" + Lang.T("SSH host key: {0}", tunnel.Fingerprint) : ""), "Text.Success");
             }
             catch (OperationCanceledException) { Feedback(Lang.T("Connection test cancelled or timed out."), "Text.Warning"); }
-            catch (Exception ex) { Feedback(Lang.T("Connection failed: {0}", ex.Message), "Text.Error"); }
+            catch (Exception ex) { Feedback(Lang.T("Connection failed: {0}", ex.Message), "Text.Error"); ToolTip.SetTip(error, ex.ToString()); }
             finally { tunnel?.Dispose(); pending = null; body.IsEnabled = test.IsEnabled = save.IsEnabled = true; }
         };
     }

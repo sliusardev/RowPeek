@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.Data.Sqlite;
 using System.Text.Json.Serialization;
 using MySqlConnector;
@@ -20,7 +22,8 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
     bool VerifyServer = true, bool ReadOnly = false, IReadOnlyList<string>? ReadOnlySchemas = null, SshSettings? Ssh = null,
     bool SavePassword = false, ConnectionColor Color = ConnectionColor.None,
     int ConnectTimeout = Profile.DefaultConnectTimeout, int QueryTimeout = 0, IReadOnlyDictionary<string, string>? DriverParameters = null,
-    bool NoHistory = false, DeploymentTier Tier = DeploymentTier.None, SafeMode? Safety = null)
+    bool NoHistory = false, DeploymentTier Tier = DeploymentTier.None, SafeMode? Safety = null,
+    string? TlsCa = null, string? TlsCert = null, string? TlsKey = null)
 {
     /// Seconds to wait for the server (and the SSH server) to answer before giving up.
     public const int DefaultConnectTimeout = 15;
@@ -49,7 +52,22 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
     /// read-only on the server, so even SQL typed in the console cannot change data.
     public async Task Open(DbConnection db, CancellationToken token)
     {
-        await db.OpenAsync(token);
+        try { await db.OpenAsync(token); }
+        catch (Exception ex) when (Remote && VerifyServer && TlsCa != null &&
+            ex.GetBaseException() is System.Security.Authentication.AuthenticationException)
+        {
+            throw new InvalidOperationException(Lang.T("The server certificate is not signed by the chosen CA."), ex);
+        }
+        catch (Exception ex) when (Remote && (ex is PostgresException { SqlState: "28000" } &&
+            ex.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase) ||
+            ex is MySqlException { ErrorCode: MySqlErrorCode.AccessDenied } && (TlsCa != null || TlsCert != null)))
+        {
+            // MySQL returns the same error for REQUIRE X509 and a bad login.
+            var message = ex is MySqlException
+                ? Lang.T("Access denied. Check the database credentials and client certificate.")
+                : Lang.T("The server did not accept the client certificate.");
+            throw new InvalidOperationException(message, ex);
+        }
         if (!ReadOnly || Engine != Engine.MySQL) return; // SQLite and PostgreSQL get it from the connection string
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SET SESSION TRANSACTION READ ONLY";
@@ -69,6 +87,12 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
 
     /// True for SQL that could switch a read-only session to read write (SET ... READ WRITE, transaction_read_only, set_config).
     public static bool SwitchesReadOnly(string sql) => ReadWriteSwitch.IsMatch(sql);
+
+    [JsonIgnore] public string TlsKeyPassword { get; set; } = "";
+    internal bool IsTlsPasswordFailure(Exception ex) => Remote && TlsCert != null &&
+        ex.GetBaseException() is CryptographicException;
+
+    internal static bool Bundle(string? path) => Path.GetExtension(path)?.ToLowerInvariant() is ".pfx" or ".p12";
 
     [JsonIgnore] public string Password { get; set; } = "";
     [JsonIgnore] public string Endpoint => Engine == Engine.SQLite ? Database : Database.Length > 0 ? $"{Host}:{Port}/{Database}" : $"{Host}:{Port}";
@@ -106,8 +130,42 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
             options.DefaultCommandTimeout = 0;
             // Through a tunnel the server is reached as 127.0.0.1, so its certificate can be checked but not its name.
             if (Remote) options.SslMode = !VerifyServer ? MySqlSslMode.Required : TunnelPort != null ? MySqlSslMode.VerifyCA : MySqlSslMode.VerifyFull;
+            if (Remote && VerifyServer && TlsCa != null) options.SslCa = TlsCa;
+            if (Remote && TlsCert != null)
+            {
+                if (Bundle(TlsCert))
+                {
+                    options.CertificateFile = TlsCert;
+                    options.CertificatePassword = TlsKeyPassword;
+                }
+                else if (TlsKeyPassword.Length == 0)
+                {
+                    options.SslCert = TlsCert;
+                    options.SslKey = TlsKey;
+                }
+            }
             RowPeek.DriverParameters.Apply(options, Engine, DriverParameters);
-            return new MySqlConnection(options.ConnectionString);
+            bool encrypted = Remote && TlsCert != null && !Bundle(TlsCert) && TlsKeyPassword.Length > 0;
+            if (encrypted) options.Pooling = false; // Callback credentials are outside the pool key.
+            var connection = new MySqlConnection(options.ConnectionString);
+            if (encrypted)
+            {
+                connection.ProvideClientCertificatesCallback = certificates =>
+                {
+                    using var pem = X509Certificate2.CreateFromEncryptedPemFile(TlsCert!, TlsKeyPassword, TlsKey);
+                    // Schannel needs a named key container for TLS.
+                    var bytes = pem.Export(X509ContentType.Pkcs12);
+                    try
+                    {
+                        var client = X509CertificateLoader.LoadPkcs12(bytes, null);
+                        connection.Disposed += (_, _) => client.Dispose();
+                        certificates.Add(client);
+                    }
+                    finally { CryptographicOperations.ZeroMemory(bytes); }
+                    return ValueTask.CompletedTask;
+                };
+            }
+            return connection;
         }
 
         var pg = new NpgsqlConnectionStringBuilder
@@ -119,6 +177,13 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         pg.Pooling = TunnelPort == null;
         if (ReadOnly) pg.Options = "-c default_transaction_read_only=on";
         if (Remote) pg.SslMode = !VerifyServer ? SslMode.Require : TunnelPort != null ? SslMode.VerifyCA : SslMode.VerifyFull;
+        if (Remote && VerifyServer && TlsCa != null) pg.RootCertificate = TlsCa;
+        if (Remote && TlsCert != null)
+        {
+            pg.SslCertificate = TlsCert;
+            if (!Bundle(TlsCert)) pg.SslKey = TlsKey;
+            if (TlsKeyPassword.Length > 0) pg.SslPassword = TlsKeyPassword;
+        }
         if (Password.Length > 0)
             pg.Password = Password;
         RowPeek.DriverParameters.Apply(pg, Engine, DriverParameters);
@@ -184,6 +249,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
     /// True when the server rejected the login and a (different) password may help.
     public static bool IsAuthFailure(Exception ex) => ex switch
     {
+        InvalidOperationException { InnerException: MySqlException my } => IsAuthFailure(my),
         MySqlException my => my.ErrorCode == MySqlErrorCode.AccessDenied,
         PostgresException pg => pg.SqlState is "28P01" or "28000",
         NpgsqlException np => np.Message.Contains("password", StringComparison.OrdinalIgnoreCase),

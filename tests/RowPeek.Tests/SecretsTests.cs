@@ -19,13 +19,15 @@ public class SecretsTests
     public void Saved_passwords_come_back_and_are_forgotten()
     {
         var p = Shop(true, new SshSettings("bastion", 22, "deploy", null));
+        p = p with { Remote = true, TlsCert = "client.pfx", TlsKeyPassword = "key-pw" };
         p.Password = "db-pw";
         p.SshPassword = "ssh-pw";
         Secrets.Save(p);
 
         var later = p with { };
-        later.Password = later.SshPassword = "";
+        later.TlsKeyPassword = later.Password = later.SshPassword = "";
         Assert.True(Secrets.Load(later));
+        Assert.Equal("key-pw", later.TlsKeyPassword);
         Assert.Equal("db-pw", later.Password);
         Assert.Equal("ssh-pw", later.SshPassword);
 
@@ -59,6 +61,7 @@ public class SecretsTests
     public void Passwords_that_were_never_read_are_not_cleared()
     {
         var p = Shop(true, new SshSettings("bastion", 22, "deploy", null));
+        p = p with { Remote = true, TlsCert = "client.pfx", TlsKeyPassword = "key-pw" };
         p.Password = "db-pw";
         p.SshPassword = "ssh-pw";
         Secrets.Save(p);

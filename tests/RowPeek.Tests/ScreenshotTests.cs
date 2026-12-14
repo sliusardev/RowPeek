@@ -438,6 +438,7 @@ public class ScreenshotTests
         fromUrl.ApplyUrl("postgres://demo@primary,backup/shop?sslmode=require");
         Shoot(fromUrl, dir, "profile-url");
         Shoot(new ProfileDialog(mysql), dir, "profile-mysql");
+        Shoot(new ProfileDialog(mysql with { Remote = true, TlsCa = "ca.crt", TlsCert = "client.pem", TlsKey = "client.key" }), dir, "profile-tls");
         Profile[] connections = [mysql, sqlite, mysql with { Host = "staging" }];
         Shoot(new ConnectionExportDialog(connections).Window, dir, "connections-export");
         var plan = ConnectionTransfer.Plan(ConnectionTransfer.Export(connections, true), [mysql]);

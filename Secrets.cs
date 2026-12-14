@@ -30,6 +30,7 @@ internal static class Secrets
         try
         {
             if (p.Password.Length == 0) p.Password = Store.Read(Key(p.Id, "db")) ?? "";
+            if (p.Remote && p.TlsCert != null && p.TlsKeyPassword.Length == 0) p.TlsKeyPassword = Store.Read(Key(p.Id, "tlskey")) ?? "";
             if (p.Ssh != null && p.SshPassword.Length == 0) p.SshPassword = Store.Read(Key(p.Id, "ssh")) ?? "";
             return true;
         }
@@ -43,6 +44,8 @@ internal static class Secrets
     {
         if (Store == null) return;
         if (!p.SavePassword || p.Engine == Engine.SQLite) { Forget(p.Id); return; }
+        if (!p.Remote || p.TlsCert == null) Store.Delete(Key(p.Id, "tlskey"));
+        else Put(Key(p.Id, "tlskey"), p.TlsKeyPassword, clearEmpty);
         Put(Key(p.Id, "db"), p.Password, clearEmpty);
         if (p.Ssh == null) Store.Delete(Key(p.Id, "ssh"));
         else Put(Key(p.Id, "ssh"), p.SshPassword, clearEmpty);
@@ -51,6 +54,7 @@ internal static class Secrets
     public static void Forget(Guid id)
     {
         if (Store == null) return;
+        Store.Delete(Key(id, "tlskey"));
         Store.Delete(Key(id, "db"));
         Store.Delete(Key(id, "ssh"));
     }

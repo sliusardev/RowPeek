@@ -21,9 +21,10 @@ internal static class DriverParameters
     private static readonly Dictionary<Engine, string[]> Reserved = new()
     {
         [Engine.MySQL] = ["Server", "Port", "User ID", "Password", "Database", "Connection Timeout", "Default Command Timeout",
+            "SslCa", "SslCert", "SslKey", "CertificateFile", "CertificatePassword",
             "SSL Mode", "Pooling", "Use Affected Rows", "Allow User Variables", "Allow Zero DateTime", "Treat Tiny As Boolean", "GUID Format"],
         [Engine.PostgreSQL] = ["Host", "Port", "Username", "Password", "Database", "Timeout", "Command Timeout", "Timezone",
-            "Pooling", "Options", "SSL Mode"],
+            "Pooling", "Options", "SSL Mode", "Root Certificate", "SSL Certificate", "SSL Key", "SSL Password"],
         [Engine.SQLite] = ["Data Source", "Mode", "Pooling", "Default Timeout"]
     };
 

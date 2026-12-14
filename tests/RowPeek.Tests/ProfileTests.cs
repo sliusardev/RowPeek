@@ -72,6 +72,9 @@ public class ProfileTests
         Assert.DoesNotContain("secret", json);
         var legacy = JsonSerializer.Deserialize<Profile>("""{"Id":"6f1c1b8e-6f43-4f7e-9f8f-1f2e3d4c5b6a","Name":"old","Engine":0,"Host":"h","Port":3306,"User":"u","Database":"d","Remote":true}""")!;
         Assert.True(legacy.VerifyServer);
+        Assert.Null(legacy.TlsCa);
+        Assert.Null(legacy.TlsCert);
+        Assert.Null(legacy.TlsKey);
     }
 
     [Fact]

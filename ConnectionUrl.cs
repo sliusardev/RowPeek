@@ -2,7 +2,7 @@
 
 internal sealed record ParsedUrl(Engine Engine, string Host, int Port, string User, string Password, string Database,
     bool Tls, bool VerifyServer, int? ConnectTimeout, IReadOnlyDictionary<string, string> Parameters,
-    IReadOnlyList<string> Warnings, bool HasTls);
+    IReadOnlyList<string> Warnings, bool HasTls, string? TlsCa, string? TlsCert, string? TlsKey);
 
 internal static class ConnectionUrl
 {
@@ -80,6 +80,7 @@ internal static class ConnectionUrl
                 throw new FormatException(Lang.T("The port must be a number from 1 to 65535."));
         }
 
+        string? ca = null, cert = null, keyFile = null;
         var parameters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var ignored = new List<string>();
         bool tls = false, verify = true, hasTls = false;
@@ -106,12 +107,14 @@ internal static class ConnectionUrl
                     throw new FormatException(Lang.T("Check the timeouts: connection 1–600 s, query 0–86400 s."));
                 timeout = seconds;
             }
-            else if (lower is "sslrootcert" or "sslcert" or "sslkey" or "ssl-ca" or "ssl-cert" or "ssl-key"
-                || !Allowed(engine, key, value)) ignored.Add(key);
+            else if (engine != Engine.SQLite && lower is "sslrootcert" or "ssl-ca") ca = value;
+            else if (engine != Engine.SQLite && lower is "sslcert" or "ssl-cert") cert = value;
+            else if (engine != Engine.SQLite && lower is "sslkey" or "ssl-key") keyFile = value;
+            else if (!Allowed(engine, key, value)) ignored.Add(key);
             else parameters[key] = value;
         }
         if (ignored.Count > 0) warnings.Add(Lang.T("Ignored: {0}", string.Join(", ", ignored)));
-        return new(engine, host, port, user, password, database, tls, verify, timeout, parameters, warnings, hasTls);
+        return new(engine, host, port, user, password, database, tls, verify, timeout, parameters, warnings, hasTls, ca, cert, keyFile);
     }
 
     private static bool Allowed(Engine engine, string key, string value) =>
@@ -139,6 +142,12 @@ internal static class ConnectionUrl
             if (profile.Remote)
                 query.Add(mysql ? (profile.VerifyServer ? "ssl-mode=VERIFY_IDENTITY" : "ssl-mode=REQUIRED")
                     : (profile.VerifyServer ? "sslmode=verify-full" : "sslmode=require"));
+            if (profile.Remote)
+            {
+                if (profile.TlsCa != null) query.Add((mysql ? "ssl-ca=" : "sslrootcert=") + Encode(profile.TlsCa));
+                if (profile.TlsCert != null) query.Add((mysql ? "ssl-cert=" : "sslcert=") + Encode(profile.TlsCert));
+                if (profile.TlsKey != null) query.Add((mysql ? "ssl-key=" : "sslkey=") + Encode(profile.TlsKey));
+            }
             if (profile.ConnectTimeout != Profile.DefaultConnectTimeout) query.Add($"connect_timeout={profile.ConnectTimeout}");
         }
         if (profile.DriverParameters != null)

@@ -4,7 +4,7 @@
 
 ## Навіщо
 
-Керовані бази (AWS RDS, Google Cloud SQL, Azure, корпоративні PostgreSQL) часто вимагають власний CA або взаємний TLS (сертифікат клієнта). Зараз RowPeek уміє лише «TLS увімкнено» (`Profile.Remote`) і «перевіряти сертифікат сервера» (`VerifyServer`) з системним сховищем довіри.
+Керовані бази (AWS RDS, Google Cloud SQL, Azure, корпоративні PostgreSQL) часто вимагають власний CA або взаємний TLS (сертифікат клієнта). RowPeek підтримує власний CA окремо або разом із сертифікатом клієнта. Якщо CA не задано, перевірка використовує системне сховище довіри.
 
 ## Поведінка
 
@@ -39,25 +39,20 @@
 - Live (нова змінна `ROWPEEK_TLS=1`, окремий клас `TlsTests`, за зразком `SshTests`): підключення до PostgreSQL і MySQL, що вимагають клієнтський сертифікат; успіх з правильним сертифікатом, зрозуміла помилка з чужим CA і без сертифіката.
 - `ScreenshotTests`: діалог підключення з розгорнутою групою TLS.
 
-### Рецепт для live-тестів (Docker)
+### Live-тести в Docker
 
-Задокументуй у шапці `TlsTests` (і перевір, що працює):
+Із кореня репозиторію в Bash (на Windows — Git Bash) виконай `bash tests/RowPeek.Tests/tls.sh`. Потрібні Docker і OpenSSL. Скрипт створює дводенні сертифікати в `obj/tls`, включно зі стороннім CA, зашифрованим PKCS#8 та PFX. Запускає PostgreSQL 16 з автентифікацією `cert` на 127.0.0.1:5442 і MySQL 8.4 з `REQUIRE X509` на 127.0.0.1:3316. Перевір готовність через `docker logs rp23pg` і `docker logs rp23my` після завершення ініціалізації.
 
-```bash
-# CA, сертифікати сервера (CN=localhost) і клієнта (CN=rowpeek)
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=rowpeek-test-ca" -keyout ca.key -out ca.crt
-openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout server.key -out server.csr
-openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 365 -out server.crt \
-  -extfile <(printf "subjectAltName=DNS:localhost,IP:127.0.0.1")
-openssl req -newkey rsa:2048 -nodes -subj "/CN=rowpeek" -keyout client.key -out client.crt.csr
-openssl x509 -req -in client.crt.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 365 -out client.crt
-openssl pkcs12 -export -inkey client.key -in client.crt -out client.pfx -passout pass:keypass
+У PowerShell:
 
-# PostgreSQL 16 на 127.0.0.1:5442: ssl=on, у pg_hba "hostssl all rowpeek 0.0.0.0/0 cert"
-# MySQL 8 на 127.0.0.1:3316: --ssl-ca/--ssl-cert/--ssl-key, користувач rowpeek ... REQUIRE X509
+```powershell
+$env:ROWPEEK_TLS = '1'
+$env:ROWPEEK_TLS_DIR = "$PWD\obj\tls"
+dotnet test tests/RowPeek.Tests --filter FullyQualifiedName~TlsTests
+docker stop rp23pg rp23my
 ```
 
-Змінні: `ROWPEEK_TLS_DIR` (тека з файлами), `ROWPEEK_TLS_PG_PORT`, `ROWPEEK_TLS_MYSQL_PORT`. Контейнери після тестів видалити. На Windows у Git Bash — `MSYS_NO_PATHCONV=1` перед `docker run` з шляхами `-v`.
+В Bash команду тестів можна запустити з префіксом `ROWPEEK_TLS=1 ROWPEEK_TLS_DIR="$PWD/obj/tls"`. Контейнери видаляються при зупинці. Після перевірки видали згенеровану теку `obj/tls`. Для інших портів зміни прив’язку в скрипті й задай `ROWPEEK_TLS_PG_PORT` і `ROWPEEK_TLS_MYSQL_PORT`. Для перевірки тунелю додай `ROWPEEK_SSH=1` та параметри SSH з `SshTests` (пароль). SSH-сервер має дозволяти переспрямування до 127.0.0.1 на обох тестових портах.
 
 ## Переклади
 
@@ -79,3 +74,9 @@ openssl pkcs12 -export -inkey client.key -in client.crt -out client.pfx -passout
 ## Готово, коли
 
 MySQL і PostgreSQL з власним CA і клієнтським сертифікатом (PEM і PFX) підключаються напряму й через SSH-тунель; пароль ключа ніде, крім системного сховища.
+
+## Відхилення
+
+- Рецепт винесено в [tls.sh](../../tests/RowPeek.Tests/tls.sh), щоб запускати однакову конфігурацію на обох рушіях. У [README](../../README.md#connect-with-a-private-ca-or-client-certificate) є інструкція для користувачів.
+- MySqlConnector 3.0.0 не читає зашифрований PEM через `SslKey`. RowPeek завантажує його через `ProvideClientCertificatesCallback`. Для цього з’єднання пул вимкнено, бо параметри callback не входять до ключа пулу. Npgsql 9.0.4 приймає і зашифрований PEM, і PFX через `SslPassword`.
+- MySQL повертає однаковий `AccessDenied` для помилки пароля та відсутнього сертифіката при `REQUIRE X509`. Повідомлення пропонує перевірити обидві причини й зберігає можливість повторити вхід.

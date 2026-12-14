@@ -904,6 +904,16 @@ internal sealed partial class MainWindow : Window
                     s.Profile.SshPassword = answer.Password;
                     asked = true;
                 }
+                catch (Exception ex) when (p.IsTlsPasswordFailure(ex))
+                {
+                    db?.Dispose();
+                    var file = Profile.Bundle(p.TlsCert) ? p.TlsCert : p.TlsKey;
+                    var answer = await Dialogs.AskPassword(this, p, Lang.T("Password for the TLS client key {0}", file ?? ""))
+                        ?? throw new OperationCanceledException();
+                    await ChooseSavePassword(s, answer.Save);
+                    s.Profile.TlsKeyPassword = answer.Password;
+                    asked = true;
+                }
                 catch (Exception ex) when (Profile.IsAuthFailure(ex))
                 {
                     db?.Dispose();

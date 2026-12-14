@@ -6,8 +6,8 @@ namespace RowPeek.Tests;
 public class ConnectionTransferTests
 {
     private readonly Profile p = new(Guid.NewGuid(), "Dev", Engine.MySQL, "db", 3306, "root", "shop", true,
-        Ssh: new("jump", 22, "me", "missing-key", "trusted"), SavePassword: true, Tier: DeploymentTier.Production)
-        { Password = "secret-db", SshPassword = "secret-key", TunnelPort = 12345 };
+        Ssh: new("jump", 22, "me", "missing-key", "trusted"), SavePassword: true, Tier: DeploymentTier.Production, TlsCert: "client.pfx")
+        { TlsKeyPassword = "secret-tls", Password = "secret-db", SshPassword = "secret-key", TunnelPort = 12345 };
 
     [Fact]
     public void Round_trip_omits_local_state()
@@ -20,7 +20,7 @@ public class ConnectionTransferTests
         var item = Assert.Single(plan.Items);
         Assert.Equal("missing-key", item.Note);
         Assert.NotEqual(p.Id, item.Profile.Id);
-        Assert.Equal(p with { Id = item.Profile.Id, Password = "", SshPassword = "", TunnelPort = null }, item.Profile);
+        Assert.Equal(p with { Id = item.Profile.Id, TlsKeyPassword = "", Password = "", SshPassword = "", TunnelPort = null }, item.Profile);
         Assert.Null(ConnectionTransfer.Plan(ConnectionTransfer.Export([p], false), []).Items.Single().Profile.Ssh);
     }
 

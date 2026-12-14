@@ -78,7 +78,8 @@ public class ConnectionUrlTests
         Assert.Equal(("first", 123, ""), (p.Host, p.Port, p.Database));
         Assert.Equal("a&b", Assert.Single(p.Parameters).Value);
         Assert.Equal(2, p.Warnings.Count);
-        Assert.Contains("sslcert, unknown, password", p.Warnings.Last());
+        Assert.Equal("a", p.TlsCert);
+        Assert.Contains("unknown, password", p.Warnings.Last());
     }
 
     [AvaloniaFact]
