@@ -131,9 +131,17 @@
     <!-- The tab list on the right is resizable like the explorer; MainWindow restores and saves its width. -->
     <Grid Name="PART_Layout">
      <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="200"/><ColumnDefinition Width="1"/><ColumnDefinition Width="240" MinWidth="150" MaxWidth="640"/></Grid.ColumnDefinitions>
-     <ContentPresenter Name="PART_SelectedContentHost" Background="{DynamicResource Bg.Editor}"
-      Content="{TemplateBinding SelectedContent}" ContentTemplate="{TemplateBinding SelectedContentTemplate}"
-      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+     <Grid Name="Panes" Background="{DynamicResource Bg.Editor}">
+      <Border Name="FirstPane" ClipToBounds="True" BorderBrush="{DynamicResource Accent}">
+       <ContentPresenter Name="FirstPage" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+      </Border>
+      <Border Name="SecondPane" ClipToBounds="True" BorderBrush="{DynamicResource Accent}">
+       <ContentPresenter Name="SecondPage" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+      </Border>
+      <Border Name="PaneLine" Background="{DynamicResource Border.Divider}"/>
+      <GridSplitter Name="PaneGrip" Classes="grip" ResizeBehavior="PreviousAndNext" ZIndex="1"/>
+      <Border Name="PaneTarget" Background="{DynamicResource Bg.Selected}" Opacity="0.55" IsVisible="False" IsHitTestVisible="False" ZIndex="2" Grid.ColumnSpan="3" Grid.RowSpan="3"/>
+     </Grid>
      <Border Grid.Column="1" Background="{DynamicResource Border.Divider}"/>
      <GridSplitter Name="PART_TabsSplitter" Grid.Column="1" Classes="grip" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Width="7" Margin="-3,0" ZIndex="1"/>
      <Border Grid.Column="2" Background="{DynamicResource Bg.Panel}">

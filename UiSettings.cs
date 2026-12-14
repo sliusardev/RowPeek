@@ -6,6 +6,14 @@ internal static class UiSettings
     private static string SettingsDirectory => AppPaths.DataDirectory;
     public static event Action? Changed;
 
+    public static bool SplitDown { get; private set; } = Read("split-direction.txt", ["right", "down"]) == "down";
+    public static double SplitRatio { get; private set; } = LoadWidth("split-percent.txt", 50, 20, 80) / 100;
+    public static void SaveSplit(bool down, double ratio)
+    {
+        SplitDown = Write("split-direction.txt", down ? "down" : "right") == "down";
+        SplitRatio = SaveWidth("split-percent.txt", ratio * 100, 20, 80) / 100;
+    }
+
     public static int PageSize { get; private set; } = int.Parse(Read("page-size.txt", ["100", "300", "1000"]));
     public static void SavePageSize(int size)
     {

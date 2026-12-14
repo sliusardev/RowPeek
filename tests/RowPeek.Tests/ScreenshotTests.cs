@@ -114,6 +114,17 @@ public class ScreenshotTests
         }
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         ((DataPage)window.tabs.SelectedContent!).undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        window.NewConsole(s, null, "SELECT id, name FROM users ORDER BY name;");
+        foreach (bool down in new[] { false, true })
+        {
+            window.SplitTab((TabItem)window.tabs.SelectedItem!, down);
+            foreach (var (variant, name) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+            {
+                Application.Current!.RequestedThemeVariant = variant;
+                Capture(window).Save(Path.Combine(dir, $"split-{(down ? "down" : "right")}-{name}.png"));
+            }
+        }
+        Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         window.Close();
     }
 

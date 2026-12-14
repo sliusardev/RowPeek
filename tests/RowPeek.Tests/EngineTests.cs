@@ -25,6 +25,33 @@ public sealed class EngineTheoryAttribute : TheoryAttribute
 public class EngineTests
 {
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Split_console_keeps_table_visible(string engine)
+    {
+        using var server = new Server(engine);
+        server.Exec($"CREATE TABLE {server.Table("split_view")}(id INT PRIMARY KEY)");
+        var window = new MainWindow();
+        window.Show();
+        var session = window.AddSession(server.Profile);
+        session.Database = server.Db;
+        try
+        {
+            await window.OpenTable(session, new(Scratch, "split_view"));
+            var table = Assert.IsType<DataPage>(window.tabs.SelectedContent);
+            var console = window.NewConsole(session, null, "SELECT 1");
+            window.SplitTab((TabItem)window.tabs.SelectedItem!, false);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.True(table.IsAttachedToVisualTree());
+            Assert.Same(console, window.tabs.SelectedContent);
+            Assert.True(console!.IsAttachedToVisualTree());
+        }
+        finally
+        {
+            session.Database = null;
+            window.Close();
+        }
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Saved_query_runs_on_remembered_database(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();

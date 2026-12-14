@@ -1,4 +1,7 @@
 using Avalonia;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
@@ -12,6 +15,84 @@ namespace RowPeek.Tests;
 
 public class MainWindowTests
 {
+    [AvaloniaFact]
+    public async Task Split_documents_follow_focus_and_collapse_on_close()
+    {
+        var (w, s) = await Connected();
+        await w.OpenTable(s, new("main", "posts"));
+        var left = (TabItem)w.tabs.SelectedItem!;
+        await w.OpenTable(s, new("main", "users"));
+        var right = (TabItem)w.tabs.SelectedItem!;
+        w.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.OemPipe, KeyModifiers = KeyModifiers.Control });
+        Assert.True(w.IsSplit);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Same(right, w.tabs.SelectedItem);
+        var page = (DataPage)left.Content!;
+        Assert.True(page.IsAttachedToVisualTree());
+        Assert.True(((DataPage)right.Content!).IsAttachedToVisualTree());
+        var p = page.TranslatePoint(new Point(5, 5), w)!.Value;
+        w.MouseDown(p, MouseButton.Left);
+        w.MouseUp(p, MouseButton.Left);
+        Assert.Same(left, w.tabs.SelectedItem);
+        Assert.NotNull(w.NewConsole(s, null));
+        var tab = (TabItem)w.tabs.SelectedItem!;
+        Assert.Equal(0, w.PaneOf(tab));
+        w.MoveTab(tab);
+        Assert.Equal(1, w.PaneOf(tab));
+        w.CloseTab(tab);
+        Assert.Same(right, w.tabs.SelectedItem);
+        await w.OpenFromLink(s, new("main", "posts"), "1=1");
+        Assert.Same(left, w.tabs.SelectedItem);
+        Assert.False(w.IsSplit);
+        w.SplitTab(right, true);
+        Assert.True(UiSettings.SplitDown);
+        w.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.W, KeyModifiers = KeyModifiers.Control });
+        Assert.False(w.IsSplit);
+        Assert.Same(left, w.tabs.SelectedItem);
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public void Pane_ratio_is_clamped_and_persisted()
+    {
+        var old = UiSettings.SplitRatio;
+        try
+        {
+            UiSettings.SaveSplit(false, .95);
+            Assert.Equal(.8, UiSettings.SplitRatio);
+            UiSettings.SaveSplit(true, .37);
+            Assert.Equal(37, UiSettings.LoadWidth("split-percent.txt", 50, 20, 80));
+        }
+        finally { UiSettings.SaveSplit(false, old); }
+    }
+
+    [AvaloniaFact]
+    public async Task Drag_document_to_bottom_and_back_to_first_group()
+    {
+        var (w, s) = await Connected();
+        await w.OpenTable(s, new("main", "users"));
+        var first = (TabItem)w.tabs.SelectedItem!;
+        w.NewConsole(s, null);
+        var tab = (TabItem)w.tabs.SelectedItem!;
+        void Drag(Control destination, Point point)
+        {
+            Dispatcher.UIThread.RunJobs();
+            var start = tab.TranslatePoint(new Point(20, 12), w)!.Value;
+            var end = destination.TranslatePoint(point, w)!.Value;
+            w.MouseDown(start, MouseButton.Left);
+            w.MouseMove(end);
+            w.MouseUp(end, MouseButton.Left);
+        }
+        Dispatcher.UIThread.RunJobs();
+        var page = (Control)tab.Content!;
+        Drag(page, new Point(50, page.Bounds.Height - 20));
+        Assert.True(w.IsSplit);
+        Assert.True(UiSettings.SplitDown);
+        Drag(first, new Point(20, 12));
+        Assert.False(w.IsSplit);
+        w.Close();
+    }
+
     internal static Profile FileDatabase(string name = "local")
     {
         string file = Path.Combine(Path.GetTempPath(), $"rowpeek-{Guid.NewGuid():N}.db");

@@ -102,6 +102,7 @@ internal sealed partial class MainWindow : Window
         tabs.TemplateApplied += (_, e) =>
         {
             if (e.NameScope.Find<Grid>("PART_Layout") is not { } layout || e.NameScope.Find<GridSplitter>("PART_TabsSplitter") is not { } splitter) return;
+            AttachPanes(e.NameScope);
             layout.ColumnDefinitions[2].Width = new GridLength(UiSettings.TabsWidth);
             splitter.DragCompleted += (_, _) => UiSettings.SaveTabsWidth(layout.ColumnDefinitions[2].ActualWidth);
         };
@@ -147,6 +148,8 @@ internal sealed partial class MainWindow : Window
         };
         tabs.SelectionChanged += (_, _) =>
         {
+            if (arrangingTabs) return;
+            ShowPages();
             if (tabs.SelectedItem is TabItem { Tag: Document d } && d.Session != current) Select(d.Session);
             else UpdateChrome();
         };
@@ -154,6 +157,8 @@ internal sealed partial class MainWindow : Window
         {
             if (settingsPage.IsVisible && e.Key == Key.Escape && !language.IsDropDownOpen && !densityMode.IsDropDownOpen && !themeMode.IsDropDownOpen)
             { e.Handled = true; ShowWorkspace(); }
+            else if (e.Key is Key.OemBackslash or Key.OemPipe && e.KeyModifiers == KeyModifiers.Control && tabs.SelectedItem is TabItem active)
+            { e.Handled = true; SplitTab(active, false); }
             else if (e.Key == Key.W && e.KeyModifiers.HasFlag(KeyModifiers.Control) && tabs.SelectedItem is TabItem tab)
             { e.Handled = true; CloseTab(tab); }
         };
@@ -484,7 +489,7 @@ internal sealed partial class MainWindow : Window
                 if (tab.Tag is Document { Table: { } t } && !all.Contains(t))
                 {
                     if (tab.Content is DataPage page) page.Revert();
-                    tabs.Items.Remove(tab);
+                    RemoveDocument(tab);
                 }
         return (schemas, all);
     }
@@ -935,7 +940,7 @@ internal sealed partial class MainWindow : Window
     private void CloseSession(Session s)
     {
         foreach (var tab in tabs.Items.OfType<TabItem>().Where(t => t.Tag is Document d && d.Session == s).ToList())
-            tabs.Items.Remove(tab);
+            RemoveDocument(tab);
         s.Database?.Dispose();
         s.Database = null;
         CloseTunnel(s);
@@ -1197,14 +1202,14 @@ internal sealed partial class MainWindow : Window
             }
         await Work(s, async token =>
         {
-            var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenTable(s, t, w),
+            var page = new DataPage(s.Profile, db, name, job => Work(s, job), () => NewConsole(s, name), (t, w) => OpenFromLink(s, t, w),
                 job => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), (title, job) => RunJob(s, title, job),
                 () => ImportCsv(s, name))
                 { Locked = s.Profile.IsReadOnly(name.Schema) };
             var tab = AddTab(s, name, page);
             page.IsEnabled = false;
             try { await (where == null ? page.Load(0, token) : page.Show(where, token)); }
-            catch { tabs.Items.Remove(tab); throw; }
+            catch { RemoveDocument(tab); throw; }
         });
     }
 
@@ -1295,7 +1300,7 @@ internal sealed partial class MainWindow : Window
         ToolTip.SetTip(tab, table == null ? $"{s.Profile.Name} · SQL" : $"{s.Profile.Name} · {table.Schema}.{table.Table}");
         close.Click += (_, _) => CloseTab(tab);
         tab.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Middle) CloseTab(tab); };
-        tabs.Items.Add(tab);
+        RegisterDocument(tab);
         tabs.SelectedItem = tab;
         UpdateChrome();
         return tab;
@@ -1311,9 +1316,7 @@ internal sealed partial class MainWindow : Window
             UpdateChrome();
             return;
         }
-        int index = tabs.Items.IndexOf(tab);
-        tabs.Items.Remove(tab);
-        if (tabs.ItemCount > 0) tabs.SelectedIndex = Math.Min(index, tabs.ItemCount - 1);
+        RemoveDocument(tab);
         UpdateChrome();
     }
 
