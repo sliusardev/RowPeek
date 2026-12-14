@@ -153,6 +153,18 @@ public class ScreenshotTests
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         ((DataPage)window.tabs.SelectedContent!).undo.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         var table = (DataPage)window.tabs.SelectedContent!;
+        await table.ShowStructure();
+        table.Structure!.AddColumn("manager_id");
+        table.Structure.AddIndex(new("users_name", KeyKind.Index, ["name ASC"]));
+        table.Structure.AddForeign(new("users_manager", KeyKind.Foreign, ["manager_id"], table.Table, ["id"]) { Delete = "SET NULL" });
+        foreach (var (theme, suffix) in new[] { (ThemeVariant.Dark, "dark"), (ThemeVariant.Light, "light") })
+        {
+            Application.Current!.RequestedThemeVariant = theme;
+            Capture(window).Save(Path.Combine(dir, $"structure-{suffix}.png"));
+        }
+        table.Structure.Revert();
+        await table.ShowData();
+        Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
         table.builder.IsVisible = true;
         var conditions = (ScrollViewer)table.builder.Children[1];
         var inputs = ((StackPanel)((StackPanel)conditions.Content!).Children[0]).Children;

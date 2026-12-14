@@ -175,6 +175,7 @@ internal sealed class ConsolePage : Grid
     private readonly HashSet<string> completions = new(StringComparer.OrdinalIgnoreCase);
     private CompletionWindow? completionWindow;
     private bool completionsLoaded;
+    internal Task InitialCompletions { get; }
     private readonly TextBlock completionStatus = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(0, 0, 10, 0) };
     internal DataPage? ResultEditor { get; private set; }
     internal Action ClearEditableResult { get; }
@@ -332,7 +333,7 @@ internal sealed class ConsolePage : Grid
             ShowValue();
         }, RoutingStrategies.Tunnel);
         foreach (var keyword in SqlKeywords) completions.Add(keyword);
-        _ = LoadDbCompletions();
+        InitialCompletions = LoadDbCompletions();
         var highlight = new RunHighlight(editor);
         _ = new StatementFrame(editor, profile.Engine);
         // The selection, or all the text, as one undo step; the caret goes to the start of what was formatted.

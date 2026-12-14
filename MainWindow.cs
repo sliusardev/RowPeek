@@ -411,6 +411,7 @@ internal sealed partial class MainWindow : Window
             if (selected.Count == 1)
             {
                 Add("Open table", () => OpenTable(s, t.Table), idle);
+                Add("Edit structure…", () => OpenTable(s, t.Table, structure: true), idle);
                 Add("Open SQL console", () => { NewConsole(s, t.Table); return Task.CompletedTask; }, idle);
                 Add("Export table…", () => ExportTables(s, selected, null, false), idle);
                 Add("Generate DDL to console", () => GenerateDdl(s, selected, null), idle);
@@ -436,6 +437,8 @@ internal sealed partial class MainWindow : Window
         {
             Add("Open SQL console", () => { NewConsole(s, null, schema: n.Schema); return Task.CompletedTask; }, open && idle);
             bool writable = !s.Profile.IsReadOnly(n.Schema);
+            var create = Add("New table…", () => NewTable(s, n.Schema), open && idle && writable);
+            if (!writable) ToolTip.SetTip(create, Lang.T("{0} is read-only.", n.Schema));
             Add("Search in this database", () => { SearchIn(n); return Task.CompletedTask; }, true);
             Add("Generate DDL to console", () => GenerateDdl(s, [], n.Schema), open && idle);
             Add("Copy name", () => CopyText(n.Schema), true);
@@ -639,7 +642,9 @@ internal sealed partial class MainWindow : Window
             .Select(i => i.Content).OfType<ConsolePage>().ToList();
         pages.AddRange(consoles.Select(c => c.ResultEditor).OfType<DataPage>()
             .Where(page => SameSchema(s.Profile.Engine, page.TargetTable.Schema, schema)));
-        if (readOnly && pages.Any(page => page.HasChanges))
+        var drafts = tabs.Items.OfType<TabItem>().Where(i => i.Tag is Document d && d.Session == s)
+            .Select(i => i.Content).OfType<StructurePage>().Where(page => SameSchema(s.Profile.Engine, page.Schema, schema)).ToList();
+        if (readOnly && (pages.Any(page => page.HasChanges) || drafts.Any(page => page.HasChanges)))
         {
             Warn(s, Lang.T("Submit or undo the changes in {0} first.", schema));
             return;
@@ -653,6 +658,7 @@ internal sealed partial class MainWindow : Window
         catch (Exception ex) { Warn(s, ex.Message); return; }
         foreach (var console in consoles) console.UpdateProfile(s.Profile);
         foreach (var page in pages) page.Locked = readOnly;
+        foreach (var draft in drafts) draft.SetLocked(readOnly);
         UpdateLocks(s);
         s.Status = () => $"{s.Profile.Name} · {Lang.T(readOnly ? "{0} is read-only." : "{0} can be changed again.", schema)}";
         s.StatusTone = "Text.Success";
@@ -1006,7 +1012,7 @@ internal sealed partial class MainWindow : Window
 
     private bool Pending(Session s)
     {
-        var dirty = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Tag is Document d && d.Session == s && t.Content is (DataPage { HasChanges: true } or ConsolePage { HasChanges: true }));
+        var dirty = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Tag is Document d && d.Session == s && t.Content is (DataPage { HasChanges: true } or StructurePage { HasChanges: true } or ConsolePage { HasChanges: true }));
         if (dirty == null) return false;
         tabs.SelectedItem = dirty;
         s.Status = () => $"{s.Profile.Name} · {Lang.T("Save or discard your changes first.")}";
@@ -1240,16 +1246,41 @@ internal sealed partial class MainWindow : Window
     private TableName? ActiveTable(Session s) =>
         tabs.SelectedItem is TabItem { Tag: Document { Table: { } table } d } && d.Session == s ? table : null;
 
+    internal Task NewTable(Session s, string schema)
+    {
+        if (s.Database is not { } db || s.Profile.IsReadOnly(schema)) return Task.CompletedTask;
+        return Run(s, Lang.T("New table…"), async (_, token) =>
+        {
+            var tables = await DbWork.Run(db, () => s.Profile.Tables(db, token), token);
+            var page = new StructurePage(s.Profile, db, new(schema, ""), null, tables,
+                job => Run(s, Lang.T("New table…"), job), (_, ct) => Refresh(s, ct));
+            var tab = AddTab(s, null, page, Lang.T("New table…"));
+            page.Created = async target =>
+            {
+                RemoveDocument(tab);
+                await OpenTable(s, target);
+            };
+        });
+    }
+
     /// Opens the table, or selects its open tab; with <paramref name="where"/> (foreign key navigation) shows the
     /// rows matching it.
-    internal async Task OpenTable(Session s, TableName name, string? where = null)
+    internal async Task OpenTable(Session s, TableName name, string? where = null, bool structure = false)
     {
         if (s.Database is not { } db) return;
         foreach (var item in tabs.Items.OfType<TabItem>())
             if (item.Tag is Document d && d.Session == s && Equals(d.Table, name))
             {
                 tabs.SelectedItem = item;
-                if (where != null && item.Content is DataPage open) await Work(s, token => open.Show(where, token));
+                if (item.Content is DataPage open)
+                {
+                    if (structure) await open.ShowStructure();
+                    else
+                    {
+                        await open.ShowData();
+                        if (where != null && open.Structure == null) await Work(s, token => open.Show(where, token));
+                    }
+                }
                 return;
             }
         await Work(s, async token =>
@@ -1258,9 +1289,11 @@ internal sealed partial class MainWindow : Window
                 job => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), (title, job) => RunJob(s, title, job),
                 () => ImportCsv(s, name))
                 { Locked = s.Profile.IsReadOnly(name.Schema) };
+            page.StructureWork = job => Run(s, Lang.T("Structure") + " · " + name.Table, job);
+            page.RefreshStructure = token => Refresh(s, token);
             var tab = AddTab(s, name, page);
             page.IsEnabled = false;
-            try { await (where == null ? page.Load(0, token) : page.Show(where, token)); }
+            try { await (structure ? page.LoadStructure(token, true) : where == null ? page.Load(0, token) : page.Show(where, token)); }
             catch { RemoveDocument(tab); throw; }
         });
     }
@@ -1371,7 +1404,7 @@ internal sealed partial class MainWindow : Window
     internal void CloseTab(TabItem tab)
     {
         if (tab.Tag is not Document d || d.Session.Busy && tab.Content is Control { IsEnabled: false }) return;
-        if (tab.Content is (DataPage { HasChanges: true } or ConsolePage { HasChanges: true }))
+        if (tab.Content is (DataPage { HasChanges: true } or StructurePage { HasChanges: true } or ConsolePage { HasChanges: true }))
         {
             d.Session.Status = () => $"{d.Session.Profile.Name} · {Lang.T("Save or discard your changes first.")}";
             d.Session.StatusTone = "Text.Warning";

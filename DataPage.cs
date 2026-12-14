@@ -65,7 +65,7 @@ internal sealed partial class DataPage : DockPanel
     private TableCell? editing;
     private string? beforeEdit;
     private bool beforeAssigned;
-    public bool HasChanges => form.HasDraft || rows.Any(row => row.Changed);
+    public bool HasChanges => Structure?.HasChanges == true || form.HasDraft || rows.Any(row => row.Changed);
     public TableName Table => table;
     private string Target => $"{profile.Quote(table.Schema)}.{profile.Quote(table.Table)}";
     private string[]? aliases;
@@ -105,6 +105,7 @@ internal sealed partial class DataPage : DockPanel
         {
             if (locked == value) return;
             locked = value;
+            Structure?.SetLocked(value);
             importCsv.IsEnabled = !locked;
             importCsv.Bind(ToolTip.TipProperty, Lang.Label(locked ? "Read-only" : "Import CSV…"));
             grid.IsReadOnly = !Writable;
@@ -274,6 +275,7 @@ internal sealed partial class DataPage : DockPanel
 
         grid.NumberRows(() => offset);
 
+        if (!resultOnly) InitializeViews();
         where.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await ApplyFilters(); } };
         orderBy.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await ApplyFilters(); } };
         refresh.Click += async (_, _) => await work(t => Load(offset, t));
@@ -282,6 +284,13 @@ internal sealed partial class DataPage : DockPanel
         save.Click += async (_, _) => await Submit();
         AddHandler(KeyDownEvent, async (_, e) =>
         {
+            if (!resultOnly && e.KeyModifiers == KeyModifiers.Alt && e.Key is Key.D1 or Key.D2)
+            {
+                e.Handled = true;
+                if (e.Key == Key.D1) await ShowData(); else await ShowStructure();
+                return;
+            }
+            if (Structure != null) return;
             if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control) && (save.IsEnabled || form.IsKeyboardFocusWithin)) { e.Handled = true; await Submit(); }
             else if (!resultOnly && e.Key == Key.Enter && e.KeyModifiers == (KeyModifiers.Shift | KeyModifiers.Control) && grid.IsKeyboardFocusWithin)
             { e.Handled = true; grid.CommitEdit(); showForm.IsChecked = true; form.filter.Focus(); }
@@ -771,6 +780,7 @@ internal sealed partial class DataPage : DockPanel
 
     internal void Revert()
     {
+        Structure?.Revert();
         form.Commit();
         grid.CancelEdit();
         value.Discard();

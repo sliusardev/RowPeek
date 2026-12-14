@@ -68,7 +68,11 @@ internal static class TableSql
     public static bool PlainIdentifier(string name) =>
         Regex.IsMatch(name, @"^[\p{L}_][\p{L}\p{N}_$]*$") && !Operators.Contains(name);
 
-    public static string Predicate(DbCommand cmd, Profile profile, string input, string[] columns)
+    public static string Predicate(DbCommand cmd, Profile profile, string input, string[] columns) =>
+        Predicate(profile, input, columns, text => Parameter(cmd, text).ParameterName);
+
+    // Index definitions cannot contain bind variables. Use the same grammar with dialect literals.
+    internal static string Predicate(Profile profile, string input, string[] columns, Func<string, string> literal)
     {
         var words = new List<string>();
         bool glue = false; // MySQL resolves built-ins only when "(" follows the name without a space
@@ -80,7 +84,7 @@ internal static class TableSql
             i += word.Length;
             if (char.IsWhiteSpace(word[0])) continue;
             if (glue && word == "(") { words[^1] += "("; glue = false; continue; }
-            if (word[0] == '\'') word = Parameter(cmd, word[1..^1].Replace("''", "'")).ParameterName;
+            if (word[0] == '\'') word = literal(word[1..^1].Replace("''", "'"));
             else if (Operators.Contains(word)) word = word.ToUpperInvariant();
             else if (Functions.Contains(word) && NextIsParenthesis(input, i)) { word = word.ToUpperInvariant(); glue = true; }
             else if (char.IsLetter(word[0]) || word[0] is '_' or '"' or '`')

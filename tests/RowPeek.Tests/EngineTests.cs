@@ -62,7 +62,9 @@ public partial class EngineTests
         {
             await window.OpenTable(session, new(Scratch, "split_view"));
             var table = Assert.IsType<DataPage>(window.tabs.SelectedContent);
-            var console = window.NewConsole(session, null, "SELECT 1");
+            var console = Assert.IsType<ConsolePage>(window.NewConsole(session, null, "SELECT 1"));
+            // The test owns the connection. Do not dispose it while the console is reading the catalog.
+            await console.InitialCompletions;
             window.SplitTab((TabItem)window.tabs.SelectedItem!, false);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.True(table.IsAttachedToVisualTree());
@@ -527,6 +529,47 @@ public partial class EngineTests
         var row = Assert.Single(page.Rows());
         Assert.Equal("plain text", row[0].Display);
         Assert.Equal("5", row[1].Display);
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Edit_table_structure(string engine)
+    {
+        using var s = new Server(engine);
+        var t = new TableName(Scratch, "draft");
+        var p = s.Profile;
+        var model = new TableStructure([new("id", "int", false, null, true, true, null),
+            new("title", "varchar(40)", true, "it's ok", false, false, "note"),
+            new("obsolete", "int", true, null, false, false, null)], [], [], []);
+        await TableDdl.Execute(s.Db, p, TableDdl.Create(p, t, model), default);
+        var name = s.Table("draft");
+        s.Exec($"INSERT INTO {name}(title) VALUES ('saved')");
+        var b = await TableStructure.Load(s.Db, p, t, default);
+        var a = b with
+        {
+            Columns = [b.Columns[0], b.Columns[1] with { Name = "caption", Type = "varchar(90)", Nullable = false },
+                new("parent", "int", true, null, false, false, null)],
+            Indexes = [.. b.Indexes, new("by_caption", KeyKind.UniqueIndex, ["caption DESC"]) { Where = s.MySql ? "" : "id > 0" }],
+            ForeignKeys = [new("ref_parent", KeyKind.Foreign, ["parent"], t, ["id"]) { Delete = "CASCADE" }]
+        };
+        var ddl = TableDdl.Alter(p, t, b, a);
+        if (s.MySql) Assert.Single(ddl);
+        await TableDdl.Execute(s.Db, p, ddl, default);
+        var result = await TableStructure.Load(s.Db, p, t, default);
+        Assert.Equal(["id", "caption", "parent"], result.Columns.Select(c => c.Name));
+        Assert.Equal("note", result.Columns[1].Comment);
+        Assert.False(result.Columns[1].Nullable);
+        Assert.Equal("CASCADE", Assert.Single(result.ForeignKeys).Delete);
+        var index = Assert.Single(result.Indexes, k => k.Name == "by_caption");
+        if (!s.MySql)
+        {
+            Assert.Contains("id", index.Where);
+            Assert.Equal("caption DESC", Assert.Single(index.Columns));
+            await Assert.ThrowsAsync<Npgsql.PostgresException>(() => TableDdl.Execute(s.Db, p,
+                [$"ALTER TABLE {name} DROP COLUMN caption", $"ALTER TABLE {name} ADD COLUMN id int"], default));
+        }
+        Assert.Equal("saved", s.Scalar($"SELECT caption FROM {name}"));
+        s.Exec($"INSERT INTO {name}(parent) VALUES (1)");
+        Assert.Equal("it's ok", s.Scalar($"SELECT caption FROM {name} WHERE parent=1"));
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]

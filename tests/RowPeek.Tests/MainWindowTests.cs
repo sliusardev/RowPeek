@@ -16,6 +16,48 @@ namespace RowPeek.Tests;
 public class MainWindowTests
 {
     [AvaloniaFact]
+    public async Task Structure_requires_review_keeps_drafts_and_refreshes_data()
+    {
+        var (w,s) = await Connected();
+        await w.NewTable(s,"main");
+        var draft = Assert.IsType<StructurePage>(w.tabs.SelectedContent);
+        draft.name.Text = "example";
+        draft.Confirm = preview =>
+        {
+            Assert.Contains("CREATE TABLE",preview.Full);
+            return Task.FromResult(true);
+        };
+        await draft.Apply();
+        var page = Assert.IsType<DataPage>(w.tabs.SelectedContent);
+        await page.ShowStructure();
+        var editor = Assert.IsType<StructurePage>(page.Structure);
+        editor.AddColumn("note");
+        Assert.True(page.HasChanges);
+        editor.Confirm = _ => Task.FromResult(false);
+        await editor.Apply();
+        await page.ShowData();
+        Assert.Same(editor,page.Structure);
+        editor.Confirm = preview =>
+        {
+            Assert.Contains("ADD COLUMN",preview.Full);
+            return Task.FromResult(true);
+        };
+        await editor.Apply();
+        Assert.False(page.HasChanges);
+        await page.ShowData();
+        Assert.Null(page.Structure);
+        Assert.Equal(2,page.GetVisualDescendants().OfType<ResultGrid>().Single().Columns.Count);
+        page.Locked = true;
+        await page.ShowStructure();
+        page.Structure!.AddColumn("blocked");
+        page.Structure.Confirm = _ => throw new InvalidOperationException();
+        await page.Structure.Apply();
+        Assert.True(page.HasChanges);
+        page.Revert();
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Split_documents_follow_focus_and_collapse_on_close()
     {
         var (w, s) = await Connected();
