@@ -170,7 +170,16 @@ internal sealed partial class TableDdl
         sql.AddRange(b.Triggers.Select(t => SqliteDefinition.InSchema(t, schema, "TRIGGER")));
         sql.AddRange(rename);
         sql.AddRange(a.Indexes.Except(b.Indexes).Select(k => Index(k, false, a)));
-        sql.Add($"PRAGMA {schema}.foreign_key_check");
+        // Only this table and the tables that reference it can break: a violation elsewhere in the file is not this edit's.
+        string self = Literal(table.Table), file = Literal(table.Schema);
+        sql.Add($"""
+            SELECT 1 FROM pragma_foreign_key_check({self}, {file})
+            UNION ALL
+            SELECT 1 FROM {schema}.sqlite_schema m JOIN pragma_foreign_key_check(m.name, {file}) c
+            WHERE m.type = 'table' AND c.parent = {self} COLLATE NOCASE
+              AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name, {file}) f WHERE f."table" = {self} COLLATE NOCASE)
+            LIMIT 1
+            """);
         sql.Add("COMMIT");
         sql.Add(On);
         return sql;

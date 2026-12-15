@@ -59,12 +59,16 @@ internal sealed partial class MainWindow
     private Task OpenObject(Session s, SchemaObject o) => o.View
         ? OpenTable(s, new(o.Schema, o.Name), view: true) : ShowDdl(s, o);
 
-    internal Task ShowDdl(Session s, SchemaObject o) => Run(s, Lang.T("Show DDL") + " · " + o.Label, async (_, token) =>
+    internal Task ShowDdl(Session s, SchemaObject o)
     {
-        var db = s.Database!;
-        string sql = await DbWork.Run(db, () => SchemaObjects.Ddl(db, s.Profile, o, token), token);
-        AddTab(s, null, new DdlPage(sql, () => NewConsole(s, null, sql, o.Schema)), o.Label + " · DDL");
-    });
+        int pane = FocusPane;
+        return Run(s, Lang.T("Show DDL") + " · " + o.Label, async (_, token) =>
+        {
+            var db = s.Database!;
+            string sql = await DbWork.Run(db, () => SchemaObjects.Ddl(db, s.Profile, o, token), token);
+            AddTab(s, null, new DdlPage(sql, () => NewConsole(s, null, sql, o.Schema)), o.Label + " · DDL", pane);
+        });
+    }
 
     private async Task ResetSequence(Session s, SchemaObject o)
     {

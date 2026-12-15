@@ -81,14 +81,14 @@ public class ScreenshotTests
         ((ComboBox)rows[2].Children[0]).SelectedItem = "OR";
         await ui.Click(Button("Apply"));
         Assert.Null(ui.Failure);
-        Assert.Equal("title LIKE '%Al%' AND site = 1 OR site = 2", page.where.Text);
+        Assert.Equal("title LIKE '%Al%' ESCAPE '!' AND site = 1 OR site = 2", page.where.Text);
         Assert.Equal(2, page.Rows().Count);
         string dir = Path.Combine(TestApp.RepoRoot, "TestResults", "screens");
         Directory.CreateDirectory(dir);
         Shoot(ui.Window, dir, "filter-builder");
         page.where.Text = "site = 3";
         await ui.Idle();
-        Assert.Contains(bar.GetVisualDescendants().OfType<TextBlock>(), b => b.IsVisible && b.Text == Lang.T("The WHERE text was edited by hand; Apply will replace it."));
+        Assert.Contains(bar.GetVisualDescendants().OfType<TextBlock>(), b => b.IsVisible && b.Text == Lang.T("The WHERE text differs from these conditions; Apply will replace it."));
         await ui.Click(Button("Clear"));
         Assert.Equal("", page.where.Text);
         Assert.Equal(3, page.Rows().Count);

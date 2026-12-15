@@ -23,6 +23,9 @@ internal static class ResultSource
                     return (null, Lang.T("The SQL changes data, so the result cannot be read again"));
                 code = ConsoleGuard.Scan(statement.Text, p.Engine).Code;
             }
+            // MySQL runs the SQL inside /*! … */ (and MariaDB inside /*M! … */), which may join or nest anything:
+            // "/*!80000JOIN t*/" hides the word from the checks below.
+            if (p.Engine == Engine.MySQL && Regex.IsMatch(code, @"/\*M?!")) return (null, unknown);
             if (!Regex.IsMatch(code, @"^\s*SELECT\b", RegexOptions.IgnoreCase) ||
                 Regex.IsMatch(code, @"\b(JOIN|STRAIGHT_JOIN|UNION|EXCEPT|INTERSECT)\b", RegexOptions.IgnoreCase)) return (null, unknown);
             // Providers expose the base table, not which alias supplied each column.

@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using Avalonia.Headless.XUnit;
 using MySqlConnector;
 using Npgsql;
@@ -24,6 +25,56 @@ public class TlsTests
         p = p with { TlsCa = null, TlsCert = file, TlsKey = null };
         Assert.Null(new ProfileDialog(p).Read(true));
         Assert.Equal(file, new ProfileDialog(p with { TlsKey = file }).Read(true)!.TlsKey);
+    }
+
+    [Fact]
+    public void A_rejected_server_certificate_is_explained()
+    {
+        using var caKey = System.Security.Cryptography.RSA.Create(2048);
+        using var otherKey = System.Security.Cryptography.RSA.Create(2048);
+        X509Certificate2 Authority(string name, System.Security.Cryptography.RSA key)
+        {
+            var request = new CertificateRequest($"CN={name}", key, System.Security.Cryptography.HashAlgorithmName.SHA256,
+                System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            return request.CreateSelfSigned(DateTimeOffset.Now.AddDays(-10), DateTimeOffset.Now.AddDays(10));
+        }
+        using var ca = Authority("ca", caKey);
+        using var other = Authority("other", otherKey);
+        X509Certificate2 Server(DateTimeOffset from, DateTimeOffset to)
+        {
+            using var key = System.Security.Cryptography.RSA.Create(2048);
+            var request = new CertificateRequest("CN=db", key, System.Security.Cryptography.HashAlgorithmName.SHA256,
+                System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddDnsName("db.example.com");
+            names.AddIpAddress(System.Net.IPAddress.Loopback);
+            request.CertificateExtensions.Add(names.Build());
+            return request.Create(ca, from, to, [1, 2, 3, 4]);
+        }
+        var now = DateTime.Now;
+        using var good = Server(now.AddDays(-1), now.AddDays(1));
+        Assert.Null(TlsDiagnosis.Explain(good, [ca], "db.example.com", now));
+        Assert.Null(TlsDiagnosis.Explain(good, [ca], "127.0.0.1", now));
+        Assert.Null(TlsDiagnosis.Explain(good, [ca], null, now));
+        Assert.Equal(Lang.T("The server certificate is for {0}, not {1}.", "db.example.com, 127.0.0.1", "db2.example.com"),
+            TlsDiagnosis.Explain(good, [ca], "db2.example.com", now));
+        Assert.Equal(Lang.T("The server certificate is not signed by the chosen CA."), TlsDiagnosis.Explain(good, [other], "db.example.com", now));
+        using var old = Server(now.AddDays(-5), now.AddDays(-2));
+        Assert.Equal(Lang.T("The server certificate expired on {0}.", old.NotAfter.ToString("d")), TlsDiagnosis.Explain(old, [ca], "db.example.com", now));
+        using var early = Server(now.AddDays(2), now.AddDays(5));
+        Assert.Equal(Lang.T("The server certificate is not valid until {0}.", early.NotBefore.ToString("d")), TlsDiagnosis.Explain(early, [ca], "db.example.com", now));
+    }
+
+    [AvaloniaFact]
+    public void Network_paths_are_saved_without_touching_the_share()
+    {
+        const string share = @"\\rowpeek-unreachable.invalid\certs\";
+        var p = Client(false) with { TlsCa = share + "ca.crt", TlsCert = share + "client.crt", TlsKey = share + "client.key" };
+        var read = new ProfileDialog(p).Read(true);
+        Assert.Equal(share + "ca.crt", read!.TlsCa);
+        var lite = new Profile(Guid.NewGuid(), "lite", Engine.SQLite, "", 0, "", share + "data.db", false);
+        Assert.Equal(share + "data.db", new ProfileDialog(lite).Read(true)!.Database);
     }
 
     [Theory, InlineData(true), InlineData(false)]
@@ -93,7 +144,10 @@ public class TlsTests
             Assert.True(locked.IsTlsPasswordFailure(ex), ex.ToString());
         }
         var wrong = await Assert.ThrowsAnyAsync<Exception>(() => Open(p with { TlsCa = FilePath("wrong.crt") }));
-        Assert.Contains("chosen CA", wrong.Message);
+        Assert.Equal(Lang.T("The server certificate is not signed by the chosen CA."), wrong.Message);
+        // The certificate read by the explaining handshake is the server's own.
+        using (var seen = await TlsDiagnosis.ServerCertificate(p.Engine, p.Host, p.Port, 5, default))
+            Assert.True(seen!.MatchesHostname("localhost"), seen?.Subject);
         var missing = await Assert.ThrowsAnyAsync<Exception>(() => Open(p with { TlsCert = null, TlsKey = null }));
         Assert.Contains("client certificate", missing.Message);
         if (Environment.GetEnvironmentVariable("ROWPEEK_SSH") != "1") return;

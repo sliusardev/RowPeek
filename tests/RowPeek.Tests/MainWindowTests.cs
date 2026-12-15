@@ -58,6 +58,100 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task A_page_that_takes_a_while_opens_in_the_pane_it_was_asked_from()
+    {
+        var (w, s) = await Connected();
+        await w.OpenTable(s, new("main", "users"));
+        var users = (TabItem)w.tabs.SelectedItem!;
+        await w.OpenTable(s, new("main", "posts"));
+        var posts = (TabItem)w.tabs.SelectedItem!;
+        w.SplitTab(posts, false);
+        w.Activate(users);
+        var ddl = w.GenerateDdl(s, [new("main", "users")], null);
+        w.Activate(posts); // the focus moves while the DDL is generated
+        await ddl;
+        var console = (TabItem)w.tabs.SelectedItem!;
+        Assert.IsType<ConsolePage>(console.Content);
+        Assert.Equal(0, w.PaneOf(console));
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Closing_an_unsaved_document_in_the_other_pane_brings_it_forward()
+    {
+        var (w, s) = await Connected();
+        await w.OpenTable(s, new("main", "users"));
+        var users = (TabItem)w.tabs.SelectedItem!;
+        var page = (DataPage)users.Content!;
+        page.Rows()[0][1].Set("Grace");
+        await w.OpenTable(s, new("main", "posts"));
+        var posts = (TabItem)w.tabs.SelectedItem!;
+        w.SplitTab(posts, false);
+        // A console in the left pane hides the edited table behind it; the right pane has the focus.
+        w.Activate(users);
+        w.NewConsole(s, null);
+        var console = (TabItem)w.tabs.SelectedItem!;
+        Assert.Equal((0, 1, 0), (w.PaneOf(users), w.PaneOf(posts), w.PaneOf(console)));
+        w.Activate(posts);
+        w.CloseTab(users);
+        Assert.Same(users, w.tabs.SelectedItem);
+        Assert.Contains(users, w.tabs.Items.OfType<TabItem>());
+        Assert.Contains(Lang.T("Save or discard your changes first."), w.status.Text);
+        page.Revert();
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Changing_a_table_structure_resets_console_results_that_edit_it()
+    {
+        var (w, s) = await Connected();
+        var console = w.NewConsole(s, null, "SELECT * FROM users")!;
+        await console.RunSaved();
+        var result = Assert.IsType<DataPage>(console.ResultEditor);
+        await w.OpenTable(s, new("main", "users"));
+        var page = Assert.IsType<DataPage>(w.tabs.SelectedContent);
+        await page.ShowStructure();
+        var editor = page.Structure!;
+        editor.AddColumn("note");
+        bool asked = false;
+        editor.Confirm = _ => { asked = true; return Task.FromResult(true); };
+        result.Rows()[0][1].Set("Grace");
+        await editor.Apply();
+        Assert.False(asked);
+        Assert.Same(console, w.tabs.SelectedContent);
+        Assert.Contains("main.users", w.status.Text);
+        result.Revert();
+        await editor.Apply();
+        Assert.True(asked);
+        Assert.Null(console.ResultEditor);
+        w.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_save_whose_rerun_fails_is_logged_as_saved_with_a_warning()
+    {
+        var (w, s) = await Connected();
+        bool fail = false;
+        ((SqliteConnection)s.Database!).CreateFunction("gate", () => fail ? throw new InvalidOperationException("rerun broke") : 1L);
+        var console = w.NewConsole(s, null, "SELECT * FROM users WHERE gate() = 1")!;
+        await console.RunSaved();
+        var result = Assert.IsType<DataPage>(console.ResultEditor);
+        result.ConfirmChanges = (_, _) => Task.FromResult(true);
+        result.Rows()[0][1].Set("Grace");
+        fail = true;
+        await result.Submit();
+        var op = w.log.Operations[^1];
+        Assert.Equal(OperationState.Succeeded, op.State);
+        Assert.Contains(op.Entries(), e => e.Kind == LogKind.Warning && e.Text.Contains("rerun broke"));
+        Assert.False(console.HasChanges);
+        fail = false;
+        using var cmd = s.Database!.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM users WHERE name='Grace'";
+        Assert.Equal(1L, cmd.ExecuteScalar());
+        w.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Split_documents_follow_focus_and_collapse_on_close()
     {
         var (w, s) = await Connected();
@@ -144,6 +238,21 @@ public class MainWindowTests
         Assert.True(UiSettings.SplitDown);
         Drag(first, new Point(20, 12));
         Assert.False(w.IsSplit);
+        // The left and top halves take the dragged document too.
+        Drag(page, new Point(20, page.Bounds.Height / 2));
+        Assert.True(w.IsSplit);
+        Assert.False(UiSettings.SplitDown);
+        Assert.Equal((0, 1), (w.PaneOf(tab), w.PaneOf(first)));
+        // While split, the halves follow the split: the top edge of the left pane keeps the panes side by side.
+        Drag(page, new Point(20, 5));
+        Assert.False(UiSettings.SplitDown);
+        Assert.Equal((0, 1), (w.PaneOf(tab), w.PaneOf(first)));
+        // Unsplit, the top half splits top and bottom.
+        Drag(first, new Point(20, 12));
+        Assert.False(w.IsSplit);
+        Drag(page, new Point(page.Bounds.Width / 2, 10));
+        Assert.True(UiSettings.SplitDown);
+        Assert.Equal((0, 1), (w.PaneOf(tab), w.PaneOf(first)));
         w.Close();
     }
 
@@ -500,6 +609,51 @@ public class MainWindowTests
         await slow;
         await window.Disconnect(s);
         Assert.Null(s.Database);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_quiet_refresh_holds_the_connection_without_disabling_its_pages()
+    {
+        var (window, s) = await Connected();
+        window.tree.SelectedItem = s.Node;
+        await window.OpenTable(s, new TableName("main", "users"));
+        var page = (Control)((TabItem)window.tabs.Items[0]!).Content!;
+        var gate = new TaskCompletionSource();
+        var quiet = window.Work(s, _ => gate.Task, quiet: true);
+        Assert.True(s.Busy);
+        Assert.True(page.IsEnabled);
+        Assert.DoesNotContain(Lang.T("Running…"), window.status.Text);
+        await window.Work(s, _ => Task.CompletedTask, quiet: true); // skipped silently while busy
+        Assert.DoesNotContain(Lang.T("Another operation is still running."), window.status.Text);
+        gate.SetResult();
+        await quiet;
+        Assert.False(s.Busy);
+        gate = new TaskCompletionSource();
+        var loud = window.Work(s, _ => gate.Task);
+        Assert.False(page.IsEnabled);
+        gate.SetResult();
+        await loud;
+        Assert.True(page.IsEnabled);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_console_on_a_busy_or_closed_connection_says_why_it_did_not_open()
+    {
+        var (window, s) = await Connected();
+        window.tree.SelectedItem = s.Node;
+        var gate = new TaskCompletionSource();
+        var slow = window.Work(s, _ => gate.Task);
+        Assert.Null(window.NewConsole(s, null, "SELECT 1"));
+        Assert.Contains(Lang.T("The connection is busy. Try again when the current operation finishes."), window.status.Text);
+        Assert.Equal("Text.Warning", s.StatusTone);
+        gate.SetResult();
+        await slow;
+        await window.Disconnect(s);
+        Assert.Null(window.NewConsole(s, null, "SELECT 1"));
+        Assert.Contains(Lang.T("Connect first."), window.status.Text);
+        Assert.Empty(window.tabs.Items);
         window.Close();
     }
 

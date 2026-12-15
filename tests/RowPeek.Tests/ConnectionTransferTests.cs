@@ -1,3 +1,5 @@
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
 using Avalonia.Headless.XUnit;
 using Xunit;
 
@@ -39,6 +41,33 @@ public class ConnectionTransferTests
     [Theory, InlineData("{"), InlineData("{}"), InlineData("[]"),
      InlineData("""{"format":"rowpeek-connections","version":1,"connections":[{}]}""")]
     public void Rejects_invalid_files(string json) => Assert.Throws<FormatException>(() => ConnectionTransfer.Plan(json, []));
+
+    [AvaloniaFact]
+    public void Preview_warns_about_tls_files_that_are_not_here()
+    {
+        string here = typeof(Profile).Assembly.Location;
+        var json = ConnectionTransfer.Export([p with { TlsCa = here, TlsCert = "gone.crt", TlsKey = @"\\evil\share\client.key" }], true);
+        var item = Assert.Single(ConnectionTransfer.Plan(json, []).Items);
+        Assert.Equal(["gone.crt", @"\\evil\share\client.key"], item.MissingTls);
+        var d = new ConnectionImportDialog(ConnectionTransfer.Plan(json, []));
+        var texts = d.Window.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
+        Assert.Contains(Lang.T("TLS file not found: {0}", "gone.crt"), texts);
+        Assert.Contains(Lang.T("Network path, not checked: {0}", @"\\evil\share\client.key"), texts);
+        d.Window.Close();
+        // A plain connection ignores TLS paths it does not use.
+        Assert.Empty(Assert.Single(ConnectionTransfer.Plan(ConnectionTransfer.Export([p with { Remote = false, TlsCert = "gone.crt" }], true), []).Items).MissingTls);
+    }
+
+    [Fact]
+    public async Task Files_past_the_size_limit_are_refused_before_parsing()
+    {
+        var json = ConnectionTransfer.Export([p], true);
+        using (var small = new MemoryStream(System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(json)).ToArray()))
+            Assert.Equal(json, await ConnectionTransfer.ReadFile(small));
+        using var large = new MemoryStream(new byte[ConnectionTransfer.MaxFileMegabytes * 1024 * 1024 + 1]);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ConnectionTransfer.ReadFile(large));
+        Assert.Equal(Lang.T("The file is larger than {0} MB, so it is not a RowPeek connections file.", ConnectionTransfer.MaxFileMegabytes), error.Message);
+    }
 
     [AvaloniaFact]
     public void Preview_selects_only_new_and_renamed_profiles()

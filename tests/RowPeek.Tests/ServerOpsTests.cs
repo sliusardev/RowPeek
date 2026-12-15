@@ -44,13 +44,28 @@ public class ServerOpsTests
         owner.Close();
     }
 
+    [AvaloniaFact]
+    public void Session_and_user_confirmations_name_a_production_connection()
+    {
+        using var sqlite = new Sqlite();
+        var owner = new MainWindow();
+        var server = owner.AddSession(sqlite.Profile with { Id = Guid.NewGuid(), Name = "shop", Engine = Engine.MySQL, Tier = DeploymentTier.Production });
+        var sessions = new SessionsPage(owner, server);
+        var row = new ServerSession(7, "app", "10.0.0.1", "orders", "Query", "", "", 3, "SELECT 1", false, false, false);
+        string message = sessions.StopMessage(row, true);
+        Assert.StartsWith($"{Lang.T("Production")} · shop · orders", message);
+        Assert.Contains(Lang.T("Close session {0} ({1})? Its open transaction is rolled back.", 7, "app"), message);
+        Assert.Equal($"{Lang.T("Production")} · shop · app@%", new UsersPage(owner, server).Banner("app@%"));
+        owner.Close();
+    }
+
     [Theory, InlineData(true), InlineData(false)]
     public void Quotes_accounts_and_masks_secrets(bool mysql)
     {
         var p = new Profile(Guid.Empty, "", mysql ? Engine.MySQL : Engine.PostgreSQL, "", 0, "", "", false);
         var ops = new ServerOps(p);
         var user = new Account("o'brien\"x", "%");
-        string name = mysql ? "'o''brien\"x'@'%'" : "\"o'brien\"\"x\"";
+        string name = mysql ? "`o'brien\"x`@`%`" : "\"o'brien\"\"x\"";
         foreach (bool create in new[] { true, false })
         {
             var sql = ops.Password(user, "secret'word", create);
@@ -109,6 +124,16 @@ public partial class EngineTests
             Assert.DoesNotContain("secret", failure.Message);
             Assert.Contains(await ops.Users(db, default), x => x.Name == user.Name);
             Assert.Contains(target, await ops.Targets(db, default));
+            if (!server.MySql)
+            {
+                // CONNECT comes through PUBLIC: listed, but not as the role's own grant it could revoke.
+                var inherited = await ops.Privileges(db, user, default);
+                Assert.Contains(inherited, x => x.Target == null && x.Object.EndsWith("(PUBLIC)") && x.Rights.Contains("CONNECT"));
+                Assert.DoesNotContain(inherited, x => x.Target?.Kind == "DATABASE");
+                await Apply(ops.Grant(user, new("DATABASE", p.Database), ["CREATE"]));
+                Assert.Contains(await ops.Privileges(db, user, default), x => x.Target == new GrantTarget("DATABASE", p.Database) && x.Rights == "CREATE");
+                await Apply(ops.Grant(user, new("DATABASE", p.Database), ["CREATE"], true));
+            }
             if (!server.MySql) await Apply(ops.Grant(user, new("SCHEMA", Scratch), ["USAGE"]));
             await Apply(ops.Grant(user, target, ["SELECT"]));
             Assert.Contains(await ops.Privileges(db, user, default), x => x.Target == target && x.Rights.Contains("SELECT"));
@@ -127,6 +152,63 @@ public partial class EngineTests
         finally
         {
             server.Exec($"DROP TABLE {server.Table("items")}");
+            await Apply(ops.Drop(user));
+        }
+    }
+
+    [EngineTheory, InlineData("mysql")]
+    public async Task MariaDb_roles_are_named_without_a_host_and_have_no_password(string engine)
+    {
+        using var server = new Server(engine);
+        var ops = new ServerOps(server.Profile);
+        var log = new OperationLog().Start("test", "");
+        bool maria = server.Db.ServerVersion.Contains("MariaDB", StringComparison.OrdinalIgnoreCase);
+        server.Exec("CREATE ROLE rp_role");
+        try
+        {
+            var role = Assert.Single(await ops.Users(server.Db, default), a => a.Name == "rp_role");
+            Assert.Equal(maria, role.Role);
+            if (!maria) return;
+            Assert.Equal("", role.Host);
+            Assert.Throws<InvalidOperationException>(() => ops.Password(role, "x", false));
+            server.Exec($"CREATE TABLE {server.Table("rr")}(id int)");
+            var target = new GrantTarget("TABLE", Scratch, "rr");
+            await ops.Apply(server.Db, ops.Grant(role, target, ["SELECT"]), log, default);
+            Assert.Contains(await ops.Privileges(server.Db, role, default), x => x.Target == target);
+            Assert.Equal("DROP ROLE `rp_role`;", ops.Drop(role).Sql);
+            await ops.Apply(server.Db, ops.Drop(role), log, default);
+            Assert.DoesNotContain(await ops.Users(server.Db, default), a => a.Name == "rp_role");
+        }
+        finally { server.Exec("DROP ROLE IF EXISTS rp_role"); }
+    }
+
+    [EngineTheory, InlineData("mysql")]
+    public async Task Accounts_with_quotes_and_backslashes_work_under_no_backslash_escapes(string engine)
+    {
+        using var server = new Server(engine);
+        var p = server.Profile;
+        var ops = new ServerOps(p);
+        var db = server.Db;
+        var log = new OperationLog().Start("test", "");
+        server.Exec("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')");
+        var user = new Account("rp_o'b\\x", "%");
+        const string secret = "Rp24!se\\cr'et";
+        var target = new GrantTarget("TABLE", Scratch, "nbe");
+        server.Exec($"CREATE TABLE {server.Table("nbe")}(id INT)");
+        Task Apply(AdminSql sql) => ops.Apply(db, sql, log, default);
+        await Apply(ops.Password(user, secret, true));
+        try
+        {
+            Assert.Contains("NO_BACKSLASH_ESCAPES", server.Scalar("SELECT @@SESSION.sql_mode"));
+            Assert.Contains(await ops.Users(db, default), x => x.Name == user.Name);
+            await Apply(ops.Grant(user, target, ["SELECT"]));
+            Assert.Contains(await ops.Privileges(db, user, default), x => x.Target == target && x.Rights.Contains("SELECT"));
+            using var login = (p with { User = user.Name, Password = secret }).CreateConnection();
+            await login.OpenAsync();
+        }
+        finally
+        {
+            server.Exec($"DROP TABLE {server.Table("nbe")}");
             await Apply(ops.Drop(user));
         }
     }

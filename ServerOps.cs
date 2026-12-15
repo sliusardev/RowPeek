@@ -12,7 +12,9 @@ internal record ServerSession(long Id, string User, string Client, string Databa
 
 internal record Account(string Name, string Host, string Details = "")
 {
-    public string Label => Host == "" ? Name : $"{Name}@{Host}";
+    /// A MariaDB role: named without a host, has no password.
+    public bool Role { get; init; }
+    public string Label => Role ? $"{Name} ({Lang.T("role")})" : Host == "" ? Name : $"{Name}@{Host}";
     public override string ToString() => Label;
 }
 
@@ -98,9 +100,11 @@ internal sealed class ServerOps(Profile p)
             var fields = await Read(db, "SHOW COLUMNS FROM mysql.user", r => S(r,0), token);
             var cols = new[] { "plugin", "account_locked", "password_expired", "password_lifetime", "password_last_changed" }
                 .Where(x => fields.Contains(x, StringComparer.OrdinalIgnoreCase)).ToArray();
-            return await Read(db, "SELECT User,Host" + string.Concat(cols.Select(x => "," + p.Quote(x))) +
-                " FROM mysql.user ORDER BY User,Host", r => new Account(S(r,0), S(r,1),
-                    string.Join("  ", cols.Select((x,i) => x + "=" + S(r,i+2)))), token);
+            string role = fields.Contains("is_role", StringComparer.OrdinalIgnoreCase) ? "is_role" : "'N'";
+            return await Read(db, $"SELECT User,Host,{role}" + string.Concat(cols.Select(x => "," + p.Quote(x))) +
+                " FROM mysql.user ORDER BY User,Host", r => S(r,2) == "Y"
+                    ? new Account(S(r,0), "", "") { Role = true }
+                    : new Account(S(r,0), S(r,1), string.Join("  ", cols.Select((x,i) => x + "=" + S(r,i+3)))), token);
         }
         catch (MySqlConnector.MySqlException ex) when (ex.Number is 1044 or 1142 or 1143)
         {
@@ -123,24 +127,27 @@ internal sealed class ServerOps(Profile p)
     {
         if (My)
         {
-            await CheckMode(db, Name(user), token);
             return await Read(db, $"SHOW GRANTS FOR {Name(user)}", r => ParseGrant(S(r,0)), token);
         }
+        // Own grants and those every role has through PUBLIC (grantee 0); an empty ACL means the built-in defaults.
+        // A PUBLIC right cannot be revoked from one role, so it is listed without a target.
         return await Read(db, """
             WITH u AS (SELECT oid FROM pg_roles WHERE rolname=@v0),
             rights AS (
-              SELECT 'DATABASE' kind, datname ns, '' obj, priv
-              FROM pg_database, u, unnest(ARRAY['CONNECT','TEMPORARY','CREATE']) priv
-              WHERE has_database_privilege(u.oid,pg_database.oid,priv)
-              UNION ALL SELECT 'SCHEMA',nspname,'',privilege_type FROM pg_namespace n,
-                LATERAL aclexplode(nspacl) a,u WHERE a.grantee=u.oid
-              UNION ALL SELECT 'TABLE',nspname,relname,privilege_type FROM pg_class c
+              SELECT 'DATABASE' kind, datname ns, '' obj, privilege_type priv, a.grantee = 0 pub FROM pg_database d,
+                LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a, u
+                WHERE a.grantee IN (u.oid, 0) AND NOT d.datistemplate
+              UNION ALL SELECT 'SCHEMA',nspname,'',privilege_type,a.grantee = 0 FROM pg_namespace n,
+                LATERAL aclexplode(coalesce(nspacl, acldefault('n', nspowner))) a,u WHERE a.grantee IN (u.oid, 0)
+                AND nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'
+              UNION ALL SELECT 'TABLE',nspname,relname,privilege_type,a.grantee = 0 FROM pg_class c
                 JOIN pg_namespace n ON n.oid=c.relnamespace, LATERAL aclexplode(c.relacl) a,u
-                WHERE a.grantee=u.oid AND relkind IN ('r','v','m','p','f'))
-            SELECT kind,ns,obj,string_agg(priv,', ' ORDER BY priv) FROM rights GROUP BY kind,ns,obj ORDER BY 1,2,3
+                WHERE a.grantee IN (u.oid, 0) AND relkind IN ('r','v','m','p','f')
+                AND nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema')
+            SELECT kind,ns,obj,string_agg(priv,', ' ORDER BY priv),pub FROM rights GROUP BY kind,ns,obj,pub ORDER BY 1,2,3,5
             """, r => {
                 var t = new GrantTarget(S(r,0), S(r,1), S(r,2));
-                return new Permission(t.ToString(), S(r,3), t);
+                return r[4] is true ? new Permission(t + "  (PUBLIC)", S(r,3), null) : new Permission(t.ToString(), S(r,3), t);
             }, token, user.Name);
     }
 
@@ -167,11 +174,13 @@ internal sealed class ServerOps(Profile p)
         return (My ? "" : "E") + text.Replace("\\", "\\\\");
     }
 
-    string Name(Account u) => My ? $"{Literal(u.Name)}@{Literal(u.Host)}" : p.Quote(u.Name);
+    // MySQL takes user and host as identifiers too; backticks read the same whatever NO_BACKSLASH_ESCAPES says.
+    string Name(Account u) => My && !u.Role ? $"{p.Quote(u.Name)}@{p.Quote(u.Host)}" : p.Quote(u.Name);
 
     public AdminSql Password(Account u, string password, bool create, bool login = true,
         bool createDb = false, bool createRole = false, bool super = false, bool tls = false)
     {
+        if (u.Role) throw new InvalidOperationException(Lang.T("A role has no password."));
         string prefix = (create ? "CREATE " : "ALTER ") + (My ? "USER " : "ROLE ") + Name(u);
         if (!My && create) prefix += login ? " LOGIN" : " NOLOGIN";
         prefix += My ? " IDENTIFIED BY " : " PASSWORD ";
@@ -180,7 +189,7 @@ internal sealed class ServerOps(Profile p)
         return new(prefix + Literal(password) + suffix + ";", prefix + "'••••••'" + suffix + ";");
     }
 
-    public AdminSql Drop(Account u) => new($"DROP {(My ? "USER" : "ROLE")} {Name(u)};");
+    public AdminSql Drop(Account u) => new($"DROP {(My && !u.Role ? "USER" : "ROLE")} {Name(u)};");
 
     public string[] Options(GrantTarget t) => (My ? t.Kind switch {
         "TABLE" => "SELECT INSERT UPDATE DELETE CREATE DROP ALTER INDEX REFERENCES TRIGGER",
@@ -214,20 +223,22 @@ internal sealed class ServerOps(Profile p)
         return new(sql);
     }
 
-    async Task CheckMode(DbConnection db, string text, CancellationToken token)
-    {
-        if (!My || !text.Contains('\\')) return;
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT @@sql_mode";
-        if ((await cmd.ExecuteScalarAsync(token))?.ToString()?.Contains("NO_BACKSLASH_ESCAPES") == true)
-            throw new InvalidOperationException("NO_BACKSLASH_ESCAPES");
-    }
-
     public async Task Apply(DbConnection db, AdminSql sql, LogOperation log, CancellationToken token)
     {
         if (Locked) throw new InvalidOperationException(Lang.T("Read-only"));
-        await CheckMode(db, sql.Sql, token);
         using var cmd = db.CreateCommand();
+        // A password literal escapes its backslashes; NO_BACKSLASH_ESCAPES would keep them doubled, so it is off for this statement.
+        string? mode = null;
+        if (My && sql.Sql.Contains('\\'))
+        {
+            cmd.CommandText = "SELECT @@SESSION.sql_mode";
+            string current = (await cmd.ExecuteScalarAsync(token))?.ToString() ?? "";
+            if (current.Contains("NO_BACKSLASH_ESCAPES", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = current;
+                await SetMode(string.Join(",", current.Split(',').Where(m => !m.Equals("NO_BACKSLASH_ESCAPES", StringComparison.OrdinalIgnoreCase))), token);
+            }
+        }
         cmd.CommandText = sql.Sql;
         var clock = Stopwatch.StartNew();
         try { await cmd.ExecuteNonQueryAsync(token); }
@@ -240,6 +251,20 @@ internal sealed class ServerOps(Profile p)
             };
             throw new InvalidOperationException(Lang.T("Password operation failed ({0}).", code));
         }
-        finally { log.Statement(sql.Display, clock.Elapsed, null); }
+        finally
+        {
+            log.Statement(sql.Display, clock.Elapsed, null);
+            // A failed restore (a dropped connection) must not hide the statement's own error.
+            if (mode != null)
+                try { await SetMode(mode, CancellationToken.None); }
+                catch (DbException ex) { log.Add(LogKind.Warning, Lang.T("Could not restore sql_mode: {0}", ex.Message)); }
+        }
+
+        async Task SetMode(string value, CancellationToken ct)
+        {
+            using var set = db.CreateCommand();
+            set.CommandText = "SET SESSION sql_mode = " + TableSql.Parameter(set, value).ParameterName;
+            await set.ExecuteNonQueryAsync(ct);
+        }
     }
 }

@@ -44,7 +44,7 @@ internal sealed class UsersPage : ServerPage
                 if (Selected == u) Display(rows);
             });
         };
-        void Action(string key, Func<Account?,Task<AdminSql?>> edit, bool create = false, bool revoke = false, bool danger = false)
+        void Action(string key, Func<Account?,Task<AdminSql?>> edit, bool create = false, bool revoke = false, bool danger = false, bool password = false)
         {
             var button = Dialogs.Action(key, danger, danger);
             button.Margin = new Thickness(3,0);
@@ -52,8 +52,9 @@ internal sealed class UsersPage : ServerPage
             void Update()
             {
                 bool locked = Ops.Locked || revoke && GrantRow?.Target is { } t && Ops.LockedTarget(t);
-                button.IsEnabled = !locked && (create || Selected != null) && (!revoke || GrantRow?.Target != null);
-                ToolTip.SetTip(button, locked ? Lang.T("Read-only") : null);
+                bool role = password && Selected?.Role == true;
+                button.IsEnabled = !locked && !role && (create || Selected != null) && (!revoke || GrantRow?.Target != null);
+                ToolTip.SetTip(button, locked ? Lang.T("Read-only") : role ? Lang.T("A role has no password.") : null);
             }
             users.SelectionChanged += (_, _) => Update();
             grants.SelectionChanged += (_, _) => Update();
@@ -62,7 +63,7 @@ internal sealed class UsersPage : ServerPage
                 if (Ops.Locked || Session.Busy) return;
                 var u = create ? null : Selected;
                 if (await edit(u) is not { } sql) return;
-                if (!await SqlPreviewDialog.Show(Owner, Lang.T(key), u?.Label ?? "", new(sql.Display,null),
+                if (!await SqlPreviewDialog.Show(Owner, Lang.T(key), Banner(u?.Label), new(sql.Display,null),
                     danger: danger || revoke, enterConfirms: false)) return;
                 await Owner.Run(Session, Lang.T(key), async (log, token) => {
                     await Ops.Apply(Db, sql, log, token);
@@ -78,7 +79,7 @@ internal sealed class UsersPage : ServerPage
             return targets == null ? null : await Grant(u!, targets).ShowDialog<AdminSql?>(Owner);
         });
         Action("Revoke…", u => Grant(u!, [GrantRow!.Target!], GrantRow).ShowDialog<AdminSql?>(Owner), revoke: true);
-        Action("Change password…", u => Edit(u).ShowDialog<AdminSql?>(Owner));
+        Action("Change password…", u => Edit(u).ShowDialog<AdminSql?>(Owner), password: true);
         Action("Drop user…", u => Edit(u, true).ShowDialog<AdminSql?>(Owner), danger: true);
     }
 
@@ -101,7 +102,7 @@ internal sealed class UsersPage : ServerPage
             !a.Name.StartsWith("pg_", StringComparison.Ordinal)).ToList();
         users.SelectedItem = null;
         users.ItemsSource = visible;
-        users.SelectedItem = visible.FirstOrDefault(a => a.Name == previous?.Name && a.Host == previous.Host) ?? visible.FirstOrDefault();
+        users.SelectedItem = visible.FirstOrDefault(a => a.Name == previous?.Name && a.Host == previous.Host && a.Role == previous.Role) ?? visible.FirstOrDefault();
     }
 
     static Window Form(string title, StackPanel body, Func<AdminSql?> build)

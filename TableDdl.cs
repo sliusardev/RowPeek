@@ -57,7 +57,13 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         RegexOptions.IgnoreCase);
     private string Default(ColumnInfo c)
     {
-        if (!c.Expression) return Literal(c.Default!);
+        if (!c.Expression)
+        {
+            // MySQL reports a BIT default as b'101' and a binary one in hex; both are literals already.
+            if (My && c.Type.StartsWith("bit", StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(c.Default!, "^b'[01]*'$")) return c.Default!;
+            if (My && Regex.IsMatch(c.Type, "binary|blob", RegexOptions.IgnoreCase) && Regex.IsMatch(c.Default!, "^0x[0-9A-Fa-f]*$")) return c.Default!;
+            return Literal(c.Default!);
+        }
         string sql = Fragment(c.Default!);
         return My && !BareDefault.IsMatch(sql.Trim()) ? "(" + sql + ")" : sql;
     }
@@ -70,7 +76,7 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         if (c.AutoIncrement && Lite)
         {
             if (!c.PrimaryKey || !c.Type.Equals("INTEGER", StringComparison.OrdinalIgnoreCase)) throw Invalid();
-            sql += " PRIMARY KEY AUTOINCREMENT";
+            sql += c.OriginalName != null && c.Extra == "" ? " PRIMARY KEY" : " PRIMARY KEY AUTOINCREMENT";
         }
         if (!c.Nullable) sql += " NOT NULL";
         if (c.Default != null) sql += " DEFAULT " + Default(c);
@@ -92,13 +98,20 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         return $"CONSTRAINT {Q(k.Name)} FOREIGN KEY {Names(k.Columns)} REFERENCES {target} {Names(k.TargetColumns)} ON UPDATE {k.Update} ON DELETE {k.Delete}";
     }
 
-    internal string Index(KeyInfo k, bool alter, TableStructure model)
+    internal string Index(KeyInfo k, bool alter, TableStructure model, TableStructure? original = null)
     {
+        var names = model.Columns.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
         string Column(string name)
         {
             var order = Regex.Match(name, @"\s+(ASC|DESC)$", RegexOptions.IgnoreCase);
-            string col = name[..(name.Length - order.Length)];
+            string col = name[..(name.Length - order.Length)].Trim();
             if (!My && col.StartsWith('"') && col.EndsWith('"') && col.Length > 1) col = col[1..^1].Replace("\"\"", "\"");
+            if (names.Contains(col)) return Q(col) + order.Value;
+            // MySQL prefix part: name(10).
+            if (My && Regex.Match(col, @"^(.+)\((\d+)\)$") is { Success: true } prefix && names.Contains(prefix.Groups[1].Value))
+                return Q(prefix.Groups[1].Value) + "(" + prefix.Groups[2].Value + ")" + order.Value;
+            // An expression part keeps its own parentheses: (lower(name)).
+            if (col.StartsWith('(') && col.EndsWith(')')) return "(" + Fragment(col) + ")" + order.Value;
             return Q(col) + order.Value;
         }
         if (k.Method.Length > 0 && !Methods(p.Engine).Contains(k.Method)) throw Invalid();
@@ -107,7 +120,11 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         if (My && k.Method is "FULLTEXT" or "SPATIAL") { kind = k.Method + " "; method = ""; }
         string name = Lite ? Q(table.Schema) + "." + Q(k.Name) : Q(k.Name);
         string on = alter ? "" : " ON " + (Lite ? Q(table.Table) : Target);
-        string where = k.Where == "" ? "" : " WHERE " + TableSql.Predicate(p, Fragment(k.Where), model.Columns.Select(c => c.Name).ToArray(), Literal);
+        // A condition the server wrote for an index of this table (casts, COLLATE) is kept as it is; one typed in the
+        // editor goes through the filter grammar.
+        string where = k.Where == "" ? ""
+            : original?.Indexes.Any(o => o.Where == k.Where) == true ? " WHERE " + Fragment(k.Where)
+            : " WHERE " + TableSql.Predicate(p, Fragment(k.Where), model.Columns.Select(c => c.Name).ToArray(), Literal);
         return (alter ? "ADD " : "CREATE ") + kind + "INDEX " + name + (My ? method + on : on + method) +
             " (" + string.Join(", ", k.Columns.Select(Column)) + ")" + where;
     }
@@ -122,6 +139,8 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         var pk = Primary(s);
         if (pk.Length > 0 && !(Lite && s.Columns.Any(c => c.AutoIncrement))) fields.Add("PRIMARY KEY " + Names(pk));
         fields.AddRange(s.ForeignKeys.Select(Foreign));
+        // MySQL commits each DDL statement, so its indexes go inside CREATE TABLE: a bad index then leaves no half-made table.
+        if (My) fields.AddRange(s.Indexes.Select(k => Index(k, true, s)["ADD ".Length..]));
         if (My && !Regex.IsMatch(s.Storage, @"^\w+$")) throw Invalid();
         return $"CREATE TABLE {Target} (\n  {string.Join(",\n  ", fields)}\n)" + (My ? " ENGINE=" + s.Storage : "");
     }
@@ -130,7 +149,7 @@ internal sealed partial class TableDdl(Profile p, TableName table)
     {
         var d = new TableDdl(p, t);
         var sql = new List<string> { d.CreateTable(s) };
-        sql.AddRange(s.Indexes.Select(k => d.Index(k, false, s)));
+        if (p.Engine != Engine.MySQL) sql.AddRange(s.Indexes.Select(k => d.Index(k, false, s)));
         if (p.Engine == Engine.PostgreSQL) sql.AddRange(s.Columns.Where(c => c.Comment != null).Select(d.Comment));
         return sql;
     }
@@ -211,8 +230,8 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         if (pk && Primary(a).Length > 0) Change("ADD PRIMARY KEY " + Names(Primary(a)));
         foreach (var k in a.Indexes.Except(b.Indexes))
         {
-            if (My) Change(Index(k, true, a));
-            else sql.Add(Index(k, false, a));
+            if (My) Change(Index(k, true, a, b));
+            else sql.Add(Index(k, false, a, b));
         }
         foreach (var k in a.ForeignKeys.Except(b.ForeignKeys)) Change("ADD " + Foreign(k));
         if (clauses.Count > 0) sql.Add($"ALTER TABLE {Target}\n  " + string.Join(",\n  ", clauses));
@@ -245,7 +264,8 @@ internal sealed partial class TableDdl(Profile p, TableName table)
                 token.ThrowIfCancellationRequested();
                 if (statement is Off or On or "BEGIN" or "COMMIT") continue;
                 cmd.CommandText = statement;
-                if (statement.StartsWith("PRAGMA ", StringComparison.Ordinal))
+                // The rebuild's foreign key check: any row back means a violation.
+                if (statement.StartsWith("SELECT ", StringComparison.Ordinal))
                 {
                     if (await cmd.ExecuteScalarAsync(token) != null) throw new InvalidOperationException(Lang.T("Foreign key check failed."));
                 }

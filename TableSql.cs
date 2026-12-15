@@ -17,6 +17,13 @@ internal static class TableSql
         return p;
     }
 
+    /// PostgreSQL types made after the connection opened (an enum, a domain, an extension's types) cannot be read
+    /// until Npgsql reloads its list of types.
+    internal static async Task ReloadTypes(DbConnection db, CancellationToken token)
+    {
+        if (db is Npgsql.NpgsqlConnection pg) await pg.ReloadTypesAsync(token);
+    }
+
     public static async Task<string[]> Keys(DbConnection db, Profile profile, TableName table, CancellationToken token)
     {
         using var cmd = db.CreateCommand();
@@ -57,7 +64,7 @@ internal static class TableSql
     // Accept predicates over visible columns. Identifiers are re-quoted and string literals bound.
     private static readonly Regex Tokens = new("""\G(?:\s+|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_$]*|<>|!=|>=|<=|[()=<>+*/%,-])""");
     private static readonly HashSet<string> Operators = new(StringComparer.OrdinalIgnoreCase)
-        { "AND", "OR", "NOT", "IS", "NULL", "LIKE", "ILIKE", "IN", "BETWEEN", "TRUE", "FALSE",
+        { "AND", "OR", "NOT", "IS", "NULL", "LIKE", "ILIKE", "ESCAPE", "IN", "BETWEEN", "TRUE", "FALSE",
           "CURRENT_DATE", "CURRENT_TIMESTAMP" };
     // Side-effect-free scalar functions allowed in filters when followed by "(".
     private static readonly HashSet<string> Functions = new(StringComparer.OrdinalIgnoreCase)

@@ -33,6 +33,8 @@ internal sealed class StructurePage : DockPanel
     private bool Lite => profile.Engine == Engine.SQLite;
     internal Func<TableName, Task>? Created;
     internal Func<ReviewSql, Task<bool>>? Confirm;
+    /// False when another document has unsaved edits of this table (the owner says which and brings it forward).
+    internal Func<bool>? CanApply;
     private sealed class Row<T>(T value, bool added = false)
     {
         public T Original = value;
@@ -126,7 +128,24 @@ internal sealed class StructurePage : DockPanel
     private record Field<T>(string Title, int Width, Func<T, string> Get, Func<T, string, T> Set, string[]? Options = null, bool Flag = false);
     private static Field<T> Toggle<T>(string title, int width, Func<T, bool> get, Func<T, bool, T> set) =>
         new(title, width, x => get(x) ? "1" : "0", (x, v) => set(x, v == "1"), Flag: true);
-    private static string[] Split(string value) => value.Split(',', StringSplitOptions.TrimEntries);
+    /// Comma-separated names; commas inside parentheses or quotes belong to an index expression: (coalesce(a, b)).
+    internal static string[] Split(string value)
+    {
+        var parts = new List<string>();
+        int depth = 0, start = 0;
+        char quote = '\0';
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (quote != 0) { if (c == quote) quote = '\0'; continue; }
+            if (c is '\'' or '"' or '`') quote = c;
+            else if (c == '(') depth++;
+            else if (c == ')') depth--;
+            else if (c == ',' && depth == 0) { parts.Add(value[start..i].Trim()); start = i + 1; }
+        }
+        parts.Add(value[start..].Trim());
+        return parts.ToArray();
+    }
     private static string Join(IReadOnlyList<string>? names) => string.Join(", ", names ?? []);
     private static string? Optional(string text) => text == "" ? null : text;
 
@@ -210,7 +229,9 @@ internal sealed class StructurePage : DockPanel
         {
             var line = Line();
             bool protect = r.Value is ColumnInfo { Generated: true } || r.Value is KeyInfo k && k.Kind != KeyKind.Foreign &&
-                (Lite && !r.Added && k.Sql == null || original.Keys.Any(x => x.Name == k.OriginalName && (x.Kind == KeyKind.Primary || !My)));
+                (Lite && !r.Added && k.Sql == null || k.Fixed || original.Keys.Any(x => x.Name == k.OriginalName && (x.Kind == KeyKind.Primary || !My)));
+            if (r.Value is KeyInfo { Fixed: true })
+                ToolTip.SetTip(line, Lang.T("This index uses an operator class or collation. Change it in the SQL console."));
             void Tool(Button tool, Action click, bool enabled = true)
             {
                 tool.IsEnabled = enabled;
@@ -303,11 +324,11 @@ internal sealed class StructurePage : DockPanel
         try
         {
             var sql = creating ? TableDdl.Create(profile, target, Model) : TableDdl.Alter(profile, target, original, Model);
-            if (sql.Count == 0) return;
+            if (sql.Count == 0 || CanApply?.Invoke() == false) return;
             var preview = new ReviewSql(string.Join(";\n\n", sql) + ";", null);
             if (!await (Confirm?.Invoke(preview) ?? SqlPreviewDialog.Show((Window)TopLevel.GetTopLevel(this)!, Lang.T("Structure"),
                 SafeModeGate.Banner(profile, target.Schema) + " · " + target.Table, preview, danger: true, enterConfirms: false,
-                warning: My ? Lang.T("MySQL applies each statement on its own; a failure leaves earlier statements applied.") : null))) return;
+                warning: My && sql.Count > 1 ? Lang.T("MySQL applies each statement on its own; a failure leaves earlier statements applied.") : null))) return;
             if (locked) return;
             bool done = false;
             await run(async (op, token) =>

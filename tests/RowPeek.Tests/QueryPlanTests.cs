@@ -35,4 +35,13 @@ public class QueryPlanTests
         using var db = new Sqlite();
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueryPlan.Explain(db.Db, db.Profile, "SELECT 1; DELETE FROM stock", false, default));
     }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void Copy_plan_is_an_icon_with_a_tooltip()
+    {
+        var tools = new PlanView().Children.OfType<Avalonia.Controls.StackPanel>().First();
+        var copy = tools.Children.OfType<Avalonia.Controls.Button>().First();
+        Assert.Contains("tool", copy.Classes);
+        Assert.Equal(Lang.T("Copy plan"), Avalonia.Controls.ToolTip.GetTip(copy));
+    }
 }

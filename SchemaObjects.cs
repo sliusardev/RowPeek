@@ -16,7 +16,7 @@ internal static class SchemaObjects
     private static string Keyword(string kind) => Kinds.Contains(kind)
         ? kind[..^1].ToUpperInvariant() : throw new ArgumentException(nameof(kind));
 
-    private sealed record Source(string From, string Name, string Signature = "NULL", string Table = "NULL");
+    private sealed record Source(string From, string Name, string Signature = "NULL", string Table = "NULL", string Owner = "n.nspname");
 
     private static Source? Catalog(Profile p, string schema, string kind)
     {
@@ -28,10 +28,10 @@ internal static class SchemaObjects
         if (p.Engine == Engine.MySQL)
             return kind switch
             {
-                "views" => new("information_schema.VIEWS WHERE TABLE_SCHEMA = @v0", "TABLE_NAME"),
-                "functions" or "procedures" => new($"information_schema.ROUTINES WHERE ROUTINE_SCHEMA = @v0 AND ROUTINE_TYPE = '{type}'", "ROUTINE_NAME"),
-                "triggers" => new("information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = @v0", "TRIGGER_NAME", "NULL", "EVENT_OBJECT_TABLE"),
-                "events" => new("information_schema.EVENTS WHERE EVENT_SCHEMA = @v0", "EVENT_NAME"),
+                "views" => new("information_schema.VIEWS WHERE TABLE_SCHEMA = @v0", "TABLE_NAME", Owner: "TABLE_SCHEMA"),
+                "functions" or "procedures" => new($"information_schema.ROUTINES WHERE ROUTINE_SCHEMA = @v0 AND ROUTINE_TYPE = '{type}'", "ROUTINE_NAME", Owner: "ROUTINE_SCHEMA"),
+                "triggers" => new("information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = @v0", "TRIGGER_NAME", "NULL", "EVENT_OBJECT_TABLE", "TRIGGER_SCHEMA"),
+                "events" => new("information_schema.EVENTS WHERE EVENT_SCHEMA = @v0", "EVENT_NAME", Owner: "EVENT_SCHEMA"),
                 _ => null
             };
 
@@ -52,6 +52,29 @@ internal static class SchemaObjects
                 "x.tgname", "NULL", "c.relname"),
             _ => null
         };
+    }
+
+    /// The object counts of every schema: one catalog query on a server, one per attached file on SQLite.
+    public static async Task<Dictionary<string, Dictionary<string, int>>> Counts(DbConnection db, Profile p, IReadOnlyList<string> schemas,
+        CancellationToken token)
+    {
+        var result = new Dictionary<string, Dictionary<string, int>>(SchemaOps.SchemaComparer(p.Engine));
+        foreach (string schema in schemas) result[schema] = [];
+        if (schemas.Count == 0) return result;
+        if (p.Engine == Engine.SQLite)
+        {
+            foreach (string schema in schemas) result[schema] = await Counts(db, p, schema, token);
+            return result;
+        }
+        string names = string.Join(", ", schemas.Select((_, i) => "@v" + i));
+        var queries = from kind in Kinds
+                      let source = Catalog(p, "", kind)
+                      where source != null
+                      select $"SELECT {source.Owner}, '{kind}', count(*) FROM {source.From.Replace("= @v0", $"IN ({names})")} GROUP BY {source.Owner}";
+        foreach (var r in await Rows(db, string.Join(" UNION ALL ", queries), token, schemas.ToArray<object>()))
+            if (result.TryGetValue(Convert.ToString(r[0])!, out var counts) && Convert.ToInt64(r[2]) > 0)
+                counts[(string)r[1]!] = Convert.ToInt32(r[2]);
+        return result;
     }
 
     public static async Task<Dictionary<string, int>> Counts(DbConnection db, Profile p, string schema, CancellationToken token)

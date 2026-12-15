@@ -554,7 +554,7 @@ internal sealed partial class DataPage : DockPanel
         if (where.Text != predicate) where.Text = predicate;
         keyIndices = keys!.Select(k => Array.IndexOf(columns, k)).ToArray();
         if (keyIndices.Contains(-1)) keyIndices = [];
-        builder.SetColumns(columns, types, keyIndices);
+        builder.SetColumns(columns, types.Select((t, i) => FilterBuilder.FilterType(profile.Engine, t, sqlTypes[i])).ToArray(), keyIndices);
         formColumns = names.Select((name, i) => new RowFormColumn(name, sqlTypes[i], keyIndices.Contains(i),
             Outgoing().Any(link => link.ChildColumns.Contains(name)), types[i] == typeof(byte[]))).ToArray();
         grid.IsReadOnly = !Writable;
@@ -869,8 +869,22 @@ internal sealed partial class DataPage : DockPanel
         rows = [];
         grid.ItemsSource = rows;
         UpdateState();
-        if (reload != null) { await reload(applied, token); return; }
-        await Load(offset, token);
+        try
+        {
+            if (reload != null) { await reload(applied, token); return; }
+            await Load(offset, token);
+        }
+        catch (Exception ex)
+        {
+            // The changes are committed; only showing the rows again failed, so the operation still succeeded.
+            string text = Lang.T("Changes applied: {0}. Reloading the rows failed: {1}", applied,
+                ex is OperationCanceledException ? Lang.T("Cancelled") : ex.Message);
+            op?.Add(LogKind.Warning, text);
+            op?.Report(null, text);
+            notice = (text, "Text.Warning");
+            UpdateState();
+            return;
+        }
         if (selectedKey != null)
             grid.SelectedItem = rows.FirstOrDefault(r => keyIndices.Select(i => r[i].Value).SequenceEqual(selectedKey));
         notice = (Lang.T("Changes applied: {0}", applied), "Text.Success");

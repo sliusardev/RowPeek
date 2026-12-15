@@ -17,7 +17,7 @@ internal sealed class PlanView : DockPanel
 
     internal PlanView()
     {
-        var copy = new Button { [!Button.ContentProperty] = Lang.Label("Copy plan") };
+        var copy = ButtonIcons.Tool("Copy plan", ButtonIcons.CopyQuery);
         copy.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(Text);

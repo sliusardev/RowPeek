@@ -542,7 +542,11 @@ internal sealed partial class ConsolePage : Grid
                 cmd.CommandText = single ? sql : await CommandText(profile, sql, token);
                 // Show the last result set that returns columns; statements without columns only add to the affected count.
                 var (shown, sets, changed) = await Display(cmd, sql, at, token);
-                if (StructureWords().IsMatch(sql)) completionsLoaded = false; // the next Ctrl+Space reads the new names
+                if (StructureWords().IsMatch(sql))
+                {
+                    completionsLoaded = false; // the next Ctrl+Space reads the new names
+                    if (TypeWords().IsMatch(sql)) await TableSql.ReloadTypes(db, token);
+                }
                 await FollowCurrentDatabase(token); // a USE in the script moves the picker along
                 op?.Statement(sql, clock.Elapsed, shown?.Count ?? changed);
                 Remember(QueryOutcome.Succeeded, shown?.Count ?? changed);
@@ -952,6 +956,9 @@ internal sealed partial class ConsolePage : Grid
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\b(CREATE|ALTER|DROP|RENAME)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex StructureWords();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(TYPE|DOMAIN|EXTENSION)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex TypeWords();
 
     private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_' || c == '$';
 

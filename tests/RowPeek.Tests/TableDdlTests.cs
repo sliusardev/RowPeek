@@ -89,6 +89,43 @@ public class TableDdlTests
     }
 
     [Fact]
+    public async Task Sqlite_rebuild_keeps_the_rowid_kind_and_checks_only_related_tables()
+    {
+        using var db = new SqliteConnection("Data Source=:memory:");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        object? Run(string sql) { cmd.CommandText = sql; return cmd.ExecuteScalar(); }
+        Run("""
+            CREATE TABLE items(id INTEGER PRIMARY KEY, title TEXT);
+            CREATE TABLE counted(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT);
+            PRAGMA foreign_keys=OFF;
+            CREATE TABLE elsewhere(id INTEGER PRIMARY KEY, other INTEGER REFERENCES parent_rows(id));
+            CREATE TABLE parent_rows(id INTEGER PRIMARY KEY);
+            INSERT INTO elsewhere VALUES (1, 99);
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE children(id INTEGER PRIMARY KEY, item INTEGER REFERENCES items(id), other INTEGER REFERENCES parent_rows(id));
+            """);
+        foreach (string name in new[] { "items", "counted" })
+        {
+            var t = new TableName("main", name);
+            var s = await TableStructure.Load(db, P, t, default);
+            Assert.True(s.Columns[0].AutoIncrement);
+            await TableDdl.Execute(db, P, TableDdl.Alter(P, t, s, s with { Columns = [s.Columns[0], s.Columns[1] with { Nullable = false }] }), default, s, t);
+            string sql = (string)Run($"SELECT sql FROM sqlite_schema WHERE name='{name}'")!;
+            Assert.Equal(name == "counted", sql.Contains("AUTOINCREMENT", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains("PRIMARY KEY", sql);
+        }
+        // The violation in "elsewhere" does not block editing "items"; one in a table that references "items" does,
+        // but only when it is against "items".
+        Run("PRAGMA foreign_keys=OFF; INSERT INTO children VALUES (1, 42, NULL); PRAGMA foreign_keys=ON");
+        var items = await TableStructure.Load(db, P, T, default);
+        var plan = TableDdl.Alter(P, T, items, items with { Columns = [items.Columns[0], items.Columns[1] with { Nullable = true }] });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => TableDdl.Execute(db, P, plan, default, items, T));
+        Run("PRAGMA foreign_keys=OFF; DELETE FROM children; INSERT INTO children VALUES (2, NULL, 77); PRAGMA foreign_keys=ON");
+        await TableDdl.Execute(db, P, plan, default, items, T);
+    }
+
+    [Fact]
     public async Task Sqlite_rebuild_keeps_untyped_values_and_dependent_views()
     {
         using var db = new SqliteConnection("Data Source=:memory:");
@@ -124,6 +161,52 @@ public class TableDdlTests
         Assert.Equal(2, plan.Count);
         Assert.Contains("DROP FOREIGN KEY", plan[0]);
         Assert.DoesNotContain("DROP FOREIGN KEY", plan[1]);
+    }
+
+    [Fact]
+    public void Mysql_creates_a_table_and_its_indexes_in_one_statement()
+    {
+        var p = P with { Engine = Engine.MySQL };
+        var s = new TableStructure([new("id", "int", false, null, true, true, null), new("title", "text", true, null, false, false, null)], [], [],
+            [new("by_title", KeyKind.UniqueIndex, ["title(12)"]), new("words", KeyKind.Index, ["title"]) { Method = "FULLTEXT" }]);
+        string sql = Assert.Single(TableDdl.Create(p, T, s));
+        Assert.Contains("UNIQUE INDEX `by_title` (`title`(12))", sql);
+        Assert.Contains("FULLTEXT INDEX `words` (`title`)", sql);
+        Assert.Equal(2, TableDdl.Create(P with { Engine = Engine.PostgreSQL }, T, s with { Indexes = [s.Indexes[1] with { Method = "" }] }).Count);
+    }
+
+    [Theory, InlineData("8.0.13", true), InlineData("8.0.36-28", true), InlineData("8.4.3", true), InlineData("9.1.0", true),
+     InlineData("8.0.12", false), InlineData("5.7.44-log", false), InlineData("", false)]
+    public void Key_expressions_are_read_only_where_mysql_has_them(string version, bool expected) =>
+        Assert.Equal(expected, TableStructure.HasKeyExpressions(version));
+
+    [Theory, InlineData("MySQL"), InlineData("PostgreSQL")]
+    public void Index_parts_keep_prefixes_expressions_and_quoted_names(string engine)
+    {
+        var p = P with { Engine = Enum.Parse<Engine>(engine) };
+        var s = new TableStructure([new("title", "text", true, null, false, false, null), new("First Name", "text", true, null, false, false, null)], [], [], []);
+        var model = s with { Indexes = [new("ix", KeyKind.Index, StructurePage.Split("(coalesce(title, 'a,b')), First Name DESC, title(5)"))] };
+        string sql = string.Join(";", TableDdl.Create(p, T, model));
+        Assert.Contains("((coalesce(title, 'a,b')))", sql);
+        Assert.Contains(p.Quote("First Name") + " DESC", sql);
+        // Only MySQL has prefix parts; elsewhere title(5) stays one quoted (and unknown) name.
+        Assert.Contains(engine == "MySQL" ? "`title`(5)" : "\"title(5)\"", sql);
+        Assert.Throws<FormatException>(() => TableDdl.Create(p, T, s with { Indexes = [new("ix", KeyKind.Index, ["(title); DROP TABLE (x)"])] }));
+    }
+
+    [Fact]
+    public void A_renamed_partial_index_keeps_the_condition_the_server_wrote()
+    {
+        var p = P with { Engine = Engine.PostgreSQL };
+        var b = new TableStructure([new("code", "text", true, null, false, false, null)], [], [],
+            [new("ix", KeyKind.Index, ["code"]) { Where = "((code COLLATE \"C\") > 'a'::text)" }]);
+        var renamed = b with { Indexes = [b.Indexes[0] with { Name = "ix_2" }] };
+        Assert.Contains("WHERE ((code COLLATE \"C\") > 'a'::text)", string.Join(";", TableDdl.Alter(p, T, b, renamed)));
+        // A condition changed in the editor still goes through the filter grammar.
+        var typed = b with { Indexes = [b.Indexes[0] with { Where = "code > 'a'; DROP TABLE x" }] };
+        Assert.Throws<FormatException>(() => TableDdl.Alter(p, T, b, typed));
+        var edited = b with { Indexes = [b.Indexes[0] with { Where = "(code)::text > 'a'" }] };
+        Assert.Throws<FormatException>(() => TableDdl.Alter(p, T, b, edited));
     }
 
     [Fact]

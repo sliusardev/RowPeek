@@ -9,6 +9,7 @@ internal sealed partial class DataPage
     internal StructurePage? Structure { get; private set; }
     internal Func<Func<LogOperation?, CancellationToken, Task>, Task>? StructureWork;
     internal Func<CancellationToken, Task>? RefreshStructure;
+    internal Func<bool>? CanChangeStructure;
     private readonly ToggleButton dataView = new() { Classes = { "tool", "text" }, IsChecked = true };
     private readonly ToggleButton structureView = new() { Classes = { "tool", "text" } };
     private readonly DockPanel dataContent = new();
@@ -61,7 +62,7 @@ internal sealed partial class DataPage
         {
             stale = true;
             if (RefreshStructure != null) await RefreshStructure(ct);
-        }, Locked);
+        }, Locked) { CanApply = CanChangeStructure };
         stale |= initial;
         Children.Remove(dataContent);
         Children.Add(Structure);

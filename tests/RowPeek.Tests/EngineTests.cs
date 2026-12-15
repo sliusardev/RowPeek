@@ -51,6 +51,16 @@ public partial class EngineTests
         }
         var counts = await SchemaObjects.Counts(s.Db, s.Profile, Scratch, default);
         Assert.All(kinds, kind => Assert.Equal(1, counts[kind]));
+        // All schemas in one query read the same counts; a schema without objects gets an empty set.
+        const string empty = "rowpeek_check_e";
+        s.Exec($"CREATE SCHEMA {empty}");
+        try
+        {
+            var all = await SchemaObjects.Counts(s.Db, s.Profile, [s.MySql ? Scratch.ToUpperInvariant() : Scratch, empty], default);
+            Assert.Equal(counts.OrderBy(c => c.Key), all[Scratch].OrderBy(c => c.Key));
+            Assert.Empty(all[empty]);
+        }
+        finally { s.Exec($"DROP SCHEMA {empty}"); }
         using var ui = new Ui();
         var page = new DataPage(s.Profile, s.Db, new(Scratch, "v"), ui.Work) { IsView = true, Locked = true };
         await page.Load(0, default);
@@ -238,6 +248,22 @@ public partial class EngineTests
         Assert.Null(ui.Failure);
         Assert.Equal("0", s.Scalar($"SELECT COUNT(*) FROM {table}"));
     }
+    [EngineTheory, InlineData("postgresql")]
+    public async Task A_type_created_in_the_console_can_be_read_right_away(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        string type = $"{s.Profile.Quote(Scratch)}.feeling", table = s.Table("felt");
+        var page = new ConsolePage(s.Profile, s.Db, null, ui.Work,
+            text: $"CREATE TYPE {type} AS ENUM ('calm', 'glad'); CREATE TABLE {table}(id int PRIMARY KEY, f {type}); INSERT INTO {table} VALUES (1, 'glad')");
+        ui.Window.Content = page; await ui.Idle();
+        var run = page.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("runAll"));
+        await ui.Click(run);
+        Assert.Null(ui.Failure);
+        var data = await ui.Open(s.Profile, s.Db, Scratch, "felt");
+        Assert.Null(ui.Failure);
+        Assert.Equal("glad", data.Rows()[0][1].Display);
+    }
+
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Console_runs_the_routine_under_the_caret(string engine)
     {
@@ -724,6 +750,65 @@ public partial class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Structure_edits_keep_bit_and_binary_defaults(string engine)
+    {
+        using var s = new Server(engine);
+        var p = s.Profile;
+        var t = new TableName(Scratch, "bits");
+        string name = s.Table("bits");
+        s.Exec(s.MySql
+            ? $"CREATE TABLE {name}(id int PRIMARY KEY, a bit(3) DEFAULT b'101', b varbinary(4) DEFAULT 'ab', c varchar(9) DEFAULT '0x12')"
+            : $"CREATE TABLE {name}(id int PRIMARY KEY, a bit(3) DEFAULT B'101', b bytea DEFAULT '\\x6162', c varchar(9) DEFAULT '0x12')");
+        var b = await TableStructure.Load(s.Db, p, t, default);
+        // Touch every column so each definition is written again.
+        await TableDdl.Execute(s.Db, p, TableDdl.Alter(p, t, b, b with { Columns = b.Columns.Select(c => c with { Comment = "x" }).ToList() }), default);
+        s.Exec($"INSERT INTO {name}(id) VALUES (1)");
+        Assert.Equal("5", s.Scalar(s.MySql ? $"SELECT a + 0 FROM {name}" : $"SELECT a::int FROM {name}"));
+        Assert.Equal("ab", s.Scalar(s.MySql ? $"SELECT CAST(b AS char) FROM {name}" : $"SELECT convert_from(b, 'UTF8') FROM {name}"));
+        Assert.Equal("0x12", s.Scalar($"SELECT c FROM {name}"));
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Renamed_indexes_keep_prefixes_and_expressions(string engine)
+    {
+        using var s = new Server(engine);
+        var p = s.Profile;
+        var t = new TableName(Scratch, "parts");
+        string name = s.Table("parts");
+        s.Exec($"CREATE TABLE {name}(id int PRIMARY KEY, title varchar(80), code varchar(20))");
+        s.Exec(s.MySql
+            ? $"CREATE INDEX ix_parts ON {name} (title(10), code DESC)"
+            : $"CREATE INDEX ix_parts ON {name} (lower(title), code DESC)");
+        if (!s.MySql)
+        {
+            s.Exec($"CREATE INDEX ix_pattern ON {name} (code text_pattern_ops)");
+            // A collation the column or expression derives is not an explicit one; only the explicit one is fixed.
+            s.Exec($"ALTER TABLE {name} ADD tag varchar(20) COLLATE \"C\"");
+            s.Exec($"CREATE INDEX ix_tag_lower ON {name} (lower(tag))");
+            s.Exec($"CREATE INDEX ix_tag ON {name} (tag) WHERE code COLLATE \"C\" > 'a'");
+            s.Exec($"CREATE INDEX ix_code_c ON {name} (code COLLATE \"C\")");
+        }
+        if (s.MySql && !s.Db.ServerVersion.Contains("MariaDB") && !s.Db.ServerVersion.StartsWith("5."))
+            s.Exec($"CREATE INDEX ix_expr ON {name} ((lower(code)))");
+        var b = await TableStructure.Load(s.Db, p, t, default);
+        var before = b.Indexes.Where(k => k.Name != "PRIMARY" && !k.Name.EndsWith("_pkey")).ToList();
+        Assert.Equal(s.MySql ? ["title(10)", "code DESC"] : ["(lower(title::text))", "code DESC"],
+            Assert.Single(before, k => k.Name == "ix_parts").Columns);
+        if (!s.MySql)
+        {
+            Assert.True(Assert.Single(before, k => k.Name == "ix_pattern").Fixed);
+            Assert.True(Assert.Single(before, k => k.Name == "ix_code_c").Fixed);
+            Assert.False(Assert.Single(before, k => k.Name == "ix_tag_lower").Fixed);
+            Assert.False(Assert.Single(before, k => k.Name == "ix_tag").Fixed);
+        }
+        var renamed = b with { Indexes = b.Indexes.Select(k => k.Fixed || k.Kind == KeyKind.UniqueIndex ? k : k with { Name = k.Name + "_2" }).ToList() };
+        await TableDdl.Execute(s.Db, p, TableDdl.Alter(p, t, b, renamed), default);
+        var after = (await TableStructure.Load(s.Db, p, t, default)).Indexes;
+        foreach (var k in before.Where(k => !k.Fixed && k.Kind != KeyKind.UniqueIndex))
+            Assert.Equal(k.Columns, Assert.Single(after, x => x.Name == k.Name + "_2").Columns);
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Table_structure_for_the_explorer(string engine)
     {
         using var s = new Server(engine);
@@ -810,6 +895,88 @@ public partial class EngineTests
         Assert.Equal(Lang.T("{0}–{1} of {2:N0}", 1, 3, 3L), page.count.Text);
         Assert.Equal("2020-01-05", Site(page, 1)[page.Column("created")].Display);
         Assert.Contains(Site(page, 1)[page.Column("active")].Display, new[] { "true", "1" });
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public void Built_contains_filter_matches_wildcards_and_backslashes_literally(string engine)
+    {
+        using var s = new Server(engine);
+        string words = s.Table("words");
+        s.Exec($"CREATE TABLE {words}(w varchar(20))");
+        foreach (string w in new[] { @"a\b", "ab", "50%", "500", "x_y", "xzy", "hey!", "hey" })
+        {
+            using var insert = s.Db.CreateCommand();
+            insert.CommandText = $"INSERT INTO {words} VALUES ({TableSql.Parameter(insert, w).ParameterName})";
+            insert.ExecuteNonQuery();
+        }
+        foreach (string needle in new[] { @"a\b", "50%", "x_y", "hey!" })
+        {
+            using var cmd = s.Db.CreateCommand();
+            string where = FilterBuilder.Where([new(false, "w", "contains", needle, "")], _ => typeof(string));
+            cmd.CommandText = $"SELECT w FROM {words} WHERE " + TableSql.Predicate(cmd, s.Profile, where, ["w"]);
+            using var reader = cmd.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(needle, reader.GetString(0));
+            Assert.False(reader.Read());
+        }
+    }
+
+    [EngineTheory, InlineData("mysql")]
+    public async Task MySql_executable_comments_make_a_result_read_only(string engine)
+    {
+        using var s = new Server(engine);
+        string a = s.Table("ca"), b = s.Table("cb");
+        s.Exec($"CREATE TABLE {a}(id int PRIMARY KEY, v int)");
+        s.Exec($"CREATE TABLE {b}(id int PRIMARY KEY)");
+        s.Exec($"INSERT INTO {a} VALUES (1, 1)");
+        s.Exec($"INSERT INTO {b} VALUES (1)");
+        async Task<EditableSource?> Source(string sql)
+        {
+            using var cmd = s.Db.CreateCommand();
+            cmd.CommandText = sql;
+            ResultSet set;
+            await using (var reader = await cmd.ExecuteReaderAsync()) set = await ResultGrid.Read(reader, default, metadata: true);
+            return (await ResultSource.Find(s.Db, s.Profile, set, sql, default)).Source;
+        }
+        Assert.NotNull(await Source($"SELECT {a}.* FROM {a}"));
+        Assert.Null(await Source($"SELECT {a}.* FROM {a} /*!40000JOIN {b} ON {b}.id = {a}.id*/"));
+        Assert.Null(await Source($"SELECT {a}.* FROM {a} /*! WHERE v = 1 */"));
+    }
+
+    [EngineTheory, InlineData("postgresql")]
+    public async Task Postgres_filter_offers_only_operators_its_types_accept(string engine)
+    {
+        using var s = new Server(engine);
+        string table = s.Table("typed");
+        s.Exec($"DROP TYPE IF EXISTS {s.Profile.Quote(Scratch)}.mood CASCADE");
+        s.Exec($"CREATE TYPE {s.Profile.Quote(Scratch)}.mood AS ENUM ('sad', 'ok', 'happy')");
+        s.Exec($"CREATE TABLE {table}(j json, b jsonb, x xml, m {s.Profile.Quote(Scratch)}.mood, t text)");
+        // The enum is newer than the connection: the console and the tree refresh reload the types the same way.
+        await TableSql.ReloadTypes(s.Db, default);
+        s.Exec($$"""INSERT INTO {{table}} VALUES ('{"a":1}', '{"a":1}', '<a/>', 'ok', 'plain'), (NULL, '{"a":2}', NULL, 'happy', NULL)""");
+        string[] names = ["j", "b", "x", "m", "t"];
+        Type[] filterTypes;
+        using (var read = s.Db.CreateCommand())
+        {
+            read.CommandText = $"SELECT * FROM {table}";
+            using var reader = read.ExecuteReader();
+            filterTypes = names.Select((_, i) => FilterBuilder.FilterType(Engine.PostgreSQL, reader.GetFieldType(i), reader.GetDataTypeName(i))).ToArray();
+        }
+        Assert.Equal(typeof(FilterBuilder.Opaque), filterTypes[0]);
+        Assert.Equal(typeof(FilterBuilder.Equatable), filterTypes[1]);
+        Assert.Equal(typeof(FilterBuilder.Opaque), filterTypes[2]);
+        Assert.DoesNotContain("LIKE", FilterBuilder.Operators(filterTypes[3]));
+        Assert.Equal(typeof(string), filterTypes[4]);
+        // Every operator offered for every column runs.
+        for (int i = 0; i < names.Length; i++)
+            foreach (string op in FilterBuilder.Operators(filterTypes[i]))
+            {
+                string value = names[i] switch { "b" => """{"a":1}""", "m" => "ok", _ => "plain" };
+                string where = FilterBuilder.Where([new(false, names[i], op, value, value)], _ => filterTypes[i]);
+                using var cmd = s.Db.CreateCommand();
+                cmd.CommandText = $"SELECT count(*) FROM {table} WHERE " + TableSql.Predicate(cmd, s.Profile, where, names);
+                cmd.ExecuteScalar();
+            }
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]

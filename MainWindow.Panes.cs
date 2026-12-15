@@ -115,7 +115,7 @@ internal sealed partial class MainWindow
         }
     }
 
-    private void Activate(TabItem tab)
+    internal void Activate(TabItem tab)
     {
         tabs.SelectedItem = tab;
         if (tab.Tag is Document d && d.Session != current) Select(d.Session);
@@ -205,7 +205,7 @@ internal sealed partial class MainWindow
         UpdateChrome();
     }
 
-    private void RegisterDocument(TabItem tab)
+    private void RegisterDocument(TabItem tab, int pane)
     {
         MenuItem ActionItem(string label, Action action)
         {
@@ -225,7 +225,7 @@ internal sealed partial class MainWindow
         };
         tab.ContextMenu = menu;
         EnableTabDrag(tab);
-        if (FocusPane == 1) second.Add(tab);
+        if (pane == 1 && IsSplit) second.Add(tab);
         if (IsSplit && !second.Contains(tab)) tabs.Items.Insert(tabs.Items.IndexOf(headings[1]), tab);
         else tabs.Items.Add(tab);
     }
@@ -254,9 +254,10 @@ internal sealed partial class MainWindow
             if (!dragging && Math.Abs(delta.X) < 4 && Math.Abs(delta.Y) < 4) return;
             dragging = true;
             target.IsVisible = false;
-            if (DropDownAt(e.GetPosition(panes)) is not { } down) return;
-            target.Margin = down ? new Thickness(0, panes.Bounds.Height / 2, 0, 0)
-                : new Thickness(panes.Bounds.Width / 2, 0, 0, 0);
+            if (DropZoneAt(e.GetPosition(panes)) is not { } zone) return;
+            double w = panes.Bounds.Width / 2, h = panes.Bounds.Height / 2;
+            target.Margin = zone.Down ? zone.First ? new Thickness(0, 0, 0, h) : new Thickness(0, h, 0, 0)
+                : zone.First ? new Thickness(0, 0, w, 0) : new Thickness(w, 0, 0, 0);
             target.IsVisible = true;
         }, RoutingStrategies.Tunnel, true);
         tab.AddHandler(PointerReleasedEvent, (_, e) =>
@@ -266,7 +267,7 @@ internal sealed partial class MainWindow
             e.Pointer.Capture(null);
             if (!drop) return;
             e.Handled = true;
-            if (DropDownAt(e.GetPosition(panes)) is { } down) SplitTab(tab, down);
+            if (DropZoneAt(e.GetPosition(panes)) is { } zone) DropTab(tab, zone.Down, zone.First);
             else if (IsSplit)
             {
                 foreach (var row in tabs.Items.OfType<TabItem>())
@@ -280,10 +281,29 @@ internal sealed partial class MainWindow
         }, RoutingStrategies.Tunnel, true);
     }
 
-    private bool? DropDownAt(Point point)
+    /// The half of the document area nearest the pointer: left, right, top or bottom. While split, the halves
+    /// follow the split, so a drop picks a pane and never turns the layout around.
+    private (bool Down, bool First)? DropZoneAt(Point point)
     {
         if (panes == null || !new Rect(panes.Bounds.Size).Contains(point) || Documents.Count() < 2) return null;
-        double x = point.X / panes.Bounds.Width, y = point.Y / panes.Bounds.Height;
-        return Math.Max(x, y) >= .5 ? y > x : null;
+        double dx = point.X / panes.Bounds.Width - .5, dy = point.Y / panes.Bounds.Height - .5;
+        bool down = IsSplit ? UiSettings.SplitDown : Math.Abs(dy) > Math.Abs(dx);
+        return (down, down ? dy < 0 : dx < 0);
+    }
+
+    /// A document dropped on a half of the document area: that half becomes its pane.
+    internal void DropTab(TabItem tab, bool down, bool first)
+    {
+        if (Documents.Count() < 2) return;
+        if (!IsSplit && !first) { SplitTab(tab, down); return; }
+        UiSettings.SaveSplit(down, UiSettings.SplitRatio);
+        if (!IsSplit)
+        {
+            // The dragged document takes the left or top pane; the others move to the second.
+            foreach (var other in Documents) if (other != tab) second.Add(other);
+            Regroup(tab);
+        }
+        else if (PaneOf(tab) != (first ? 0 : 1)) MoveTab(tab);
+        else Regroup(tab);
     }
 }

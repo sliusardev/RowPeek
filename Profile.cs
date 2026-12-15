@@ -48,6 +48,22 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         return this with { ReadOnlySchemas = list.Count == 0 ? null : list };
     }
 
+    /// Creates and opens a connection off the UI thread: SQLite opens its file synchronously, and a file on an
+    /// unreachable network share blocks for a long time. Cancelling returns at once; a late open is then thrown away.
+    public async Task<DbConnection> Connect(CancellationToken token, bool bulk = false)
+    {
+        var db = CreateConnection(bulk);
+        var opening = Task.Run(() => Open(db, token));
+        try { await opening.WaitAsync(token); }
+        catch (OperationCanceledException) when (!opening.IsCompleted)
+        {
+            _ = opening.ContinueWith(_ => db.Dispose(), TaskScheduler.Default);
+            throw;
+        }
+        catch { db.Dispose(); throw; }
+        return db;
+    }
+
     /// Opens a connection made by <see cref="CreateConnection"/>; a read-only profile also makes the session
     /// read-only on the server, so even SQL typed in the console cannot change data.
     public async Task Open(DbConnection db, CancellationToken token)
@@ -56,7 +72,7 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         catch (Exception ex) when (Remote && VerifyServer && TlsCa != null &&
             ex.GetBaseException() is System.Security.Authentication.AuthenticationException)
         {
-            throw new InvalidOperationException(Lang.T("The server certificate is not signed by the chosen CA."), ex);
+            throw new InvalidOperationException(await TlsDiagnosis.Describe(this, token), ex);
         }
         catch (Exception ex) when (Remote && (ex is PostgresException { SqlState: "28000" } &&
             ex.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase) ||

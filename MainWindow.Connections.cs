@@ -45,8 +45,7 @@ internal sealed partial class MainWindow
             if (files.Count == 0) return;
             string json;
             await using (var stream = await files[0].OpenReadAsync())
-            using (var reader = new StreamReader(stream))
-                json = await reader.ReadToEndAsync();
+                json = await ConnectionTransfer.ReadFile(stream);
             var plan = ConnectionTransfer.Plan(json, sessions.Select(s => s.Profile).ToList());
             var dialog = new ConnectionImportDialog(plan);
             if (!await dialog.Window.ShowDialog<bool>(this)) return;

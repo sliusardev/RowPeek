@@ -56,6 +56,26 @@ public class ConnectionUrlTests
     public void Compose_service_hosts(string url, string host) => Assert.Equal(host, ConnectionUrl.Parse(url).Host);
 
     [Theory]
+    [InlineData("postgres://app@/shop?host=/var/run/postgresql", "/var/run/postgresql", 5432)]
+    [InlineData("postgresql://app@%2Fvar%2Frun%2Fpostgresql:5433/shop", "/var/run/postgresql", 5433)]
+    [InlineData("mysql://root@localhost/shop?socket=/tmp/mysql.sock", "/tmp/mysql.sock", 3306)]
+    [InlineData("mysql://root@%2Ftmp%2Fmysql.sock/shop", "/tmp/mysql.sock", 3306)]
+    public void Unix_sockets(string url, string socket, int port)
+    {
+        var parsed = ConnectionUrl.Parse(url);
+        Assert.Equal((socket, port, "shop"), (parsed.Host, parsed.Port, parsed.Database));
+        Assert.Empty(parsed.Warnings);
+        var p = new Profile(Guid.NewGuid(), "s", parsed.Engine, parsed.Host, parsed.Port, parsed.User, parsed.Database, false);
+        Assert.Equal(socket, ConnectionUrl.Parse(ConnectionUrl.Format(p)).Host);
+    }
+
+    [Theory]
+    [InlineData("postgres://app@/shop")]
+    [InlineData("postgres://app@/shop?host=relative")]
+    [InlineData("mysql://root@/shop?socket=tmp.sock")]
+    public void Socket_urls_need_an_absolute_path(string url) => Assert.Throws<FormatException>(() => ConnectionUrl.Parse(url));
+
+    [Theory]
     [InlineData("http://host")]
     [InlineData("postgres://")]
     [InlineData("mysql://:pw@host")]

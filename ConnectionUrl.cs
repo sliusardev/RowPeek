@@ -73,8 +73,12 @@ internal static class ConnectionUrl
             int end = endpoint.StartsWith('[') ? endpoint.IndexOf(']') + 1 : endpoint.IndexOf(':');
             if (end < 0) end = endpoint.Length;
             string name = endpoint[..end];
-            if (Uri.CheckHostName(name) == UriHostNameType.Unknown) throw Invalid();
-            host = name.Trim('[', ']');
+            // A Unix socket: an encoded path as the host (postgres://%2Fvar%2Frun%2Fpostgresql/db), or no host and
+            // ?host=/path (PostgreSQL) or ?socket=/path (MySQL) below.
+            if (name.StartsWith("%2F", StringComparison.OrdinalIgnoreCase)) host = Decode(name);
+            else if (name.Length == 0) host = "";
+            else if (Uri.CheckHostName(name) == UriHostNameType.Unknown) throw Invalid();
+            else host = name.Trim('[', ']');
             port = engine == Engine.MySQL ? 3306 : 5432;
             if (end < endpoint.Length && (endpoint[end] != ':' || !int.TryParse(endpoint[(end + 1)..], out port) || port is < 1 or > 65535))
                 throw new FormatException(Lang.T("The port must be a number from 1 to 65535."));
@@ -107,12 +111,18 @@ internal static class ConnectionUrl
                     throw new FormatException(Lang.T("Check the timeouts: connection 1–600 s, query 0–86400 s."));
                 timeout = seconds;
             }
+            else if (engine == Engine.PostgreSQL && lower == "host" || engine == Engine.MySQL && lower == "socket")
+            {
+                if (!value.StartsWith('/')) throw Invalid();
+                host = value;
+            }
             else if (engine != Engine.SQLite && lower is "sslrootcert" or "ssl-ca") ca = value;
             else if (engine != Engine.SQLite && lower is "sslcert" or "ssl-cert") cert = value;
             else if (engine != Engine.SQLite && lower is "sslkey" or "ssl-key") keyFile = value;
             else if (!Allowed(engine, key, value)) ignored.Add(key);
             else parameters[key] = value;
         }
+        if (engine != Engine.SQLite && host.Length == 0) throw Invalid();
         if (ignored.Count > 0) warnings.Add(Lang.T("Ignored: {0}", string.Join(", ", ignored)));
         return new(engine, host, port, user, password, database, tls, verify, timeout, parameters, warnings, hasTls, ca, cert, keyFile);
     }
@@ -136,7 +146,8 @@ internal static class ConnectionUrl
         else
         {
             bool mysql = profile.Engine == Engine.MySQL;
-            string host = profile.Host.Contains(':') ? $"[{profile.Host.Trim('[', ']')}]" : profile.Host;
+            string host = profile.Host.StartsWith('/') ? Encode(profile.Host)
+                : profile.Host.Contains(':') ? $"[{profile.Host.Trim('[', ']')}]" : profile.Host;
             string login = profile.User.Length == 0 ? "" : Encode(profile.User) + "@";
             address = $"{(mysql ? "mysql" : "postgres")}://{login}{host}:{profile.Port}/{Encode(profile.Database)}";
             if (profile.Remote)

@@ -35,6 +35,10 @@ internal abstract class ServerPage : DockPanel
         };
     }
 
+    /// "Production · shop · detail": which connection a confirmation acts on, as the SQL console's safe mode shows it.
+    internal string Banner(string? detail) => string.Join(" · ", new[] { SafeModeGate.Banner(Session.Profile, null), detail }
+        .Where(s => !string.IsNullOrEmpty(s)));
+
     protected static CheckBox Check(string key, bool on = false) => new() {
         Content = Lang.T(key), IsChecked = on, Margin = new Thickness(6,0), VerticalAlignment = VerticalAlignment.Center
     };
@@ -71,7 +75,7 @@ internal sealed class SessionsPage : ServerPage
         mine.IsCheckedChanged += (_, _) => Filter();
         filter.TextChanged += (_, _) => Filter();
         timer.Tick += async (_, _) => {
-            if (IsEffectivelyVisible && !Session.Busy && Session.Database != null) await Refresh();
+            if (IsEffectivelyVisible && !Session.Busy && Session.Database != null) await Refresh(quiet: true);
         };
         void Schedule()
         {
@@ -160,14 +164,19 @@ internal sealed class SessionsPage : ServerPage
     }
 
     // Work, not Run: auto refresh would otherwise evict the rest of the capped operation log.
-    public override Task Refresh() => Owner.Work(Session, async token =>
-        Display(await Ops.Sessions(Db, token)));
+    public override Task Refresh() => Refresh(quiet: false);
+
+    internal Task Refresh(bool quiet) => Owner.Work(Session, async token =>
+        Display(await Ops.Sessions(Db, token)), quiet);
+
+    internal string StopMessage(ServerSession row, bool kill) => Banner(row.Database) + "\n\n" + (kill
+        ? Lang.T("Close session {0} ({1})? Its open transaction is rolled back.", row.Id, row.User)
+        : Lang.T("Cancel the query of session {0} ({1})?", row.Id, row.User));
 
     async Task Stop(ServerSession row, bool kill)
     {
         string key = kill ? "Kill session" : "Cancel query";
-        string message = kill ? Lang.T("Close session {0} ({1})? Its open transaction is rolled back.", row.Id, row.User)
-            : Lang.T("Cancel the query of session {0} ({1})?", row.Id, row.User);
+        string message = StopMessage(row, kill);
         if (row.Self || !await Dialogs.Confirm(Owner, Lang.T(key), message, key, true)) return;
         // A side connection: the session's own queue may be stuck behind the very query being cancelled.
         long? own = rows.FirstOrDefault(r => r.Self)?.Id;

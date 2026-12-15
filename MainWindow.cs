@@ -589,12 +589,17 @@ internal sealed partial class MainWindow : Window
             string? createdFile = null;
             try
             {
-                if (s.Profile.Engine == Engine.SQLite && dialog.file?.Text?.Trim() is { Length: > 0 } path && !File.Exists(path))
+                // Off the UI thread: a path on an unreachable network share blocks for a long time.
+                if (s.Profile.Engine == Engine.SQLite && dialog.file?.Text?.Trim() is { Length: > 0 } path &&
+                    !await Task.Run(() => File.Exists(path)).WaitAsync(token))
                 {
                     // Profiles open SQLite read-write without "create"; make the new file with a throwaway connection.
-                    using (var fresh = new SqliteConnection(new SqliteConnectionStringBuilder
-                           { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString()))
-                        await fresh.OpenAsync(token);
+                    await Task.Run(() =>
+                    {
+                        using var fresh = new SqliteConnection(new SqliteConnectionStringBuilder
+                            { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString());
+                        fresh.Open();
+                    }).WaitAsync(token);
                     createdFile = path;
                     op.Add(LogKind.Info, Lang.T("Created database file {0}", path));
                 }
@@ -840,10 +845,7 @@ internal sealed partial class MainWindow : Window
         // MySQL schema names from the table list may differ in case from schemata on case-insensitive servers.
         foreach (var t in tables)
             if (!schemas.Contains(t.Schema, SchemaOps.SchemaComparer(s.Profile.Engine))) schemas.Add(t.Schema);
-        var counts = new Dictionary<string, Dictionary<string, int>>(SchemaOps.SchemaComparer(s.Profile.Engine));
-        foreach (var schema in schemas)
-            counts[schema] = await DbWork.Run(db, () => SchemaObjects.Counts(db, s.Profile, schema, token), token);
-        s.Counts = counts;
+        s.Counts = await DbWork.Run(db, () => SchemaObjects.Counts(db, s.Profile, schemas, token), token);
         return (schemas, tables);
     }
 
@@ -888,15 +890,23 @@ internal sealed partial class MainWindow : Window
     // ---------- operations ----------
 
     /// Runs one database operation for a session; operations of other sessions keep running independently.
-    internal async Task Work(Session s, Func<CancellationToken, Task> action)
+    /// A quiet operation (a timed refresh) still holds the session but leaves its pages enabled, so they do not blink.
+    internal async Task Work(Session s, Func<CancellationToken, Task> action, bool quiet = false)
     {
-        if (s.Busy) { s.Status = () => $"{s.Profile.Name} · {Lang.T("Another operation is still running.")}"; s.StatusTone = "Text.Warning"; UpdateChrome(); return; }
+        if (s.Busy)
+        {
+            if (quiet) return;
+            s.Status = () => $"{s.Profile.Name} · {Lang.T("Another operation is still running.")}"; s.StatusTone = "Text.Warning"; UpdateChrome(); return;
+        }
         using var source = new CancellationTokenSource();
         s.Operation = source;
         Func<string> running = () => $"{s.Profile.Name} · {Lang.T("Running…")}";
-        s.Status = running;
-        s.StatusTone = "Text.Secondary";
-        SetBusy(s, true);
+        if (!quiet)
+        {
+            s.Status = running;
+            s.StatusTone = "Text.Secondary";
+            SetBusy(s, true);
+        }
         try
         {
             await action(source.Token);
@@ -913,7 +923,8 @@ internal sealed partial class MainWindow : Window
         finally
         {
             s.Operation = null;
-            SetBusy(s, false);
+            if (!quiet) SetBusy(s, false);
+            else UpdateChrome();
         }
     }
 
@@ -960,8 +971,7 @@ internal sealed partial class MainWindow : Window
                 {
                     if (p.Ssh != null && s.Tunnel == null) await OpenTunnel(s, token);
                     p = s.Profile;
-                    db = p.CreateConnection();
-                    await p.Open(db, token);
+                    db = await p.Connect(token);
                     s.Database = db;
                     try { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); }
                     catch { s.Database = null; throw; }
@@ -1070,13 +1080,18 @@ internal sealed partial class MainWindow : Window
     }
 
     internal Task RefreshTree(Session s) => s.Database == null ? Task.CompletedTask
-        : Work(s, async token => { var (schemas, tables) = await Catalog(s, token); FillTree(s, schemas, tables); });
+        : Work(s, async token =>
+        {
+            await TableSql.ReloadTypes(s.Database!, token); // types made elsewhere or by an import since connecting
+            var (schemas, tables) = await Catalog(s, token);
+            FillTree(s, schemas, tables);
+        });
 
     private bool Pending(Session s)
     {
         var dirty = tabs.Items.OfType<TabItem>().FirstOrDefault(t => t.Tag is Document d && d.Session == s && t.Content is (DataPage { HasChanges: true } or StructurePage { HasChanges: true } or ConsolePage { HasChanges: true }));
         if (dirty == null) return false;
-        tabs.SelectedItem = dirty;
+        Activate(dirty);
         s.Status = () => $"{s.Profile.Name} · {Lang.T("Save or discard your changes first.")}";
         s.StatusTone = "Text.Warning";
         UpdateChrome();
@@ -1184,10 +1199,9 @@ internal sealed partial class MainWindow : Window
             using var reader = await list.ExecuteReaderAsync(token);
             while (await reader.ReadAsync(token)) attached.Add((reader.GetString(0), reader.GetString(1)));
         }
-        var db = s.Profile.CreateConnection(bulk: true);
+        var db = await s.Profile.Connect(token, bulk: true);
         try
         {
-            await s.Profile.Open(db, token);
             foreach (var (name, file) in attached)
             {
                 using var cmd = db.CreateCommand();
@@ -1311,12 +1325,13 @@ internal sealed partial class MainWindow : Window
     internal Task NewTable(Session s, string schema)
     {
         if (s.Database is not { } db || s.Profile.IsReadOnly(schema)) return Task.CompletedTask;
+        int pane = FocusPane;
         return Run(s, Lang.T("New table…"), async (_, token) =>
         {
             var tables = await DbWork.Run(db, () => s.Profile.Tables(db, token), token);
             var page = new StructurePage(s.Profile, db, new(schema, ""), null, tables,
                 job => Run(s, Lang.T("New table…"), job), (_, ct) => Refresh(s, ct));
-            var tab = AddTab(s, null, page, Lang.T("New table…"));
+            var tab = AddTab(s, null, page, Lang.T("New table…"), pane: pane);
             page.Created = async target =>
             {
                 RemoveDocument(tab);
@@ -1330,6 +1345,7 @@ internal sealed partial class MainWindow : Window
     internal async Task OpenTable(Session s, TableName name, string? where = null, bool structure = false, bool view = false)
     {
         if (s.Database is not { } db) return;
+        int pane = FocusPane; // the queue may run this after the focus has moved
         foreach (var item in tabs.Items.OfType<TabItem>())
             if (item.Tag is Document d && d.Session == s && Equals(d.Table, name)
                 && item.Content is DataPage open && open.IsView == view)
@@ -1350,8 +1366,14 @@ internal sealed partial class MainWindow : Window
                 () => ImportCsv(s, name))
                 { IsView = view, Locked = view || s.Profile.IsReadOnly(name.Schema) };
             page.StructureWork = job => Run(s, Lang.T("Structure") + " · " + name.Table, job);
-            page.RefreshStructure = token => Refresh(s, token);
-            var tab = AddTab(s, name, page);
+            // A console result editing this table would save to columns that may no longer exist.
+            page.CanChangeStructure = () => AffectedConsoles(s, name.Equals) != null;
+            page.RefreshStructure = token =>
+            {
+                foreach (var console in AffectedConsoles(s, name.Equals) ?? []) console.ClearEditableResult();
+                return Refresh(s, token);
+            };
+            var tab = AddTab(s, name, page, pane: pane);
             page.IsEnabled = false;
             try { await (structure ? page.LoadStructure(token, true) : where == null ? page.Load(0, token) : page.Show(where, token)); }
             catch { RemoveDocument(tab); throw; }
@@ -1360,9 +1382,10 @@ internal sealed partial class MainWindow : Window
 
     /// A SQL console whose database picker starts on <paramref name="schema"/>, the table's database, or the one
     /// selected in the tree.
-    internal ConsolePage? NewConsole(Session s, TableName? table, string? text = null, string? schema = null, SavedQuery? source = null)
+    internal ConsolePage? NewConsole(Session s, TableName? table, string? text = null, string? schema = null, SavedQuery? source = null, int? pane = null)
     {
-        if (s.Database is not { } db || s.Busy) return null;
+        if (s.Database is not { } db) { Warn(s, Lang.T("Connect first.")); return null; }
+        if (s.Busy) { Warn(s, Lang.T("The connection is busy. Try again when the current operation finishes.")); return null; }
         var schemas = s.Node.Items.OfType<TreeViewItem>().Select(i => i.Tag).OfType<SchemaNode>().Select(n => n.Schema).ToList();
         if (source?.ConnectionId == null || source.ConnectionId == s.Profile.Id) schema ??= source?.Database;
         schema ??= table?.Schema ?? (tree.SelectedItem as TreeViewItem)?.Tag switch
@@ -1374,7 +1397,7 @@ internal sealed partial class MainWindow : Window
         };
         var page = new ConsolePage(s.Profile, db, table, job => Work(s, job), log, source?.Sql ?? text, schemas, schema, QueryHistory.Default,
             (name, job) => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), source: source, openSaved: q => NewConsole(s, null, source: q));
-        AddTab(s, null, page, source?.Name);
+        AddTab(s, null, page, source?.Name, pane);
         return page;
     }
 
@@ -1383,6 +1406,7 @@ internal sealed partial class MainWindow : Window
     internal async Task GenerateDdl(Session s, IReadOnlyList<TableName> tables, string? schema)
     {
         if (s.Database == null || s.Busy) return;
+        int pane = FocusPane;
         if (schema != null)
         {
             List<TableName>? all = null;
@@ -1405,7 +1429,7 @@ internal sealed partial class MainWindow : Window
             }
             finally { File.Delete(file); }
         });
-        if (ddl != null) NewConsole(s, null, ddl, schema ?? tables.FirstOrDefault()?.Schema);
+        if (ddl != null) NewConsole(s, null, ddl, schema ?? tables.FirstOrDefault()?.Schema, pane: pane);
     }
 
     /// The schema's tables emptied or dropped through the usual confirmation.
@@ -1433,7 +1457,8 @@ internal sealed partial class MainWindow : Window
         return page.Refresh();
     }
 
-    private TabItem AddTab(Session s, TableName? table, Control page, string? caption = null)
+    /// <paramref name="pane"/>: the pane that had the focus when the user asked for the page; by default the focused one now.
+    private TabItem AddTab(Session s, TableName? table, Control page, string? caption = null, int? pane = null)
     {
         string title = caption ?? table?.Table ?? (s.Consoles++ == 0 ? "console" : $"console_{s.Consoles - 1}");
         var close = new Button { Content = "", Classes = { "tabClose" } };
@@ -1455,7 +1480,7 @@ internal sealed partial class MainWindow : Window
         ToolTip.SetTip(tab, table == null ? $"{s.Profile.Name} · {(page is ServerPage ? title : "SQL")}" : $"{s.Profile.Name} · {table.Schema}.{table.Table}");
         close.Click += (_, _) => CloseTab(tab);
         tab.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Middle) CloseTab(tab); };
-        RegisterDocument(tab);
+        RegisterDocument(tab, pane ?? FocusPane);
         tabs.SelectedItem = tab;
         UpdateChrome();
         return tab;
@@ -1466,6 +1491,8 @@ internal sealed partial class MainWindow : Window
         if (tab.Tag is not Document d || d.Session.Busy && tab.Content is Control { IsEnabled: false }) return;
         if (tab.Content is (DataPage { HasChanges: true } or StructurePage { HasChanges: true } or ConsolePage { HasChanges: true }))
         {
+            // Closed from the tab strip, it may sit hidden in the other pane: show the changes the warning is about.
+            Activate(tab);
             d.Session.Status = () => $"{d.Session.Profile.Name} · {Lang.T("Save or discard your changes first.")}";
             d.Session.StatusTone = "Text.Warning";
             UpdateChrome();

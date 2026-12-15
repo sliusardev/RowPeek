@@ -20,6 +20,35 @@ public class FilterBuilderTests
         }
     }
 
+    [Theory, InlineData(@"a\b"), InlineData("50%"), InlineData("x_y"), InlineData("hey!")]
+    public void Contains_matches_wildcards_and_backslashes_literally(string needle)
+    {
+        using var db = new Sqlite();
+        db.Exec(@"CREATE TABLE words(w TEXT); INSERT INTO words VALUES ('a\b'),('ab'),('a\\b'),('50%'),('500'),('x_y'),('xzy'),('hey!'),('hey')");
+        using var cmd = db.Db.CreateCommand();
+        string where = FilterBuilder.Where([new(false, "w", "contains", needle, "")], _ => typeof(string));
+        cmd.CommandText = "SELECT group_concat(w, '|') FROM words WHERE " + TableSql.Predicate(cmd, db.Profile, where, ["w"]);
+        Assert.Equal(needle, cmd.ExecuteScalar());
+    }
+
+    [Fact]
+    public void Postgres_json_xml_and_enums_get_only_operators_that_work_on_them()
+    {
+        string[] Ops(string sqlType, Engine engine = Engine.PostgreSQL) =>
+            FilterBuilder.Operators(FilterBuilder.FilterType(engine, typeof(string), sqlType));
+        Assert.Equal(["IS NULL", "IS NOT NULL"], Ops("json"));
+        Assert.Equal(["IS NULL", "IS NOT NULL"], Ops("xml"));
+        Assert.DoesNotContain("contains", Ops("jsonb"));
+        Assert.Contains("=", Ops("jsonb"));
+        Assert.DoesNotContain("<", Ops("jsonb"));
+        Assert.DoesNotContain("LIKE", Ops("mood"));
+        Assert.Contains("<", Ops("public.mood"));
+        foreach (string text in new[] { "text", "character varying", "character", "citext", "name" })
+            Assert.Contains("contains", Ops(text));
+        Assert.Contains("contains", Ops("json", Engine.MySQL));
+        Assert.Equal(typeof(int), FilterBuilder.FilterType(Engine.PostgreSQL, typeof(int), "integer"));
+    }
+
     [Fact]
     public void Numeric_and_boolean_filters_validate_input_and_skip_empty_rows()
     {

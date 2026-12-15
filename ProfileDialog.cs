@@ -425,7 +425,10 @@ internal sealed class ProfileDialog : Window
             var kind = (Engine)engine.SelectedItem!;
             int number = 0;
             if (requireName && string.IsNullOrWhiteSpace(name.Text)) { Feedback(Lang.T("Enter a connection name."), "Text.Error"); return null; }
-            if (kind == Engine.SQLite && !File.Exists(file.Text)) { Feedback(Lang.T("Select an existing file."), "Text.Error"); return null; }
+            // A network path (\\host\share) is not probed here: an unreachable host would freeze the dialog, and touching it
+            // sends the Windows login to that host. Connecting reports a missing file.
+            static bool Missing(string path) => !ConnectionTransfer.IsNetworkPath(path) && !File.Exists(path);
+            if (kind == Engine.SQLite && (string.IsNullOrWhiteSpace(file.Text) || Missing(file.Text))) { Feedback(Lang.T("Select an existing file."), "Text.Error"); return null; }
             if (kind != Engine.SQLite && (string.IsNullOrWhiteSpace(host.Text) || string.IsNullOrWhiteSpace(user.Text)
                 || !int.TryParse(port.Text, out number) || number is < 1 or > 65535))
             { Feedback(Lang.T("Check the host, user, and port (1–65535)."), "Text.Error"); return null; }
@@ -436,7 +439,7 @@ internal sealed class ProfileDialog : Window
                     || !int.TryParse(sshPort.Text, out int sp) || sp is < 1 or > 65535)
                 { Feedback(Lang.T("Check the SSH host, user, and port (1–65535)."), "Text.Error"); return null; }
                 string key = sshKey.Text?.Trim() ?? "";
-                if (key.Length > 0 && !File.Exists(ExpandHome(key))) { Feedback(Lang.T("The private key file was not found."), "Text.Error"); return null; }
+                if (key.Length > 0 && Missing(ExpandHome(key))) { Feedback(Lang.T("The private key file was not found."), "Text.Error"); return null; }
                 tunnel = new SshSettings(sshHost.Text.Trim(), sp, sshUser.Text.Trim(), key.Length > 0 ? ExpandHome(key) : null, fingerprint);
             }
             if (!int.TryParse(connectTimeout.Text, out int connectSeconds) || connectSeconds is < 1 or > 600
@@ -470,7 +473,7 @@ internal sealed class ProfileDialog : Window
                 if (keyPath != null && certPath == null)
                     return InvalidFile(cert, Lang.T("Choose a client certificate."));
                 foreach (var (box, path) in new[] { (ca, caPath), (cert, certPath), (keyBox, keyPath) })
-                    if (path != null && !File.Exists(path)) return InvalidFile(box, Lang.T("File not found: {0}", path));
+                    if (path != null && Missing(path)) return InvalidFile(box, Lang.T("File not found: {0}", path));
             }
             return new Profile(original?.Id ?? Guid.NewGuid(), name.Text?.Trim() ?? "", kind, host.Text?.Trim() ?? "",
                 number, user.Text?.Trim() ?? "", kind == Engine.SQLite ? Path.GetFullPath(file.Text!) : database.Text?.Trim() ?? "",
@@ -516,8 +519,7 @@ internal sealed class ProfileDialog : Window
                     profile.TunnelPort = tunnel.LocalPort;
                     if (fingerprint == null) { fingerprint = tunnel.Fingerprint; } // remembered when the profile is saved
                 }
-                using var db = profile.CreateConnection();
-                await profile.Open(db, timeout.Token);
+                using var db = await profile.Connect(timeout.Token);
                 using var command = db.CreateCommand();
                 command.CommandText = profile.Engine == Engine.SQLite ? "SELECT 1 FROM pragma_schema_version" : "SELECT 1";
                 if (Convert.ToInt32(await command.ExecuteScalarAsync(timeout.Token)) != 1)

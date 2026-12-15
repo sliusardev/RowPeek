@@ -4,7 +4,11 @@ using System.Text.Json.Nodes;
 namespace RowPeek;
 
 internal enum ImportStatus { New, Exists, Renamed }
-internal sealed record ImportCandidate(Profile Profile, ImportStatus Status, string OriginalName, string? Note);
+internal sealed record ImportCandidate(Profile Profile, ImportStatus Status, string OriginalName, string? Note)
+{
+    /// TLS files the profile names that are not on this computer (network paths are never probed, so listed too).
+    public IReadOnlyList<string> MissingTls { get; init; } = [];
+}
 internal sealed record ImportPlan(List<ImportCandidate> Items, bool Newer);
 
 internal static class ConnectionTransfer
@@ -41,6 +45,20 @@ internal static class ConnectionTransfer
             new JsonSerializerOptions { WriteIndented = true });
     }
 
+    /// A connections file holds a few kilobytes per connection; anything past this is not one and is not read into memory.
+    internal const int MaxFileMegabytes = 4;
+
+    public static async Task<string> ReadFile(Stream stream, CancellationToken token = default)
+    {
+        var buffer = new byte[MaxFileMegabytes * 1024 * 1024 + 1];
+        int total = 0, read;
+        while (total < buffer.Length && (read = await stream.ReadAsync(buffer.AsMemory(total), token)) > 0) total += read;
+        if (total == buffer.Length)
+            throw new InvalidOperationException(Lang.T("The file is larger than {0} MB, so it is not a RowPeek connections file.", MaxFileMegabytes));
+        using var reader = new StreamReader(new MemoryStream(buffer, 0, total));
+        return await reader.ReadToEndAsync(token);
+    }
+
     public static ImportPlan Plan(string json, IReadOnlyList<Profile> existing)
     {
         try
@@ -74,9 +92,12 @@ internal static class ConnectionTransfer
                 for (int suffix = 2; !names.Add(p.Name); suffix++)
                     p = p with { Name = $"{original} ({suffix})" };
                 known.Add(p);
+                static bool Missing(string? path) => !string.IsNullOrWhiteSpace(path) && (IsNetworkPath(path) || !File.Exists(path));
                 var key = p.Ssh?.KeyFile;
-                items.Add(new(p, p.Name == original ? ImportStatus.New : ImportStatus.Renamed, original,
-                    !string.IsNullOrWhiteSpace(key) && (IsNetworkPath(key) || !File.Exists(key)) ? key : null));
+                items.Add(new(p, p.Name == original ? ImportStatus.New : ImportStatus.Renamed, original, Missing(key) ? key : null)
+                {
+                    MissingTls = p.Remote ? new[] { p.TlsCa, p.TlsCert, p.TlsKey }.Where(Missing).Select(f => f!).ToList() : []
+                });
             }
             return new(items, version > 1);
         }

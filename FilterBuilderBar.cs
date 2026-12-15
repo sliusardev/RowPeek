@@ -10,7 +10,7 @@ internal sealed class FilterBuilderBar : StackPanel
 {
     private readonly StackPanel rows = new() { Spacing = 3 };
     private readonly Button apply = new() { Classes = { "accent" }, [!ContentControl.ContentProperty] = Lang.Label("Apply") };
-    private readonly TextBlock manual = new() { [!TextBlock.TextProperty] = Lang.Label("The WHERE text was edited by hand; Apply will replace it.") };
+    private readonly TextBlock manual = new() { [!TextBlock.TextProperty] = Lang.Label("The WHERE text differs from these conditions; Apply will replace it.") };
     private readonly TextBlock precedence = new() { [!TextBlock.TextProperty] = Lang.Label("AND is applied before OR.") };
     private readonly Func<string, Task> onApply;
     private (string Name, Type Type, bool Key)[] fields = [];
@@ -86,7 +86,7 @@ internal sealed class FilterBuilderBar : StackPanel
         });
         var op = new ComboBox { Width = 155, ItemTemplate = new FuncDataTemplate<string>((label, _) =>
             new TextBlock { [!TextBlock.TextProperty] = Lang.Label(label) }) };
-        op.Bind(ToolTip.TipProperty, Lang.Label("% and _ in the value are wildcards"));
+        op.Bind(ToolTip.TipProperty, Lang.Label("In LIKE and NOT LIKE, % and _ are wildcards; the other operators match the value as typed"));
         var value = new TextBox { Width = 150 };
         var second = new TextBox { Width = 150 };
         var boolean = new ComboBox { ItemsSource = new[] { "TRUE", "FALSE" }, SelectedIndex = 0 };

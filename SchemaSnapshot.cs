@@ -46,10 +46,23 @@ internal sealed record SchemaSnapshot(Profile Profile, string Schema)
             Progress(t.Table);
             result.Tables[t.Table] = await TableStructure.Load(db, p, t, token);
         }
-        foreach (var o in objects)
+        // PostgreSQL leaves names on the search_path unqualified in view and trigger definitions. With an empty path every
+        // name carries its schema: a schema on the path compares like any other, and the script cannot bind to the wrong one.
+        string? path = null;
+        if (p.Engine == Engine.PostgreSQL && objects.Count > 0)
+            path = (string)(await DumpStructure.Rows(db, "SELECT current_setting('search_path')", token))[0][0]!;
+        try
         {
-            Progress(o.Label);
-            result.Objects[o] = await SchemaObjects.Ddl(db, p, o, token, metadataOnly: true);
+            if (path != null) await DumpStructure.Rows(db, "SELECT set_config('search_path', '', false)", token);
+            foreach (var o in objects)
+            {
+                Progress(o.Label);
+                result.Objects[o] = await SchemaObjects.Ddl(db, p, o, token, metadataOnly: true);
+            }
+        }
+        finally
+        {
+            if (path != null) await DumpStructure.Rows(db, "SELECT set_config('search_path', @v0, false)", CancellationToken.None, path);
         }
         return result;
     }

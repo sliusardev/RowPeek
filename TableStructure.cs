@@ -24,6 +24,8 @@ internal sealed record KeyInfo(string Name, KeyKind Kind, IReadOnlyList<string> 
     public string Update { get; init; } = "NO ACTION";
     public string Delete { get; init; } = "NO ACTION";
     public string? Sql { get; init; }
+    /// An index with parts the editor cannot write back (a PostgreSQL operator class or collation): shown, not changed.
+    public bool Fixed { get; init; }
 }
 
 /// What the explorer shows under a table: its columns, keys, foreign keys and indexes, as DataGrip does.
@@ -79,6 +81,11 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
     }
 
     private static string Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+
+    /// Whether a MySQL server version ("8.0.36-28", "8.4.3") has information_schema.STATISTICS.EXPRESSION.
+    internal static bool HasKeyExpressions(string serverVersion) =>
+        Version.TryParse(new string(serverVersion.TakeWhile(c => char.IsDigit(c) || c == '.').ToArray()), out var version)
+        && version >= new Version(8, 0, 13);
     private static bool Flag(object? value) => value switch
     {
         null => false,
@@ -102,10 +109,14 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
             .ToList();
         var keys = new List<KeyInfo>();
         var indexes = new List<KeyInfo>();
-        var stats = await DumpStructure.Rows(db, """
-            SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, INDEX_TYPE, COLLATION FROM information_schema.STATISTICS
+        // MySQL 8.0.13+ keeps functional key parts in EXPRESSION; MariaDB and older MySQL have no such column.
+        string expression = !maria && HasKeyExpressions(db.ServerVersion) ? "EXPRESSION" : "NULL";
+        var stats = await DumpStructure.Rows(db, $"""
+            SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, INDEX_TYPE, COLLATION, SUB_PART, {expression} FROM information_schema.STATISTICS
             WHERE TABLE_SCHEMA = @v0 AND TABLE_NAME = @v1 ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX
             """, token, t.Schema, t.Table);
+        static string Part(object?[] r) =>
+            (r[2] == null ? "(" + Text(r[6]) + ")" : Text(r[2]) + (r[5] == null ? "" : "(" + Text(r[5]) + ")")) + (Text(r[4]) == "D" ? " DESC" : "");
         foreach (var group in stats.GroupBy(r => Text(r[0])))
         {
             var cols = group.Select(r => Text(r[2])).ToList();
@@ -113,7 +124,7 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
             if (group.Key == "PRIMARY") keys.Add(new KeyInfo(group.Key, KeyKind.Primary, cols));
             else if (unique) keys.Add(new KeyInfo(group.Key, KeyKind.Unique, cols));
             indexes.Add(new KeyInfo(group.Key, unique ? KeyKind.UniqueIndex : KeyKind.Index,
-                group.Select(r => Text(r[2]) + (Text(r[4]) == "D" ? " DESC" : "")).ToList())
+                group.Select(Part).ToList())
             { Method = Text(group.First()[3]) });
         }
         var fks = (await DumpStructure.Rows(db, """
@@ -187,12 +198,20 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
         }
         var indexes = (await DumpStructure.Rows(db, $"""
             SELECT ic.relname, i.indisunique,
-                   (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true) || CASE WHEN i.indoption[k-1] & 1 = 1 THEN ' DESC' ELSE '' END, chr(31) ORDER BY k) FROM generate_series(1, i.indnkeyatts) k),
-                   am.amname, pg_get_expr(i.indpred,i.indrelid)
+                   (SELECT string_agg(CASE WHEN i.indkey[k-1] = 0 AND left(d, 1) <> '(' THEN '(' || d || ')' ELSE d END
+                                      || CASE WHEN i.indoption[k-1] & 1 = 1 THEN ' DESC' ELSE '' END, chr(31) ORDER BY k)
+                      FROM generate_series(1, i.indnkeyatts) k, pg_get_indexdef(i.indexrelid, k, true) d),
+                   am.amname, pg_get_expr(i.indpred,i.indrelid),
+                   EXISTS (SELECT 1 FROM unnest(i.indclass::oid[]) oc JOIN pg_opclass o ON o.oid = oc WHERE NOT o.opcdefault)
+                   -- PostgreSQL prints COLLATE only where the index collation differs from the one its column or expression
+                   -- derives; the part and WHERE texts carry their own, so any extra one in the whole definition is explicit.
+                   OR (SELECT count(*) FROM regexp_matches(pg_get_indexdef(i.indexrelid, 0, true), ' COLLATE ', 'g'))
+                      > (SELECT count(*) FROM generate_series(1, i.indnatts) k, regexp_matches(pg_get_indexdef(i.indexrelid, k, true), ' COLLATE ', 'g'))
+                        + (SELECT count(*) FROM regexp_matches(coalesce(pg_get_expr(i.indpred, i.indrelid, true), ''), ' COLLATE ', 'g'))
             FROM pg_class c JOIN pg_index i ON i.indrelid = c.oid JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid=ic.relam
             WHERE {table} ORDER BY ic.relname
             """, token, t.Schema, t.Table))
-            .Select(r => new KeyInfo(Text(r[0]), Flag(r[1]) ? KeyKind.UniqueIndex : KeyKind.Index, List(r[2])) { Method = Text(r[3]), Where = Text(r[4]) })
+            .Select(r => new KeyInfo(Text(r[0]), Flag(r[1]) ? KeyKind.UniqueIndex : KeyKind.Index, List(r[2])) { Method = Text(r[3]), Where = Text(r[4]), Fixed = Flag(r[5]) })
             .ToList();
         return new TableStructure(columns, keys, fks, indexes) { Checks = checks.ToArray(), CheckNames = checkNames.ToArray() };
     }
@@ -229,7 +248,11 @@ internal sealed record TableStructure(IReadOnlyList<ColumnInfo> Columns, IReadOn
         bool rowid = pk.Count == 1 && !indexList.Any(r => Text(r[2]) == "pk") && info.Any(r => Text(r[0]) == pk[0] && Text(r[1]).Equals("INTEGER", StringComparison.OrdinalIgnoreCase));
         var columns = info.Select((r, i) => new ColumnInfo(Text(r[0]), Text(r[1]) is { Length: > 0 } type ? type : "ANY", !Flag(r[2]),
             r[3] == null ? null : Text(r[3]), Convert.ToInt64(r[4]) > 0, rowid && Text(r[0]) == pk[0], null, Generated: Convert.ToInt32(r[5]) is 2 or 3)
-        { Expression = r[3] != null, Collation = SqliteDefinition.Collation(parts.ElementAtOrDefault(i) ?? "") }).ToList();
+        {
+            Expression = r[3] != null, Collation = SqliteDefinition.Collation(parts.ElementAtOrDefault(i) ?? ""),
+            // A rowid alias numbers itself either way; only the keyword also stops ids being reused, and a rebuild keeps whichever it had.
+            Extra = SqliteDefinition.Has(parts.ElementAtOrDefault(i) ?? "", "AUTOINCREMENT") ? "AUTOINCREMENT" : ""
+        }).ToList();
         var keys = new List<KeyInfo>();
         if (pk.Count > 0) keys.Add(new KeyInfo("PRIMARY", KeyKind.Primary, pk));
         var indexes = new List<KeyInfo>();

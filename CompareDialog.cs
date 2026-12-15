@@ -84,6 +84,7 @@ internal sealed partial class MainWindow
     {
         var choices = sessions.Where(s => s.Database != null).SelectMany(s => s.Counts.Keys.Select(k => new SchemaChoice(s, k)))
             .Prepend(new(session, schema)).Distinct().ToList();
+        int pane = FocusPane;
         var picker = new CompareDialog(choices);
         if (await picker.Window.ShowDialog<bool?>(this) != true) return;
         var a = picker.Source;
@@ -109,7 +110,7 @@ internal sealed partial class MainWindow
         {
             var diffs = await Task.Run(() => SchemaDiff.Compare(pair[0]!, pair[1]!, picker.Options));
             if (db == b.Session.Database)
-                AddTab(b.Session, null, new ComparePage(diffs, b.Session.Profile, sql => NewConsole(b.Session, null, sql, b.Schema)), title);
+                AddTab(b.Session, null, new ComparePage(diffs, b.Session.Profile, sql => NewConsole(b.Session, null, sql, b.Schema)), title, pane);
             logEntry.Finish(OperationState.Succeeded, Lang.T("Done"));
         }
         catch (Exception ex)

@@ -92,6 +92,9 @@ internal sealed class ConnectionImportDialog
             ok.IsEnabled = count > 0;
             ok.Opacity = ok.IsEnabled ? 1 : 0.5;
         }
+        // Network paths are never probed (see ConnectionTransfer.IsNetworkPath), so they may well exist.
+        static string? Unchecked(string path) => ConnectionTransfer.IsNetworkPath(path)
+            ? Lang.T("Network path, not checked: {0}", path) : null;
         void Warning(string text)
         {
             var warning = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
@@ -134,7 +137,8 @@ internal sealed class ConnectionImportDialog
             var status = Dialogs.Plain(message);
             status.Res(TextBlock.ForegroundProperty, tone);
             list.Children.Add(Row(box, Dialogs.Plain(item.OriginalName), Dialogs.Plain(p.Engine.ToString()), Dialogs.Plain(p.Endpoint), status));
-            if (item.Note != null) Warning(Lang.T("SSH key file not found: {0}", item.Note));
+            if (item.Note != null) Warning(Unchecked(item.Note) ?? Lang.T("SSH key file not found: {0}", item.Note));
+            foreach (var file in item.MissingTls) Warning(Unchecked(file) ?? Lang.T("TLS file not found: {0}", file));
         }
         body.Children.Add(new ScrollViewer { Content = list, MaxHeight = 360 });
         Window = Dialogs.Shell(Lang.T("Import connections…"), body, cancel, ok);

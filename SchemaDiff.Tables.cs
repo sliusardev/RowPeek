@@ -111,7 +111,7 @@ internal static partial class SchemaDiff
             {
                 var pk = a.Keys.FirstOrDefault(k => k.Kind == KeyKind.Primary);
                 var prior = b?.Keys.FirstOrDefault(k => k.Kind == KeyKind.Primary);
-                string generated = t.Table + "_pkey";
+                string generated = PostgresGeneratedName(t.Table, "pkey");
                 string from = prior != null && pk != null && prior.Columns.SequenceEqual(pk.Columns) ? prior.Name : generated;
                 if (!options.ByDefinition && pk != null && pk.Name != from)
                     row.Add(MigrationStep.Table, $"ALTER TABLE {name} RENAME CONSTRAINT {Q(from)} TO {Q(pk.Name)}");
@@ -128,6 +128,21 @@ internal static partial class SchemaDiff
                     row.Add(MigrationStep.DropIndex, mysql ? $"ALTER TABLE {name} DROP INDEX {Q(k.Name)}" : $"DROP INDEX {Q(t.Schema)}.{Q(k.Name)}");
         foreach (var sql in indexes) row.Add(MigrationStep.Index, sql);
         return row;
+    }
+
+    /// The name PostgreSQL gives an unnamed constraint: the table name cut so that "_label" still fits in 63 bytes.
+    internal static string PostgresGeneratedName(string table, string label)
+    {
+        int room = 63 - label.Length - 1;
+        var text = new System.Text.StringBuilder();
+        int bytes = 0;
+        foreach (var rune in table.EnumerateRunes())
+        {
+            if (bytes + rune.Utf8SequenceLength > room) break;
+            bytes += rune.Utf8SequenceLength;
+            text.Append(rune.ToString());
+        }
+        return text + "_" + label;
     }
 
     private static void Rebuild(ObjectDiff row, Profile p, TableName t, TableStructure a, TableStructure b, bool danger, string create)

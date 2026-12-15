@@ -23,6 +23,16 @@ public class SchemaDiffTests
     }
 
     [Fact]
+    public void Postgres_generated_names_are_cut_to_63_bytes_on_a_letter_boundary()
+    {
+        Assert.Equal("orders_pkey", SchemaDiff.PostgresGeneratedName("orders", "pkey"));
+        Assert.Equal(new string('a', 58) + "_pkey", SchemaDiff.PostgresGeneratedName(new string('a', 70), "pkey"));
+        string cut = SchemaDiff.PostgresGeneratedName(new string('a', 57) + "ключ", "pkey");
+        Assert.Equal(new string('a', 57) + "_pkey", cut);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(cut) <= 63);
+    }
+
+    [Fact]
     public void Options_order_and_warnings()
     {
         var rows = Sample();
@@ -199,5 +209,58 @@ public partial class EngineTests
         s.Exec($"CREATE SCHEMA {dest}");
         try { await SchemaDiffTests.RoundTrip(s.Db, s.Profile with { Database = "" }, Scratch, dest); }
         finally { s.Exec($"DROP SCHEMA {dest}" + (s.MySql ? "" : " CASCADE")); }
+    }
+
+    [EngineTheory, InlineData("postgresql")]
+    public async Task Compare_reads_views_alike_whether_or_not_their_schema_is_on_the_search_path(string engine)
+    {
+        using var s = new Server(engine);
+        const string dest = "rowpeek_check_b";
+        s.Exec($"CREATE SCHEMA {dest}");
+        try
+        {
+            foreach (string schema in new[] { Scratch, dest })
+            {
+                s.Exec($"CREATE TABLE {schema}.items(id int PRIMARY KEY)");
+                s.Exec($"CREATE VIEW {schema}.listed AS SELECT id FROM {schema}.items");
+            }
+            s.Exec($"SET search_path TO {Scratch}, public");
+            var p = s.Profile with { Database = "" };
+            Task<SchemaSnapshot> Read(string schema) => SchemaSnapshot.Read(s.Db, p, schema, new(), default);
+            var source = await Read(Scratch);
+            Assert.All(SchemaDiff.Compare(source, await Read(dest), new()), d => Assert.True(d.Identical, d.Name + "\n" + d.Source + "\n" + d.Target));
+            Assert.Equal($"{Scratch}, public", s.Scalar("SHOW search_path"));
+            s.Exec($"DROP VIEW {dest}.listed");
+            string script = SchemaDiff.Script(SchemaDiff.Compare(source, await Read(dest), new()), p);
+            Assert.Contains($"{p.Quote(dest)}.items", script);
+            s.Exec(script);
+            Assert.Equal(dest, s.Scalar($"SELECT n.nspname FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid JOIN pg_class c ON c.oid = d.refobjid " +
+                $"JOIN pg_namespace n ON n.oid = c.relnamespace WHERE r.ev_class = '{dest}.listed'::regclass AND c.relname = 'items' LIMIT 1"));
+        }
+        finally { s.Exec("SET search_path TO DEFAULT"); s.Exec($"DROP SCHEMA {dest} CASCADE"); }
+    }
+
+    [EngineTheory, InlineData("postgresql")]
+    public async Task Compare_renames_the_primary_key_of_a_long_table_name(string engine)
+    {
+        using var s = new Server(engine);
+        const string dest = "rowpeek_check_b";
+        // 63 bytes, the most PostgreSQL keeps; "_pkey" makes PostgreSQL cut the name, here inside a two-byte letter.
+        string table = new string('t', 54) + "_ключ";
+        s.Exec($"CREATE SCHEMA {dest}");
+        try
+        {
+            s.Exec($"CREATE TABLE {Scratch}.\"{table}\"(id int CONSTRAINT custom_pk PRIMARY KEY)");
+            s.Exec($"CREATE TABLE {dest}.\"{table}\"(id int PRIMARY KEY)");
+            Assert.Equal(SchemaDiff.PostgresGeneratedName(table, "pkey"),
+                s.Scalar($"SELECT conname FROM pg_constraint WHERE contype = 'p' AND connamespace = '{dest}'::regnamespace"));
+            s.Exec($"DROP TABLE {dest}.\"{table}\"");
+            var p = s.Profile with { Database = "" };
+            Task<SchemaSnapshot> Read(string schema) => SchemaSnapshot.Read(s.Db, p, schema, new(), default);
+            var source = await Read(Scratch);
+            s.Exec(SchemaDiff.Script(SchemaDiff.Compare(source, await Read(dest), new()), p));
+            Assert.All(SchemaDiff.Compare(source, await Read(dest), new()), d => Assert.True(d.Identical, d.Name));
+        }
+        finally { s.Exec($"DROP SCHEMA {dest} CASCADE"); }
     }
 }
