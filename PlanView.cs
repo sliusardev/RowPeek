@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -75,7 +76,8 @@ internal sealed class PlanView : DockPanel
             if (node.FullScan) name.Res(TextBlock.ForegroundProperty, "Text.Warning");
             if (metrics)
             {
-                var cost = Cell((node.StartupCost is double start ? $"{start:0.##}.." : "") + node.TotalCost?.ToString("0.##"), 116);
+                var cost = Cell((node.StartupCost is double start ? start.ToString("0.##", CultureInfo.InvariantCulture) + ".." : "")
+                    + node.TotalCost?.ToString("0.##", CultureInfo.InvariantCulture), 116);
                 if (root.TotalCost is > 0 && node.TotalCost is double total)
                 {
                     var bar = new Border { Height = 2, Width = 110 * Math.Clamp(total / root.TotalCost.Value, 0, 1),
@@ -84,18 +86,18 @@ internal sealed class PlanView : DockPanel
                     row.Children.Remove(cost);
                     row.Children.Add(new Grid { Children = { cost, bar } });
                 }
-                Cell(node.Rows?.ToString(), 78);
+                Cell(node.Rows?.ToString(CultureInfo.InvariantCulture), 78);
             }
             if (analyze)
             {
-                var actual = Cell(node.ActualRows?.ToString(), 112);
+                var actual = Cell(node.ActualRows?.ToString(CultureInfo.InvariantCulture), 112);
                 if (node.ErrorFactor is double factor)
                 {
                     actual.Res(TextBlock.ForegroundProperty, "Text.Warning");
-                    ToolTip.SetTip(actual, Lang.T("Estimate is off by ×{0}.", factor.ToString("0.##")));
+                    ToolTip.SetTip(actual, Lang.T("Estimate is off by ×{0}.", factor.ToString("0.##", CultureInfo.InvariantCulture)));
                 }
-                Cell(node.ActualMs is double time ? $"{time:0.###} ms" : "", 112);
-                Cell(node.Loops?.ToString(), 64);
+                Cell(node.ActualMs is double time ? time.ToString("0.###", CultureInfo.InvariantCulture) + " ms" : "", 112);
+                Cell(node.Loops?.ToString(CultureInfo.InvariantCulture), 64);
             }
             Cell(node.Details.Replace("\n", " · "), 340);
             var item = new TreeViewItem { Header = row, Tag = node, IsExpanded = true };

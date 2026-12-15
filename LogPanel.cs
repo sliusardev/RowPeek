@@ -40,9 +40,10 @@ internal sealed class LogPanel : DockPanel
         title.Bind(TextBlock.TextProperty, Lang.Label("Log"));
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Children = { stop, clear, toggle } };
         DockPanel.SetDock(tools, Dock.Right);
-        // As tall as the explorer header and the page toolbars.
+        DockPanel.SetDock(title, Dock.Left);
+        // As tall as the explorer header and the page toolbars; a long headline trims before the tools.
         var header = new Border { Height = 34, Padding = new Thickness(12, 0, 6, 0), BorderThickness = new Thickness(0, 1, 0, 1),
-            Child = new DockPanel { Children = { tools, new StackPanel { Orientation = Orientation.Horizontal, Children = { title, headline } } } } }
+            Child = new DockPanel { Children = { tools, title, headline } } }
             .Res(Border.BackgroundProperty, "Bg.Panel").Res(Border.BorderBrushProperty, "Border.Divider");
         DockPanel.SetDock(header, Dock.Top);
         Children.Add(header);

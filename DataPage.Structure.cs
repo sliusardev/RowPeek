@@ -10,6 +10,8 @@ internal sealed partial class DataPage
     internal Func<Func<LogOperation?, CancellationToken, Task>, Task>? StructureWork;
     internal Func<CancellationToken, Task>? RefreshStructure;
     internal Func<bool>? CanChangeStructure;
+    /// Shows a warning where the owner shows them (the status bar); a refusal is not a failed operation.
+    internal Action<string>? Warn;
     private readonly ToggleButton dataView = new() { Classes = { "tool", "text" }, IsChecked = true };
     private readonly ToggleButton structureView = new() { Classes = { "tool", "text" } };
     private readonly DockPanel dataContent = new();
@@ -50,6 +52,12 @@ internal sealed partial class DataPage
         grid.CommitEdit();
         value.Commit();
         form.Commit();
+        if (HasChanges && Warn != null)
+        {
+            Warn(Lang.T("Save or discard your changes first."));
+            UpdateViews();
+            return;
+        }
         await (StructureWork ?? saveWork)((_, token) => LoadStructure(token, false));
     }
 
@@ -73,6 +81,13 @@ internal sealed partial class DataPage
     {
         UpdateViews();
         if (Structure == null) return;
+        if (HasChanges && Warn != null)
+        {
+            Warn(Lang.T("Save or discard your changes first."));
+            dataView.IsChecked = false;
+            structureView.IsChecked = true;
+            return;
+        }
         await work(async token =>
         {
             if (HasChanges) throw new InvalidOperationException(Lang.T("Save or discard your changes first."));

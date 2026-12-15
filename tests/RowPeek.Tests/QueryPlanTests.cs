@@ -1,3 +1,4 @@
+using Avalonia.LogicalTree;
 using Xunit;
 
 namespace RowPeek.Tests;
@@ -34,6 +35,25 @@ public class QueryPlanTests
     {
         using var db = new Sqlite();
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueryPlan.Explain(db.Db, db.Profile, "SELECT 1; DELETE FROM stock", false, default));
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void Plan_numbers_read_the_same_in_every_culture()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("uk-UA");
+        try
+        {
+            var plan = new PlanNode("Seq Scan", [], StartupCost: 4.39, TotalCost: 13.93, Rows: 1.5, ActualRows: 2, ActualMs: 0.25);
+            var view = new PlanView();
+            view.Show(plan, "", analyze: true);
+            var texts = view.GetLogicalDescendants().OfType<Avalonia.Controls.TextBlock>().Select(t => t.Text).ToList();
+            Assert.Contains("4.39..13.93", texts);
+            Assert.Contains("1.5", texts);
+            Assert.Contains("0.25 ms", texts);
+            Assert.DoesNotContain(texts, t => t?.Contains("4,39") == true || t == "1,5");
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact]

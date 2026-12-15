@@ -122,7 +122,9 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
             var sqlite = new SqliteConnectionStringBuilder
             {
                 DataSource = Database, Mode = ReadOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite,
-                Pooling = !bulk, DefaultTimeout = bulk ? 0 : 30
+                // The timeout only bounds the wait for a file another writer holds: 5 s, then a clear message
+                // (Profile.FileBusy) instead of a page that looks frozen for half a minute. Bulk jobs wait as long as it takes.
+                Pooling = !bulk, DefaultTimeout = bulk ? 0 : 5
             };
             RowPeek.DriverParameters.Apply(sqlite, Engine, DriverParameters);
             return new SqliteConnection(sqlite.ToString());
@@ -190,6 +192,8 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         };
         pg.CommandTimeout = 0;
         pg.Timezone = "UTC";
+        // The user's own data: a failed save says which key or value it was about instead of "Detail redacted".
+        pg.IncludeErrorDetail = true;
         pg.Pooling = TunnelPort == null;
         if (ReadOnly) pg.Options = "-c default_transaction_read_only=on";
         if (Remote) pg.SslMode = !VerifyServer ? SslMode.Require : TunnelPort != null ? SslMode.VerifyCA : SslMode.VerifyFull;
@@ -271,6 +275,43 @@ internal sealed record Profile(Guid Id, string Name, Engine Engine, string Host,
         NpgsqlException np => np.Message.Contains("password", StringComparison.OrdinalIgnoreCase),
         _ => false
     };
+
+    /// Why a connection could not be opened, in words a user can act on; null when the driver's message is the best there is.
+    public string? ConnectProblem(Exception ex)
+    {
+        if (Engine == Engine.SQLite)
+            return Database.Length > 0 && !File.Exists(Database) ? Lang.T("File not found: {0}", Database) : null;
+        string where = TunnelPort != null ? $"127.0.0.1:{TunnelPort} (SSH)" : $"{Host}:{Port}";
+        var chain = new List<Exception>();
+        for (var e = ex; e != null; e = e.InnerException) chain.Add(e);
+        // The innermost network cause decides: the drivers wrap a timeout in their own "cannot connect" error.
+        foreach (var e in chain.AsEnumerable().Reverse())
+            switch (e)
+            {
+                case System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData }:
+                    return Lang.T("Host {0} was not found. Check the host name.", Host);
+                case System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.TimedOut } or TimeoutException:
+                    return Lang.T("{0} did not answer in time. Check the host, the port and the firewall.", where);
+                case System.Net.Sockets.SocketException:
+                    return Lang.T("Nothing answers at {0}. Is the server running, and is the port right?", where);
+            }
+        return chain.Any(e => e is MySqlException { ErrorCode: MySqlErrorCode.UnableToConnectToHost })
+            ? Lang.T("Nothing answers at {0}. Is the server running, and is the port right?", where) : null;
+    }
+
+    /// SQLite's "database is locked": another program or connection is writing to the file.
+    public static string? FileBusy(Exception ex) => ex.GetBaseException() is SqliteException { SqliteErrorCode: 5 or 6 }
+        ? Lang.T("Another program or connection is writing to the database file. Try again when it has finished.") : null;
+
+    /// True when the session's connection was dropped (by the server, the network or an idle timeout) and must be opened again.
+    public bool Lost(DbConnection db) => Engine != Engine.SQLite && db.State is System.Data.ConnectionState.Broken or System.Data.ConnectionState.Closed;
+
+    /// Opens a dropped connection again, keeping the same object the open pages use.
+    public async Task Reopen(DbConnection db, CancellationToken token)
+    {
+        await db.CloseAsync();
+        await Open(db, token);
+    }
 
     public string Quote(string identifier)
     {

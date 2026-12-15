@@ -218,6 +218,9 @@ internal sealed class ServerOps(Profile p)
         string prefix = (revoke ? "REVOKE " : "GRANT ") + string.Join(", ", rights) + " ON ";
         string suffix = (revoke ? " FROM " : " TO ") + Name(user) + (option && !revoke ? " WITH GRANT OPTION" : "") + ";";
         var sql = prefix + obj + suffix;
+        // PostgreSQL checks USAGE on the schema before any table right; without it the grant reads as done but does nothing.
+        if (!My && !revoke && t.Kind is "TABLE" or "ALL TABLES" && t.Schema != "public")
+            sql = $"GRANT USAGE ON SCHEMA {schema} TO {Name(user)};\n" + sql;
         if (defaults && t.Kind == "ALL TABLES")
             sql += $"\nALTER DEFAULT PRIVILEGES IN SCHEMA {schema} {prefix}TABLES{suffix}";
         return new(sql);

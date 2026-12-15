@@ -17,10 +17,12 @@ internal static class SqlPreviewDialog
         bool danger = false, string? warning = null, bool enterConfirms = true, string? error = null)
     {
         var window = new Window { Title = title, Width = 760 };
+        // Long statements wrap, so an UPDATE of many columns reads without scrolling sideways.
+        int lines = sql.Display.Split('\n').Sum(line => Math.Max(1, (int)Math.Ceiling(line.Length / 84.0)));
         var editor = new TextEditor
         {
-            Text = sql.Display, IsReadOnly = true, ShowLineNumbers = true, FontFamily = DataPage.Mono,
-            FontSize = 13, Padding = new Thickness(8), Height = Math.Clamp(40.0 + 18.0 * sql.Display.Count(c => c == '\n'), 90, 700)
+            Text = sql.Display, IsReadOnly = true, ShowLineNumbers = true, FontFamily = DataPage.Mono, WordWrap = true,
+            FontSize = 13, Padding = new Thickness(8), Height = Math.Clamp(22.0 + 18.0 * lines, 90, 700)
         };
         ConsolePage.UseSqlColors(editor);
         var body = new StackPanel { Spacing = 10 };

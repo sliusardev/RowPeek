@@ -382,6 +382,29 @@ public class ConsolePageTests
     }
 
     [AvaloniaFact]
+    public async Task After_from_and_join_only_tables_are_hinted()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var editor = await Typing(ui, db);
+        var page = (ConsolePage)ui.Window.Content!;
+        await Type(ui, "SELECT ti");
+        await Press(ui, Avalonia.Input.Key.Space, Avalonia.Input.RawInputModifiers.Control);
+        Assert.Contains("title", page.OpenHints); // a column fits after SELECT
+        await Press(ui, Avalonia.Input.Key.Escape);
+        await Type(ui, "tle FROM st");
+        await Press(ui, Avalonia.Input.Key.Space, Avalonia.Input.RawInputModifiers.Control);
+        Assert.Contains("stock", page.OpenHints);
+        Assert.DoesNotContain("title", page.OpenHints);
+        Assert.DoesNotContain("SELECT", page.OpenHints);
+        await Press(ui, Avalonia.Input.Key.Enter);
+        await Type(ui, " s JOIN au");
+        await Press(ui, Avalonia.Input.Key.Space, Avalonia.Input.RawInputModifiers.Control);
+        Assert.Equal(["audit"], page.OpenHints.Where(h => h.StartsWith("a", StringComparison.OrdinalIgnoreCase)));
+        await Press(ui, Avalonia.Input.Key.Enter);
+        Assert.Equal("SELECT title FROM stock s JOIN audit", editor.Text);
+    }
+
+    [AvaloniaFact]
     public async Task Hints_learn_tables_created_in_the_console()
     {
         using var db = new Sqlite(); using var ui = new Ui();

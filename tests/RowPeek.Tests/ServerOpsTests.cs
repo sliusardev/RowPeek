@@ -79,6 +79,16 @@ public class ServerOpsTests
         Assert.Contains(" TO " + name, ops.Grant(user, target, ["SELECT"]).Sql);
         Assert.Contains(" FROM " + name, ops.Grant(user, target, ["SELECT"], true).Sql);
         Assert.Throws<ArgumentException>(() => ops.Grant(user, target, ["SELECT; DROP"]));
+        // PostgreSQL needs USAGE on a schema before a table right in it works; a revoke leaves the schema alone.
+        string usage = $"GRANT USAGE ON SCHEMA \"sales\" TO {name};";
+        if (mysql) Assert.DoesNotContain("USAGE", ops.Grant(user, target, ["SELECT"]).Sql);
+        else
+        {
+            Assert.StartsWith(usage, ops.Grant(user, target, ["SELECT"]).Sql);
+            Assert.StartsWith(usage, ops.Grant(user, new GrantTarget("ALL TABLES", "sales"), ["SELECT"]).Sql);
+            Assert.DoesNotContain("USAGE", ops.Grant(user, target, ["SELECT"], true).Sql);
+            Assert.DoesNotContain("USAGE", ops.Grant(user, new GrantTarget("TABLE", "public", "t"), ["SELECT"]).Sql);
+        }
     }
 }
 

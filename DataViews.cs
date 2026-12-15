@@ -174,8 +174,12 @@ internal sealed partial class ConsolePage : Grid
 {
     /// Hint text shown in the list → text inserted; names that need it are quoted for the engine.
     private readonly Dictionary<string, string> completions = new(StringComparer.OrdinalIgnoreCase);
+    /// The hints that name a table, a schema or a schema-qualified table: all that fits after FROM or JOIN.
+    private readonly HashSet<string> relations = new(StringComparer.OrdinalIgnoreCase);
     internal IReadOnlyDictionary<string, string> Hints => completions;
     private CompletionWindow? completionWindow;
+    /// The hints listed while the hint window is open, for tests.
+    internal IReadOnlyList<string> OpenHints => completionWindow?.CompletionList.CompletionData.Select(d => d.Text).ToList() ?? [];
     private bool completionsLoaded;
     internal Task InitialCompletions { get; }
     private readonly TextBlock completionStatus = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "caption" }, Margin = new Thickness(0, 0, 10, 0) };
@@ -275,6 +279,25 @@ internal sealed partial class ConsolePage : Grid
         var editor = new TextEditor { Text = text ?? StarterSql, ShowLineNumbers = true, FontSize = 14,
             FontFamily = DataPage.Mono, Padding = new Thickness(8) };
         UseSqlColors(editor);
+        if (text == null)
+        {
+            // The starter line is selected with the caret in the editor, so what the user types replaces it.
+            void Ready(object? sender, RoutedEventArgs e)
+            {
+                editor.Loaded -= Ready;
+                if (editor.Text != StarterSql) return;
+                editor.TextArea.Focus(); // focusing clears a selection, so select after it
+                editor.SelectAll();
+                editor.TextChanged += Replaced;
+            }
+            // Typing replaces the selected starter; text put in any other way must not end up selected in its place.
+            void Replaced(object? sender, EventArgs e)
+            {
+                editor.TextChanged -= Replaced;
+                editor.TextArea.ClearSelection();
+            }
+            editor.Loaded += Ready;
+        }
         editor.ContextMenu = EditorMenu(editor, () => FormatSql());
         editor.TextArea.TextEntered += (_, e) =>
         {
@@ -894,6 +917,7 @@ internal sealed partial class ConsolePage : Grid
         await work(async token =>
         {
             var words = new List<string>();
+            var names = new List<string>();
             var qualified = new HashSet<(string, string)>();
             using var cmd = db.CreateCommand();
             if (profile.Engine == Engine.SQLite)
@@ -901,6 +925,7 @@ internal sealed partial class ConsolePage : Grid
                 foreach (var table in await profile.Tables(db, token))
                 {
                     words.Add(table.Table);
+                    names.Add(table.Table);
                     using var col = db.CreateCommand();
                     col.CommandText = $"SELECT name FROM pragma_table_info({TableSql.Parameter(col, table.Table).ParameterName}, {TableSql.Parameter(col, table.Schema).ParameterName})";
                     using var colReader = await col.ExecuteReaderAsync(token);
@@ -923,9 +948,14 @@ internal sealed partial class ConsolePage : Grid
                     words.Add(reader.GetString(1));
                     words.Add(reader.GetString(2));
                     qualified.Add((reader.GetString(0), reader.GetString(1)));
+                    names.Add(reader.GetString(0));
+                    names.Add(reader.GetString(1));
                 }
             }
             completions.Clear(); // a reload after DDL also forgets dropped names
+            relations.Clear();
+            relations.UnionWith(names.Where(n => n.Length > 0));
+            relations.UnionWith(qualified.Select(q => q.Item1 + "." + q.Item2));
             foreach (var keyword in SqlKeywords) completions.TryAdd(keyword, keyword);
             foreach (var word in words.Where(w => w.Length > 0)) completions.TryAdd(word, Hint(word));
             foreach (var (schema, table) in qualified)
@@ -946,13 +976,18 @@ internal sealed partial class ConsolePage : Grid
         while (start > 0 && IsWordChar(document.GetCharAt(start - 1))) start--;
         var window = new CompletionWindow(editor.TextArea) { StartOffset = start };
         var list = window.CompletionList.CompletionData;
-        foreach (var (hint, insert) in completions.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+        // After FROM, JOIN, INTO or UPDATE only a table (or its schema) fits; columns there are noise.
+        bool table = relations.Count > 0 && TableWord().IsMatch(document.GetText(Math.Max(0, start - 40), start - Math.Max(0, start - 40)));
+        foreach (var (hint, insert) in completions.Where(x => !table || relations.Contains(x.Key)).OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
             list.Add(new SqlCompletionData(hint, insert));
         window.Closed += (_, _) => { if (completionWindow == window) completionWindow = null; };
         completionWindow = window;
         window.Show();
         if (start < editor.CaretOffset) window.CompletionList.SelectItem(document.GetText(start, editor.CaretOffset - start));
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(FROM|JOIN|INTO|UPDATE)\s+\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex TableWord();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\b(CREATE|ALTER|DROP|RENAME)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex StructureWords();

@@ -48,7 +48,8 @@ internal abstract class ServerPage : DockPanel
         grid.Columns.Add(new DataGridTextColumn {
             Header = title, Binding = new Binding(property), SortMemberPath = property,
             Width = width == 0 ? new DataGridLength(1, DataGridLengthUnitType.Star) : new DataGridLength(width),
-            MinWidth = 65
+            // Fixed columns keep their width: a narrow page scrolls sideways instead of squeezing them to stubs.
+            MinWidth = width == 0 ? 320 : width
         });
     }
 }
@@ -93,7 +94,7 @@ internal sealed class SessionsPage : ServerPage
         void Styled(string label, string property, double width, Func<ServerSession,string> text, Func<ServerSession,string> tone)
         {
             grid.Columns.Add(new DataGridTemplateColumn {
-                Header = label, SortMemberPath = property, Width = new DataGridLength(width),
+                Header = label, SortMemberPath = property, Width = new DataGridLength(width), MinWidth = width,
                 CellTemplate = new FuncDataTemplate<ServerSession>((r, _) =>
                     new TextBlock { Text = text(r), Margin = new Thickness(6,0), VerticalAlignment = VerticalAlignment.Center }
                         .Res(TextBlock.ForegroundProperty, tone(r)))

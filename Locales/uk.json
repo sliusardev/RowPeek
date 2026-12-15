@@ -282,6 +282,7 @@
   " · limit 100": " · ліміт 100",
   "Workspace": "Робочий простір",
   "Connect": "Відкрити",
+  "Connecting": "Підключення",
   "Settings": "Параметри",
   "Open SQL console": "Відкрити SQL-консоль",
   "Cancel query": "Скасувати запит",
@@ -749,5 +750,10 @@
   "PK": "PK",
   "CHECK": "CHECK",
   "Length / precision": "Довжина / точність",
-  "Column names separated by commas, optionally followed by ASC or DESC": "Назви колонок через кому, за бажанням із ASC або DESC"
+  "Column names separated by commas, optionally followed by ASC or DESC": "Назви колонок через кому, за бажанням із ASC або DESC",
+  "Host {0} was not found. Check the host name.": "Хост {0} не знайдено. Перевірте назву хоста.",
+  "{0} did not answer in time. Check the host, the port and the firewall.": "{0} не відповів вчасно. Перевірте хост, порт і брандмауер.",
+  "Nothing answers at {0}. Is the server running, and is the port right?": "За адресою {0} ніхто не відповідає. Чи запущено сервер і чи правильний порт?",
+  "The connection to the server was lost ({0}). The next action connects again.": "З'єднання із сервером втрачено ({0}). Наступна дія підключиться знову.",
+  "Another program or connection is writing to the database file. Try again when it has finished.": "Інша програма чи з'єднання зараз пише у файл бази. Спробуйте знову, коли вона закінчить."
 }

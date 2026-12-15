@@ -166,5 +166,26 @@ public class StorageTests
         var sqlite = new SqliteConnectionStringBuilder(lite.CreateConnection(bulk: true).ConnectionString);
         Assert.False(sqlite.Pooling);
         Assert.Equal(0, sqlite.DefaultTimeout);
+        // Interactive work waits a few seconds for a busy file, then says so; PostgreSQL shows the details of its errors.
+        Assert.Equal(5, new SqliteConnectionStringBuilder(lite.CreateConnection().ConnectionString).DefaultTimeout);
+        Assert.True(new NpgsqlConnectionStringBuilder(pg.CreateConnection().ConnectionString).IncludeErrorDetail);
+    }
+
+    [Fact]
+    public void A_failed_connection_names_what_to_check()
+    {
+        var pg = new Profile(Guid.NewGuid(), "p", Engine.PostgreSQL, "db.example", 5433, "u", "d", false);
+        Assert.Equal(Lang.T("Host {0} was not found. Check the host name.", "db.example"),
+            pg.ConnectProblem(new InvalidOperationException("x", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound))));
+        Assert.Equal(Lang.T("Nothing answers at {0}. Is the server running, and is the port right?", "db.example:5433"),
+            pg.ConnectProblem(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused)));
+        // The innermost cause wins over the wrapper's: a timeout inside a "cannot connect" error is a timeout.
+        Assert.Equal(Lang.T("{0} did not answer in time. Check the host, the port and the firewall.", "db.example:5433"),
+            pg.ConnectProblem(new InvalidOperationException("x", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut))));
+        Assert.Equal(Lang.T("{0} did not answer in time. Check the host, the port and the firewall.", "db.example:5433"),
+            pg.ConnectProblem(new Exception("outer", new IOException("io", new TimeoutException()))));
+        Assert.Null(pg.ConnectProblem(new InvalidOperationException("password authentication failed")));
+        var lite = new Profile(Guid.NewGuid(), "s", Engine.SQLite, "", 0, "", Path.Combine(Path.GetTempPath(), "missing-" + Guid.NewGuid() + ".db"), false);
+        Assert.Equal(Lang.T("File not found: {0}", lite.Database), lite.ConnectProblem(new Exception()));
     }
 }

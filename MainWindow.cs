@@ -53,6 +53,8 @@ internal sealed partial class MainWindow : Window
     internal sealed record TableNode(Session Session, TableName Table);
     internal sealed record Document(Session Session, TableName? Table);
 
+    /// <summary>Below this window width the side panels shrink so the document keeps room.</summary>
+    internal const double NarrowWindow = 1200;
     internal Func<Task<bool>>? confirmQuit;
     private bool quitting;
     internal readonly List<Session> sessions = [];
@@ -103,14 +105,25 @@ internal sealed partial class MainWindow : Window
         logPanel.OpenChanged += open => { UiSettings.SaveLog(open, UiSettings.LogHeight); LayoutLog(); };
         logSplitter.DragCompleted += (_, _) => UiSettings.SaveLog(true, documentArea.RowDefinitions[2].ActualHeight);
         LayoutLog();
-        // Side panels keep the width they were dragged to.
-        workspace.ColumnDefinitions[0].Width = new GridLength(UiSettings.ExplorerWidth);
+        // Side panels keep the width they were dragged to; a narrow window lends part of it to the document
+        // and gives it back when it grows again.
+        ColumnDefinition? tabsColumn = null;
+        void FitSides()
+        {
+            double width = Bounds.Width;
+            double cap(double share, double min) => width is > 0 and < NarrowWindow ? Math.Max(min, width * share) : double.MaxValue;
+            workspace.ColumnDefinitions[0].Width = new GridLength(Math.Min(UiSettings.ExplorerWidth, cap(0.22, 240)));
+            if (tabsColumn != null) tabsColumn.Width = new GridLength(Math.Min(UiSettings.TabsWidth, cap(0.17, 150)));
+        }
+        FitSides();
+        SizeChanged += (_, e) => { if (e.WidthChanged) FitSides(); };
         explorerSplitter.DragCompleted += (_, _) => UiSettings.SaveExplorerWidth(workspace.ColumnDefinitions[0].ActualWidth);
         tabs.TemplateApplied += (_, e) =>
         {
             if (e.NameScope.Find<Grid>("PART_Layout") is not { } layout || e.NameScope.Find<GridSplitter>("PART_TabsSplitter") is not { } splitter) return;
             AttachPanes(e.NameScope);
-            layout.ColumnDefinitions[2].Width = new GridLength(UiSettings.TabsWidth);
+            tabsColumn = layout.ColumnDefinitions[2];
+            FitSides();
             // The empty-workspace hint is centred over the editor pane, not over the pane and the document list.
             if (e.NameScope.Find<Grid>("Panes") is { } panes)
                 panes.SizeChanged += (_, _) => hintPanel.Margin = new Thickness(12, 0, 12 + Math.Max(0, layout.Bounds.Width - panes.Bounds.Width), 0);
@@ -750,6 +763,10 @@ internal sealed partial class MainWindow : Window
         UpdateChrome();
     }
 
+    /// The connection dot: green while open, red once the server or the network dropped it, grey when closed.
+    private static string Signal(Session s) =>
+        s.Database is not { } db ? "Status.Idle" : s.Profile.Lost(db) ? "Status.Lost" : "Status.Connected";
+
     private void UpdateNode(Session s)
     {
         var p = s.Profile;
@@ -759,7 +776,7 @@ internal sealed partial class MainWindow : Window
             icon.Children.Add(new Avalonia.Controls.Shapes.Ellipse
             {
                 Width = 7, Height = 7, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom
-            }.Res(Avalonia.Controls.Shapes.Shape.FillProperty, "Status.Connected"));
+            }.Res(Avalonia.Controls.Shapes.Shape.FillProperty, Signal(s)));
         var detail = p.Engine == Engine.SQLite ? Path.GetFileName(p.Database) : p.Ssh != null ? $"{p.Ssh.Host} → {p.Host}:{p.Port}" : $"{p.Host}:{p.Port}";
         var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         text.Inlines!.Add(new Run(p.Name));
@@ -909,6 +926,12 @@ internal sealed partial class MainWindow : Window
         }
         try
         {
+            // A connection the server or the network dropped is opened again first; the pages keep using the same object.
+            if (s.Database is { } dropped && s.Profile.Lost(dropped))
+            {
+                await s.Profile.Reopen(dropped, source.Token);
+                UpdateNode(s);
+            }
             await action(source.Token);
             // A warning the operation left (e.g. a password that could not be saved) stays visible.
             if (s.Status == running) { s.Status = null; s.StatusTone = "Text.Secondary"; }
@@ -916,7 +939,11 @@ internal sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             bool cancelled = source.IsCancellationRequested || ex is OperationCanceledException;
-            string message = ex.Message;
+            bool lost = s.Database is { } db && s.Profile.Lost(db);
+            string message = lost
+                ? Lang.T("The connection to the server was lost ({0}). The next action connects again.", s.Profile.ConnectProblem(ex) ?? ex.Message)
+                : Profile.FileBusy(ex) ?? ex.Message;
+            if (lost) UpdateNode(s);
             s.Status = () => $"{s.Profile.Name} · {(cancelled ? Lang.T("Cancelled") : message)}";
             s.StatusTone = cancelled ? "Text.Warning" : "Text.Error";
         }
@@ -948,10 +975,19 @@ internal sealed partial class MainWindow : Window
         }
     });
 
+    /// The control that had the keyboard focus when a page was disabled for an operation, per session.
+    private readonly Dictionary<Session, InputElement> focusBeforeBusy = [];
+
     private void SetBusy(Session s, bool busy)
     {
-        foreach (var tab in tabs.Items.OfType<TabItem>())
-            if (tab.Tag is Document d && d.Session == s && tab.Content is Control page) page.IsEnabled = !busy;
+        var pages = tabs.Items.OfType<TabItem>().Where(t => t.Tag is Document d && d.Session == s).Select(t => t.Content).OfType<Control>().ToList();
+        if (busy && FocusManager?.GetFocusedElement() is InputElement focused && pages.Any(p => p.IsVisualAncestorOf(focused)))
+            focusBeforeBusy[s] = focused;
+        foreach (var page in pages) page.IsEnabled = !busy;
+        // A disabled page loses the focus; give it back (the SQL editor after Ctrl+Enter) unless the user has moved on.
+        if (!busy && focusBeforeBusy.Remove(s, out var previous) && previous.IsEffectivelyEnabled && previous.IsAttachedToVisualTree()
+            && FocusManager?.GetFocusedElement() is null or Window)
+            previous.Focus();
         UpdateChrome();
     }
 
@@ -1005,12 +1041,24 @@ internal sealed partial class MainWindow : Window
                     s.Profile.Password = answer.Password;
                     asked = true;
                 }
-                catch { db?.Dispose(); throw; }
+                catch (Exception ex)
+                {
+                    db?.Dispose();
+                    if (p.ConnectProblem(ex) is { } problem) throw new InvalidOperationException(problem, ex);
+                    throw;
+                }
             }
         }
-        catch
+        catch (Exception ex)
         {
             CloseTunnel(s);
+            // The status bar shows the reason until the next action; the Log keeps it.
+            if (!token.IsCancellationRequested && ex is not OperationCanceledException)
+            {
+                var op = log.Start(Lang.T("Connecting"), s.Profile.Name);
+                op.Error(ex.Message);
+                op.Finish(OperationState.Failed, LogOperation.OneLine(ex.Message, 500));
+            }
             throw;
         }
     });
@@ -1366,6 +1414,7 @@ internal sealed partial class MainWindow : Window
                 () => ImportCsv(s, name))
                 { IsView = view, Locked = view || s.Profile.IsReadOnly(name.Schema) };
             page.StructureWork = job => Run(s, Lang.T("Structure") + " · " + name.Table, job);
+            page.Warn = message => Warn(s, message);
             // A console result editing this table would save to columns that may no longer exist.
             page.CanChangeStructure = () => AffectedConsoles(s, name.Equals) != null;
             page.RefreshStructure = token =>
@@ -1395,6 +1444,13 @@ internal sealed partial class MainWindow : Window
             ColumnNode c when c.Session == s => c.Table.Schema,
             _ => null
         };
+        // PostgreSQL starts in public; when public is empty and one schema holds all the tables, the user works there.
+        if (schema == null && s.Profile.Engine == Engine.PostgreSQL)
+        {
+            var filled = s.Node.Items.OfType<TreeViewItem>().Where(i => i.Tag is SchemaNode && ChildrenOfSchema(i).Any(c => c.Tag is TableNode))
+                .Select(i => ((SchemaNode)i.Tag!).Schema).ToList();
+            if (filled is [var only] && only != "public") schema = only;
+        }
         var page = new ConsolePage(s.Profile, db, table, job => Work(s, job), log, source?.Sql ?? text, schemas, schema, QueryHistory.Default,
             (name, job) => Run(s, Lang.T("Save changes: {0}", $"{name.Schema}.{name.Table}"), job), source: source, openSaved: q => NewConsole(s, null, source: q));
         AddTab(s, null, page, source?.Name, pane);
@@ -1528,7 +1584,7 @@ internal sealed partial class MainWindow : Window
         string where = s == null ? "" : s.Profile.Engine == Engine.SQLite ? Path.GetFileName(s.Profile.Database) : s.Profile.Endpoint;
         workspaceDetail.Text = s == null ? "" : s.Database != null ? $"{ServerLabel(s.Profile.Engine, version)} · {where}" : where;
         ToolTip.SetTip(workspaceDetail, s?.Profile.Endpoint);
-        signal.Res(Avalonia.Controls.Shapes.Shape.FillProperty, open ? "Status.Connected" : "Status.Idle");
+        signal.Res(Avalonia.Controls.Shapes.Shape.FillProperty, s == null ? "Status.Idle" : Signal(s));
         cancel.IsVisible = s?.Busy == true;
         status.Res(TextBlock.ForegroundProperty, s?.Status != null ? s.StatusTone : open ? "Text.Success" : "Text.Secondary");
         status.Bind(TextBlock.TextProperty, Lang.Live(() => s == null ? Lang.T("No connection")
