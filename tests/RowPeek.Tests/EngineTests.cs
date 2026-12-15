@@ -459,6 +459,32 @@ public partial class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Analyze_refuses_to_touch_a_transaction_opened_in_the_console(string engine)
+    {
+        using var s = new Server(engine);
+        string t = s.Table("items");
+        s.Exec($"CREATE TABLE {t}(id INT PRIMARY KEY, n INT)");
+        s.Exec($"INSERT INTO {t} VALUES(1,2)");
+        object? OnConsole(string sql)
+        {
+            using var cmd = s.Db.CreateCommand();
+            cmd.CommandText = sql;
+            return cmd.ExecuteScalar();
+        }
+        OnConsole(engine == "mysql" ? "START TRANSACTION" : "BEGIN");
+        OnConsole($"UPDATE {t} SET n=5");
+        // Beginning our own transaction would commit (MySQL) or our rollback would discard (PostgreSQL) the user's work.
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueryPlan.Explain(s.Db, s.Profile, $"SELECT * FROM {t}", true, default));
+        Assert.Equal("5", Convert.ToString(OnConsole($"SELECT n FROM {t}")));
+        OnConsole("ROLLBACK");
+        Assert.Equal("2", Convert.ToString(OnConsole($"SELECT n FROM {t}")));
+        // Plain EXPLAIN runs nothing, so it stays available inside the transaction.
+        OnConsole(engine == "mysql" ? "START TRANSACTION" : "BEGIN");
+        Assert.NotEmpty((await QueryPlan.Explain(s.Db, s.Profile, $"SELECT * FROM {t}", false, default)).Text);
+        OnConsole("ROLLBACK");
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Console_updates_base_columns_by_key(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();

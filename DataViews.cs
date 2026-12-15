@@ -503,7 +503,9 @@ internal sealed class ConsolePage : Grid
                 {
                     if (profile.ReadOnly) throw new InvalidOperationException(Lang.T("This connection is read-only."));
                     if (TopLevel.GetTopLevel(this) is not Window owner || !await Dialogs.Confirm(owner, Lang.T("Explain analyze"),
-                        Lang.T("EXPLAIN ANALYZE runs the statement. Its changes are rolled back."), "Explain analyze", true))
+                        profile.Engine == Engine.MySQL
+                        ? Lang.T("EXPLAIN ANALYZE runs the statement. Its changes are rolled back, except in non-transactional tables such as MyISAM.")
+                        : Lang.T("EXPLAIN ANALYZE runs the statement. Its changes are rolled back."), "Explain analyze", true))
                     {
                         op?.Finish(OperationState.Cancelled, Lang.T("Cancelled"));
                         return;

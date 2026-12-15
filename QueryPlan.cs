@@ -54,7 +54,7 @@ internal static class QueryPlan
             _ when analyze => maria ? "ANALYZE FORMAT=JSON " : "EXPLAIN ANALYZE ",
             _ => "EXPLAIN FORMAT=JSON "
         };
-        await using var tx = analyze ? await db.BeginTransactionAsync(token) : null;
+        await using var tx = analyze ? await Begin(db, engine, token) : null;
         try
         {
             using var cmd = db.CreateCommand();
@@ -79,6 +79,26 @@ internal static class QueryPlan
         finally
         {
             if (tx != null) await tx.RollbackAsync(CancellationToken.None);
+        }
+    }
+
+    // ANALYZE runs inside our own transaction, which must not meet one the user opened in the console: MySQL would
+    // commit theirs on START TRANSACTION and our ROLLBACK would discard it on PostgreSQL.
+    private static async Task<DbTransaction> Begin(DbConnection db, Engine engine, CancellationToken token)
+    {
+        string busy = Lang.T("Finish the open transaction (COMMIT or ROLLBACK) before EXPLAIN ANALYZE.");
+        if (engine == Engine.MySQL)
+        {
+            // Setting the next transaction's characteristics fails with 1568 while a transaction is in progress.
+            using var probe = db.CreateCommand();
+            probe.CommandText = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ";
+            try { await probe.ExecuteNonQueryAsync(token); }
+            catch (MySqlConnector.MySqlException ex) when (ex.Number == 1568) { throw new InvalidOperationException(busy); }
+        }
+        try { return await db.BeginTransactionAsync(token); }
+        catch (InvalidOperationException) when (engine == Engine.PostgreSQL && db.State == System.Data.ConnectionState.Open)
+        {
+            throw new InvalidOperationException(busy);
         }
     }
 
