@@ -126,6 +126,15 @@ public class SchemaDiffTests
         Exec($"CREATE TABLE {a}.parent (id int PRIMARY KEY, label varchar(30), CONSTRAINT positive CHECK (id > 0))");
         Exec($"CREATE TABLE {b}.parent (id int PRIMARY KEY, old_col int)");
         Exec($"INSERT INTO {b}.parent VALUES (1,2)");
+        string counter = p.Engine switch
+        {
+            Engine.PostgreSQL => "id serial PRIMARY KEY", Engine.MySQL => "id int AUTO_INCREMENT PRIMARY KEY",
+            _ => "id INTEGER PRIMARY KEY AUTOINCREMENT"
+        };
+        Exec($"CREATE TABLE {a}.counter ({counter}, n bigint NOT NULL DEFAULT 0)");
+        Exec($"CREATE TABLE {b}.counter (id int PRIMARY KEY, n int)");
+        Exec($"INSERT INTO {b}.counter VALUES (1,5)");
+        Exec($"CREATE TABLE {a}.fresh ({counter}, note varchar(10))");
         Exec($"CREATE TABLE {a}.child (id int, CONSTRAINT fk FOREIGN KEY (id) REFERENCES {(p.Engine == Engine.SQLite ? "" : a + ".")}parent(id))");
         string prefix = p.Engine == Engine.SQLite ? a + "." : "";
         Exec($"CREATE INDEX {prefix}ix_label ON {(p.Engine == Engine.SQLite ? "" : a + ".")}parent(label)");
@@ -159,6 +168,8 @@ public class SchemaDiffTests
         using var check = db.CreateCommand();
         check.CommandText = $"SELECT id FROM {b}.parent";
         Assert.Equal(1, Convert.ToInt32(check.ExecuteScalar()));
+        check.CommandText = $"SELECT n FROM {b}.counter WHERE id = 1";
+        Assert.Equal(5, Convert.ToInt32(check.ExecuteScalar()));
     }
 }
 
