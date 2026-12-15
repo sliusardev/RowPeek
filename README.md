@@ -128,7 +128,7 @@ For MySQL use `ssl-mode=VERIFY_IDENTITY`, `ssl-ca`, `ssl-cert` and `ssl-key`. En
 
 **Windows:** grab `RowPeek-win-x64.exe` (or `RowPeek-win-x64.zip`) from the [latest release](https://github.com/sliusardev/RowPeek/releases/latest). It is a single self-contained file: no installer and no .NET needed, just run it.
 
-The build is not code-signed yet, so Windows SmartScreen may warn on the first run: choose *More info*, then *Run anyway*.
+The build is not code-signed yet (see [Code signing policy](#code-signing-policy)), so Windows SmartScreen may warn on the first run: choose *More info*, then *Run anyway*.
 
 **Linux (x64):** on Debian, Ubuntu and Mint install the `.deb`, which adds RowPeek to the app menu and a `rowpeek` command:
 
@@ -201,6 +201,19 @@ Known gaps: MariaDB and Percona have not yet run through the live test suite, an
 ## Built with
 
 [.NET 10](https://dotnet.microsoft.com/) · [Avalonia UI](https://avaloniaui.net/) · [AvaloniaEdit](https://github.com/AvaloniaUI/AvaloniaEdit) · [Npgsql](https://www.npgsql.org/) · [MySqlConnector](https://mysqlconnector.net/) · [Microsoft.Data.Sqlite](https://learn.microsoft.com/dotnet/standard/data/sqlite/) · [SSH.NET](https://github.com/sshnet/SSH.NET)
+
+## Code signing policy
+
+Windows releases are to be signed with free code signing provided by [SignPath.io](https://about.signpath.io), with a certificate by the [SignPath Foundation](https://signpath.org). Until signing is set up, the release files are unsigned.
+
+- Only files built by the [release workflow](.github/workflows/release.yml) on GitHub Actions from this repository's source are signed. Nothing built on a personal machine is signed.
+- Every release comes from a version tag on `main`. Before it is published, the workflow runs `RowPeek --self-check` on clean Windows and Linux systems.
+- Committers and reviewers: [sliusardev](https://github.com/sliusardev).
+- Approver of each release signing request: [sliusardev](https://github.com/sliusardev).
+
+### Privacy
+
+RowPeek doesn't send data anywhere on its own. It has no telemetry, no analytics, no crash reports and no update checks. The only network connections it makes are the ones you configure: to your database servers and, if a profile uses one, to its SSH host. Connection profiles, query history and settings stay in local files on your computer. Saved passwords go to the operating system's credential store: Windows Credential Manager on Windows, Secret Service on Linux.
 
 ## Contributing
 
