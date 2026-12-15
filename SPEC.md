@@ -194,3 +194,4 @@ ROWPEEK_ENGINES=1 dotnet test tests/RowPeek.Tests
 ### Технічні
 29. Clean-machine build matrix для Windows/macOS/Linux, розмір пакетів.
 30. Автоматичні перевірки SQL completion, навігації вкладками й життєвого циклу підключення.
+31. Виправлення дрібних знахідок рев’ю пунктів 17–28 до релізу 0.3.0 (див. [`docs/specs/31-review-fixes.md`](docs/specs/31-review-fixes.md)).
