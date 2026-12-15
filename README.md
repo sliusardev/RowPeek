@@ -136,7 +136,7 @@ The build is not code-signed yet, so Windows SmartScreen may warn on the first r
 sudo apt install ./rowpeek_amd64.deb
 ```
 
-On other distributions unpack `RowPeek-linux-x64.tar.gz` and run `RowPeek/RowPeek`. No .NET needed. To save passwords, install `secret-tool` (package `libsecret-tools` on Debian and Ubuntu). Linux builds are new; issues are welcome.
+On other distributions unpack `RowPeek-linux-x64.tar.gz` and run `RowPeek/RowPeek`. No .NET needed; a minimal system also needs fontconfig and the X11 client libraries (on Fedora: `sudo dnf install fontconfig libX11 libICE libSM`). To save passwords, install `secret-tool` (package `libsecret-tools` on Debian and Ubuntu). Linux builds are new; issues are welcome.
 
 **macOS:** no ready-made download yet; [build from source](#build-from-source) with the .NET SDK.
 

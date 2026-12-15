@@ -12,7 +12,10 @@ internal class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        return AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        if (!SelfCheck.Requested(args)) return AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        string folder = SelfCheck.Isolate();
+        try { return AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args); }
+        finally { try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
 }
 
@@ -37,6 +40,23 @@ internal class App : Application
             using var icon = AssetLoader.Open(new Uri("avares://RowPeek/Assets/rowpeek.ico"));
             main.Icon = new WindowIcon(icon);
             desktop.MainWindow = main;
+            if (SelfCheck.Requested(desktop.Args))
+            {
+                string? report = SelfCheck.ReportPath(desktop.Args!);
+                // A check that hangs (a missing display, a blocked driver) still ends with a report and an exit code.
+                var watchdog = new Timer(_ =>
+                {
+                    SelfCheck.Report([new("finished", false, "timed out after 120 s")], report);
+                    Environment.Exit(2);
+                }, null, TimeSpan.FromSeconds(120), Timeout.InfiniteTimeSpan);
+                main.Opened += async (_, _) =>
+                {
+                    await Task.Delay(500); // let the first layout and frame settle
+                    var results = await SelfCheck.Run(main);
+                    await watchdog.DisposeAsync();
+                    desktop.Shutdown(SelfCheck.Report(results, report));
+                };
+            }
         }
         base.OnFrameworkInitializationCompleted();
     }

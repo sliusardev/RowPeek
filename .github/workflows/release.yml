@@ -31,7 +31,7 @@ jobs:
           if ($version -notmatch '^\d') { $version = "0.0.0" }
           dotnet publish RowPeek.csproj -c Release -r win-x64 --self-contained true `
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:DebugType=none -p:Version=$version -o publish/win-x64
+            -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:Version=$version -o publish/win-x64
 
       # Code signing through SignPath (free for open source), which removes the SmartScreen
       # "unknown publisher" warning. Runs only once the SIGNPATH_API_TOKEN secret and the
@@ -137,26 +137,105 @@ jobs:
           dpkg-deb --root-owner-group --build $root "dist/rowpeek_amd64.deb"
           dpkg-deb --info "dist/rowpeek_amd64.deb"
 
-      - name: Install the .deb and start RowPeek
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb "./dist/rowpeek_amd64.deb"
-          test -x /usr/bin/rowpeek
-          # Still running after 15 s means the window came up without crashing.
-          status=0
-          timeout 15 xvfb-run -a rowpeek || status=$?
-          echo "exit status: $status"
-          test "$status" -eq 124
-
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           path: dist/*
 
+  # The downloads on fresh systems: `RowPeek --self-check` renders the window, runs SQL through SQLite's
+  # native library and loads the drivers, translations and icon, then exits with 0 or 1 (2 on a hang).
+  # The Linux images are bare containers, so the .deb has to bring in everything it needs.
+  check:
+    needs: [windows, linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows Server 2022, os: windows-2022 }
+          - { name: Windows Server 2025, os: windows-2025 }
+          - { name: Ubuntu 22.04 (.deb), os: ubuntu-latest, image: "ubuntu:22.04", package: deb }
+          - { name: Ubuntu 24.04 (.deb), os: ubuntu-latest, image: "ubuntu:24.04", package: deb }
+          - { name: Debian 12 (.deb), os: ubuntu-latest, image: "debian:12", package: deb }
+          - { name: Fedora latest (.tar.gz), os: ubuntu-latest, image: "fedora:latest", package: tar }
+    name: check (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.image && 'linux' || 'windows' }}
+          path: dist
+
+      - name: Self-check the exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/RowPeek-win-x64.exe -ArgumentList "--self-check", "$PWD/report.txt" -Wait -PassThru
+          Get-Content report.txt -ErrorAction SilentlyContinue
+          "exit code: $($p.ExitCode)"
+          exit $p.ExitCode
+
+      - name: Install the .deb
+        if: matrix.package == 'deb'
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq ./dist/rowpeek_amd64.deb xvfb xauth
+          test -x /usr/bin/rowpeek
+          echo "ROWPEEK=rowpeek" >> "$GITHUB_ENV"
+
+      - name: Unpack the .tar.gz
+        if: matrix.package == 'tar'
+        run: |
+          # What README.md lists for Fedora, plus the virtual display.
+          dnf install -y -q fontconfig libX11 libICE libSM xorg-x11-server-Xvfb xorg-x11-xauth tar gzip
+          tar -xzf dist/RowPeek-linux-x64.tar.gz -C /opt
+          echo "ROWPEEK=/opt/RowPeek/RowPeek" >> "$GITHUB_ENV"
+
+      - name: Self-check under a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          status=0
+          xvfb-run -a -s "-screen 0 1440x900x24" "$ROWPEEK" --self-check /tmp/report.txt || status=$?
+          cat /tmp/report.txt || true
+          echo "exit code: $status"
+          exit $status
+
+  # Download sizes in the run summary; a package over its budget fails the build before anything is published.
+  sizes:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Package sizes
+        run: |
+          fail=0
+          {
+            echo "| Package | Size | Budget |"
+            echo "|---|---:|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          while read -r file budget; do
+            bytes=$(stat -c %s "dist/$file")
+            mib=$(awk "BEGIN { printf \"%.1f\", $bytes / 1048576 }")
+            mark=""
+            if [ "$bytes" -gt $((budget * 1048576)) ]; then mark=" ❌"; fail=1; fi
+            echo "| $file | $mib MiB$mark | $budget MiB |" >> "$GITHUB_STEP_SUMMARY"
+            echo "$file: $mib MiB (budget $budget MiB)"
+          done <<EOF
+          RowPeek-win-x64.exe 65
+          RowPeek-win-x64.zip 65
+          RowPeek-linux-x64.tar.gz 60
+          rowpeek_amd64.deb 60
+          EOF
+          exit $fail
+
   release:
     permissions:
       contents: write
-    needs: [windows, linux]
+    needs: [windows, linux, check, sizes]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
