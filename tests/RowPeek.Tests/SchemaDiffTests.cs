@@ -78,6 +78,22 @@ public class SchemaDiffTests
     }
 
     [Fact]
+    public void MariaDb_view_in_the_current_database_matches_a_qualified_one()
+    {
+        var p = P with { Engine = Engine.MySQL };
+        var a = new SchemaSnapshot(p, "dev");
+        var b = new SchemaSnapshot(p, "prod");
+        // MariaDB drops the qualifier for the connection's current database only.
+        a.Objects[new("views", "dev", "v")] = "CREATE VIEW `v` AS select `t`.`x` AS `x` from `t`";
+        b.Objects[new("views", "prod", "v")] = "CREATE VIEW `prod`.`v` AS select `prod`.`t`.`x` AS `x` from `prod`.`t`";
+        Assert.True(SchemaDiff.Compare(a, b, new()).Single().Identical);
+        b.Objects[new("views", "prod", "v")] = "CREATE VIEW `prod`.`v` AS select `dev`.`t`.`x` AS `x` from `dev`.`t`";
+        var script = SchemaDiff.Script(SchemaDiff.Compare(a, b, new()), p);
+        // The unqualified source body must resolve in the target, whatever database the script is run from.
+        Assert.StartsWith("USE `prod`;", script);
+    }
+
+    [Fact]
     public async Task SQLite_rebuild_preserves_excluded_objects()
     {
         using var db = new SqliteConnection("Data Source=:memory:");

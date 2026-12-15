@@ -13,6 +13,7 @@ internal sealed record ObjectDiff(string Kind, string Name, string? Source, stri
 {
     internal List<(MigrationStep Step, string Sql)> Changes { get; } = [];
     internal Dictionary<string, string> RestoreTriggers { get; } = [];
+    internal string? Schema { get; set; }
     internal bool Identical => Changes.Count == 0;
     internal void Add(MigrationStep step, string sql, bool danger = false) =>
         Changes.Add((step, (danger ? "-- WARNING: drops data\n" : "") + sql.TrimEnd().TrimEnd(';') + ";"));
@@ -60,7 +61,7 @@ internal static partial class SchemaDiff
             var row = new ObjectDiff(o.Kind, o.Label, a, b);
             result.Add(row);
             var create = a == null ? null : Rewrite(p, o, a, source.Schema);
-            if (create != null && b != null && Normalize(p, create) == Normalize(p, Rewrite(p, o, b, target.Schema))) continue;
+            if (create != null && b != null && Normalize(p, create, target.Schema) == Normalize(p, Rewrite(p, o, b, target.Schema), target.Schema)) continue;
             var (drop, add) = o.Kind switch
             {
                 "triggers" => (MigrationStep.DropTrigger, MigrationStep.Trigger),
@@ -76,6 +77,7 @@ internal static partial class SchemaDiff
             if (b != null) row.Add(drop, SchemaObjects.DropSql(p, o));
             if (create != null) row.Add(add, create);
         }
+        foreach (var d in result) d.Schema = target.Schema;
         return result;
     }
 
@@ -89,17 +91,28 @@ internal static partial class SchemaDiff
         string sql = string.Join("\n\n", list.Select(c => target.Engine == Engine.MySQL &&
             c.Step is MigrationStep.Routine or MigrationStep.Trigger && c.Sql[..^1].Contains(';')
             ? "DELIMITER ;;\n" + c.Sql + ";\nDELIMITER ;" : c.Sql));
+        // Unqualified names in MariaDB view and routine bodies resolve in the current database, which must be the target.
+        if (target.Engine == Engine.MySQL && sql.Length > 0 && objects.FirstOrDefault(d => !d.Identical)?.Schema is { } schema)
+            sql = $"USE {target.Quote(schema)};\n\n" + sql;
         if (target.Engine == Engine.SQLite && list.Any(c => c.Step is MigrationStep.Table or MigrationStep.DropTable))
             return "PRAGMA foreign_keys=OFF;\nBEGIN IMMEDIATE;\n\n" + sql + "\n\nCOMMIT;\nPRAGMA foreign_keys=ON;";
         return sql;
     }
 
-    private static string Normalize(Profile p, string sql)
+    private static string Normalize(Profile p, string sql, string schema)
     {
         if (p.Engine == Engine.SQLite) return sql;
         var tokens = SqlFormatter.Tokens(sql.TrimEnd().TrimEnd(';'), p.Engine);
-        return tokens == null ? sql : string.Join("\u001f", tokens.Select(t =>
+        if (tokens == null) return sql;
+        // MariaDB leaves names in the current database unqualified, so a schema read as the current one must
+        // match the same schema read from elsewhere.
+        if (p.Engine == Engine.MySQL)
+            tokens = tokens.Where((t, i) => !(i + 1 < tokens.Count && tokens[i + 1].Text == "." && Own(t) ||
+                t.Text == "." && i > 0 && Own(tokens[i - 1]))).ToList();
+        return string.Join("\u001f", tokens.Select(t =>
             t.Kind == SqlTokenKind.Word && SqlFormatter.IsKeyword(t.Text.ToUpperInvariant()) ? t.Text.ToUpperInvariant() : t.Text));
+        bool Own(SqlToken t) => t.Text.Equals(p.Quote(schema), StringComparison.OrdinalIgnoreCase) ||
+            t.Kind == SqlTokenKind.Word && t.Text.Equals(schema, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Rewrite(Profile p, SchemaObject o, string sql, string source)
