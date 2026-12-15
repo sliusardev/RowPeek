@@ -134,8 +134,11 @@ public class MainWindowTests
             tab.RaiseEvent(new PointerReleasedEventArgs(tab, mouse, w, end, 0, new(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
                 KeyModifiers.None, MouseButton.Left));
         }
+        // The drop point comes from the page's size, so lay it out first: under load no layout pass may have run yet.
         Dispatcher.UIThread.RunJobs();
+        w.UpdateLayout();
         var page = (Control)tab.Content!;
+        Assert.True(page.Bounds.Height > 40, $"page height {page.Bounds.Height}");
         Drag(page, new Point(50, page.Bounds.Height - 20));
         Assert.True(w.IsSplit);
         Assert.True(UiSettings.SplitDown);

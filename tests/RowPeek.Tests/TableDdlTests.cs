@@ -89,6 +89,44 @@ public class TableDdlTests
     }
 
     [Fact]
+    public async Task Sqlite_rebuild_keeps_untyped_values_and_dependent_views()
+    {
+        using var db = new SqliteConnection("Data Source=:memory:");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        object? Run(string sql) { cmd.CommandText = sql; return cmd.ExecuteScalar(); }
+        Run("""
+            CREATE TABLE items(code, title TEXT);
+            INSERT INTO items VALUES('007','a');
+            CREATE VIEW codes AS SELECT code, title FROM items;
+            """);
+        var s = await TableStructure.Load(db, P, T, default);
+        var plan = TableDdl.Alter(P, T, s, s with { Columns = [s.Columns[0] with { Nullable = false }, s.Columns[1] with { Name = "caption" }] });
+        await TableDdl.Execute(db, P, plan, default, s, T);
+        Assert.Equal("text", Run("SELECT typeof(code) FROM items"));
+        Assert.Equal("007", Run("SELECT code FROM codes"));
+        Assert.Equal("a", Run("SELECT caption FROM codes"));
+        Assert.Equal(0L, Run("PRAGMA legacy_alter_table"));
+    }
+
+    [Fact]
+    public void Mysql_wraps_expression_defaults_and_splits_renewed_foreign_keys()
+    {
+        var p = P with { Engine = Engine.MySQL };
+        var u = new ColumnInfo("u", "varchar(36)", true, "uuid()", false, false, null) { OriginalName = "u", Expression = true };
+        var d = new ColumnInfo("d", "datetime", true, "CURRENT_TIMESTAMP", false, false, null) { OriginalName = "d", Expression = true };
+        var fk = new KeyInfo("fk1", KeyKind.Foreign, ["u"], new("main", "parents"), ["id"]) { OriginalName = "fk1" };
+        var b = new TableStructure([u, d], [], [fk], []);
+        string sql = Assert.Single(TableDdl.Alter(p, T, b, b with { Columns = [u with { Comment = "x" }, d with { Comment = "y" }] }));
+        Assert.Contains("DEFAULT (uuid())", sql);
+        Assert.Contains("DEFAULT CURRENT_TIMESTAMP COMMENT", sql);
+        var plan = TableDdl.Alter(p, T, b, b with { ForeignKeys = [fk with { Delete = "CASCADE" }] });
+        Assert.Equal(2, plan.Count);
+        Assert.Contains("DROP FOREIGN KEY", plan[0]);
+        Assert.DoesNotContain("DROP FOREIGN KEY", plan[1]);
+    }
+
+    [Fact]
     public void Mysql_modify_preserves_column_attributes()
     {
         var p = P with { Engine = Engine.MySQL };

@@ -52,12 +52,21 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         return text;
     }
 
-    private string Default(ColumnInfo c) => c.Expression ? Fragment(c.Default!) : Literal(c.Default!);
+    // MySQL reports DEFAULT (expr) without the parentheses it requires on write; only literals and the clock functions go bare.
+    private static readonly Regex BareDefault = new(@"^(NULL|-?\d+(\.\d+)?|'(?:''|[^'])*'|(CURRENT_TIMESTAMP|NOW|LOCALTIME|LOCALTIMESTAMP)(\s*\(\d*\))?)$",
+        RegexOptions.IgnoreCase);
+    private string Default(ColumnInfo c)
+    {
+        if (!c.Expression) return Literal(c.Default!);
+        string sql = Fragment(c.Default!);
+        return My && !BareDefault.IsMatch(sql.Trim()) ? "(" + sql + ")" : sql;
+    }
     private string Collate(ColumnInfo c) => c.Collation == "" ? "" : " COLLATE " + Q(c.Collation);
     private string Definition(ColumnInfo c)
     {
         if (c.Generated || c.AutoIncrement && c.Default != null) throw Invalid();
-        string sql = Q(c.Name) + " " + Fragment(c.Type) + Collate(c);
+        // An untyped SQLite column keeps no type: a declared ANY would give it NUMERIC affinity and convert values.
+        string sql = Q(c.Name) + (Lite && c.Type == "" ? "" : " " + Fragment(c.Type)) + Collate(c);
         if (c.AutoIncrement && Lite)
         {
             if (!c.PrimaryKey || !c.Type.Equals("INTEGER", StringComparison.OrdinalIgnoreCase)) throw Invalid();
@@ -150,7 +159,12 @@ internal sealed partial class TableDdl(Profile p, TableName table)
             a.Columns.Any(c => c.OriginalName == null && c.Expression));
         if (rebuild) return Rebuild(b, a);
         foreach (var k in b.ForeignKeys.Except(a.ForeignKeys))
-            Change((My ? "DROP FOREIGN KEY " : "DROP CONSTRAINT ") + Q(k.Name));
+        {
+            // MySQL refuses to drop and re-add a foreign key of the same name in one ALTER TABLE.
+            if (My && a.ForeignKeys.Except(b.ForeignKeys).Any(n => n.Name.Equals(k.Name, StringComparison.OrdinalIgnoreCase)))
+                sql.Add($"ALTER TABLE {Target} DROP FOREIGN KEY {Q(k.Name)}");
+            else Change((My ? "DROP FOREIGN KEY " : "DROP CONSTRAINT ") + Q(k.Name));
+        }
         foreach (var k in b.Indexes.Except(a.Indexes))
         {
             if (My) Change("DROP INDEX " + Q(k.Name));
@@ -241,8 +255,14 @@ internal sealed partial class TableDdl(Profile p, TableName table)
         }
         finally
         {
-            if (rebuild) { cmd.Transaction = null; cmd.CommandText = On; await cmd.ExecuteNonQueryAsync(); }
+            if (rebuild)
+            {
+                cmd.Transaction = null;
+                cmd.CommandText = Modern; await cmd.ExecuteNonQueryAsync();
+                cmd.CommandText = On; await cmd.ExecuteNonQueryAsync();
+            }
         }
     }
     private const string Off = "PRAGMA foreign_keys=OFF", On = "PRAGMA foreign_keys=ON";
+    private const string Legacy = "PRAGMA legacy_alter_table=ON", Modern = "PRAGMA legacy_alter_table=OFF";
 }

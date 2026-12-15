@@ -657,6 +657,27 @@ public partial class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Structure_edits_keep_expression_defaults_and_renew_foreign_keys(string engine)
+    {
+        using var s = new Server(engine);
+        var p = s.Profile;
+        var t = new TableName(Scratch, "kept");
+        s.Exec($"CREATE TABLE {s.Table("parent")}(id int PRIMARY KEY)");
+        string uuid = s.MySql ? "varchar(36) DEFAULT (uuid())" : "text DEFAULT gen_random_uuid()::text";
+        s.Exec($"CREATE TABLE {s.Table("kept")}(id int PRIMARY KEY, u {uuid}, pid int, CONSTRAINT fk_kept FOREIGN KEY (pid) REFERENCES {s.Table("parent")}(id))");
+        var b = await TableStructure.Load(s.Db, p, t, default);
+        await TableDdl.Execute(s.Db, p, TableDdl.Alter(p, t, b, b with
+        {
+            Columns = b.Columns.Select(c => c.Name == "u" ? c with { Comment = "token" } : c).ToList(),
+            ForeignKeys = [b.ForeignKeys[0] with { Delete = "CASCADE" }]
+        }), default);
+        var result = await TableStructure.Load(s.Db, p, t, default);
+        Assert.Equal("token", result.Columns[1].Comment);
+        Assert.Contains("uuid", result.Columns[1].Default);
+        Assert.Equal("CASCADE", Assert.Single(result.ForeignKeys).Delete);
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Table_structure_for_the_explorer(string engine)
     {
         using var s = new Server(engine);

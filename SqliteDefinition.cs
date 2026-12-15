@@ -93,7 +93,9 @@ internal sealed partial class TableDdl
                 continue;
             }
             if (Has(part, "CONFLICT") || Has(part, "CONSTRAINT") || Has(part, "GENERATED") || Has(part, "AS")) throw Invalid();
-            string definition = Definition(sameName);
+            bool untyped = sameName.Type == "ANY" && old.Type == "ANY" &&
+                !SqliteDefinition.Words(part).Skip(1).Any(m => m.Value.Equals("ANY", StringComparison.OrdinalIgnoreCase));
+            string definition = Definition(untyped ? sameName with { Type = "" } : sameName);
             if (Has(part, "UNIQUE")) definition += " UNIQUE";
             if (!pk && Has(part, "PRIMARY") && !c.AutoIncrement)
             {
@@ -159,7 +161,10 @@ internal sealed partial class TableDdl
             sql.Add($"UPDATE {schema}.sqlite_sequence SET seq=max(seq,coalesce((SELECT seq FROM {schema}.sqlite_sequence WHERE name={Literal(table.Table)}),0)) WHERE name={tmpName}");
         }
         sql.Add($"DROP TABLE {Target}");
+        // Views and triggers that name the dropped table would fail the schema check of a modern RENAME TO.
+        sql.Add(Legacy);
         sql.Add($"ALTER TABLE {temp} RENAME TO {Q(table.Table)}");
+        sql.Add(Modern);
         foreach (var k in a.Indexes.Intersect(b.Indexes))
             if (k.Sql != null) sql.Add(SqliteDefinition.InSchema(k.Sql, schema, "INDEX"));
         sql.AddRange(b.Triggers.Select(t => SqliteDefinition.InSchema(t, schema, "TRIGGER")));
