@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-type="software" data-radius="sharp" data-buttons="tonal" data-motion>
+<html lang="en" data-ground="sky" data-type="software" data-radius="soft" data-buttons="tonal" data-motion>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -22,7 +22,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="img/rowpeek-icon.png" type="image/png">
 <link rel="apple-touch-icon" href="img/rowpeek-icon.png">
-<meta name="theme-color" content="#161c1a">
+<meta name="theme-color" content="#0e121c">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"RowPeek","url":"https://sliusardev.github.io/RowPeek/","description":"Desktop SQL client for PostgreSQL, MySQL and SQLite: browse and edit tables, run SQL with completion, import dumps of any size.","applicationCategory":"DeveloperApplication","operatingSystem":"Windows 10, Windows 11, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/sliusardev/RowPeek/releases/latest","screenshot":"https://sliusardev.github.io/RowPeek/img/table-dark.png","image":"https://sliusardev.github.io/RowPeek/img/rowpeek-icon.png","inLanguage":["en","uk"],"sameAs":"https://github.com/sliusardev/RowPeek"}
 </script>
@@ -30,7 +30,7 @@
 <meta name="page-type" content="software">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/system.css">
 <link rel="stylesheet" href="assets/ui/cards.css">
 <link rel="stylesheet" href="assets/motion/motion.css">
@@ -39,17 +39,16 @@
 <link rel="stylesheet" href="assets/icons/icon.css">
 <style>
 :root {
-  --p-bg: #161c1a; --p-surface: #1f2725; --p-ink: #e3e2da; --p-muted: #8e948d;
-  --p-accent: #9fc7b8; --p-accent-ink: #161c1a; --p-action: #9fc7b8; --p-action-ink: #161c1a;
-  --p-inv-bg: #e3e2da; --p-inv-surface: #d3d2cb; --p-inv-ink: #161c1a; --p-inv-muted: #555a55;
-  --p-inv-accent: #161c1a; --p-inv-accent-ink: #e3e2da; --p-inv-action: #161c1a; --p-inv-action-ink: #e3e2da;
-  --font-display: "Instrument Sans", system-ui, sans-serif;
-  --font-text: "Instrument Sans", system-ui, sans-serif;
-  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --p-bg: #0e121c; --p-surface: #161c2a; --p-ink: #e9edf5; --p-muted: #a3abbd;
+  --p-accent: #6f9bff; --p-accent-ink: #0e121c; --p-action: #2f68dc; --p-action-ink: #ffffff;
+  --p-inv-bg: #eef1f7; --p-inv-surface: #dfe4ee; --p-inv-ink: #0e121c; --p-inv-muted: #535a68;
+  --p-inv-accent: #2f68dc; --p-inv-accent-ink: #ffffff; --p-inv-action: #2f68dc; --p-inv-action-ink: #ffffff;
+  --font-display: "Onest", system-ui, sans-serif;
+  --font-text: "Onest", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --display-weight: 500;
-  --display-tracking: -0.028em;
-  --display-tracking-xl: -0.036em;
-  --display-stretch: 96%;
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.04em;
   --ly-scale: 1.04;
 }
 </style>
@@ -61,11 +60,18 @@
 <link rel="modulepreload" href="assets/moments/iris-opens/moment.js">
 <!-- page CSS: inside the visuals only -->
 <style>
+  /* the hero's window: the real RowPeek main window, rising out of a lit sky frame */
+  .hero--centred .hero__window { background:
+      radial-gradient(70% 90% at 50% 0%, color-mix(in oklab, var(--p-accent) 55%, transparent), transparent 70%),
+      linear-gradient(180deg, #9db9f2, #c9d6f2 60%, #dfe6f4); }
+  .hero--centred .hero__window > .ly-piece.app-shot { width: min(1080px, calc(100% - 2 * var(--s-8))); border-radius: 10px; overflow: hidden;
+      border: 1px solid rgba(14, 18, 28, .55); box-shadow: 0 30px 80px -20px rgba(14, 18, 28, .65), 0 0 0 1px rgba(255, 255, 255, .06) inset; }
+  .app-shot img { display: block; width: 100%; height: auto; }
+  .hero--centred .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--p-accent); }
+  @media (max-width: 639px) { .hero--centred .hero__window > .ly-piece.app-shot { width: 760px; max-width: none; } }
   .nav__logo img { width: 28px; height: 28px; border-radius: 6px; }
   .lang-switch { font: 500 var(--t-label)/1 var(--font-text); }
   /* the collage's pieces are crops of real RowPeek screens */
-  .ly-collage .ly-piece { box-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 24px 56px -24px rgb(0 0 0 / .7); border: 1px solid color-mix(in oklab, var(--ink) 14%, transparent); }
-  .ly-collage .ly-piece > img { object-position: 0 0; }
   /* the editor: one real window across the wrap, cut by the section's foot */
   .shot { margin-top: var(--s-7); border: 1px solid color-mix(in oklab, var(--ink) 16%, transparent); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
   .shot img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 0 0; }
@@ -74,7 +80,7 @@
   footer .close__word { line-height: 1.12; padding-top: .06em; }
   .footer__legal a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
   .footer__legal a:hover { color: var(--action); }
-  #faq .frame { margin-top: var(--s-6); aspect-ratio: 4 / 3; }
+  #faq .frame { margin-top: var(--s-6); aspect-ratio: 1 / 1; }
   #faq .frame img { object-position: 0 0; }
   #features .panel .frame__img { object-fit: cover; object-position: 0 0; }
   @media (min-width: 1024px) { #connections .frame--split { aspect-ratio: 628 / 640; } }
@@ -101,8 +107,8 @@
 </head>
 <body>
 <!-- type: software
-     deal: hero triptych, nav nav-centre, close close-word, footer footer-dark, rhythm dark-band, buttons tonal,
-     mark initial (replaced by the client's own logo), palette green-black-bone, type instrument, radius sharp
+     deal: hero centred (bg-topglow), nav nav-centre, close close-word, footer footer-dark, rhythm dark-band, buttons tonal,
+     mark initial (replaced by the client's own logo), palette brand (RowPeek blue #3574f0 on deep ink), type onest (Cyrillic), radius soft
      moments: iris-opens on #connections (the dark band, on the inverse ground) -->
 
 <header class="nav nav--centre">
@@ -126,28 +132,17 @@
 </header>
 
 <main id="top">
-  <section class="hero hero--triptych" data-enter aria-labelledby="hero-h">
-    <div class="wrap"><div class="hero-text grid hero__grid">
-      <div class="span-3">
+  <section class="hero hero--centred bg-topglow" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text">
+      <div class="hero__c">
+        <a class="pill" href="https://github.com/sliusardev/RowPeek/releases/latest"><span class="dot" aria-hidden="true"></span><span>RowPeek 0.3 is out</span><span class="muted">See what changed</span></a>
         <h1 id="hero-h">Desktop client for SQL databases</h1>
         <p class="hero__lead">PostgreSQL, MySQL and SQLite in one window: edit rows, see the SQL before it runs, import dumps of any size. Free for Windows and Linux.</p>
+        <div class="btn-row"><a class="btn btn--primary" href="https://github.com/sliusardev/RowPeek/releases/latest">Download RowPeek</a><a class="btn btn--secondary" href="https://github.com/sliusardev/RowPeek">View the source</a></div>
       </div>
-      <div class="ly-collage span-6 start-4" role="img" aria-label="RowPeek screens: a table being edited, the SQL console with a result, the explorer with table structure">
-        <div class="ly-collage__set is-on">
-          <div class="ly-piece" style="left: 4%; top: 6%; width: 92%; height: 52%"><img src="img/table-dark.png" alt="" style="width: 150%; height: auto; margin-left: -28%"></div>
-          <div class="ly-piece" style="left: 30%; top: 62%; width: 66%; height: 34%"><img src="img/safe-run-dark.png" alt=""></div>
-        </div>
-        <div class="ly-collage__set" aria-hidden="true">
-          <div class="ly-piece" style="left: 4%; top: 6%; width: 74%; height: 58%"><img src="img/console-dark.png" alt="" style="width: 150%; height: auto; margin-left: -28%"></div>
-          <div class="ly-piece" style="left: 36%; top: 54%; width: 60%; height: 42%"><img src="img/history-dark.png" alt=""></div>
-        </div>
-        <div class="ly-collage__set" aria-hidden="true">
-          <div class="ly-piece" style="left: 4%; top: 6%; width: 46%; height: 70%"><img src="img/structure-dark.png" alt=""></div>
-          <div class="ly-piece" style="left: 54%; top: 14%; width: 42%; height: 40%"><img src="img/search-dark.png" alt=""></div>
-          <div class="ly-piece" style="left: 30%; top: 64%; width: 66%; height: 32%"><img src="img/import-log-dark.png" alt="" style="object-position: 0 100%"></div>
-        </div>
+      <div class="hero__window" role="img" aria-label="The RowPeek window: a database explorer on the left and the orders table filtered by status, with one changed cell waiting to be submitted">
+        <div class="ly-piece app-shot"><img src="img/table-dark.png" alt="" width="1520" height="860"></div>
       </div>
-      <div class="span-3 start-10 hero__cta"><a class="btn btn--primary" href="https://github.com/sliusardev/RowPeek/releases/latest">Download</a></div>
     </div></div>
   </section>
 
