@@ -126,7 +126,7 @@ jobs:
           Priority: optional
           Architecture: amd64
           Installed-Size: ${size}
-          Depends: libc6, libgcc-s1, libstdc++6, zlib1g, libssl3 | libssl1.1, libfontconfig1, libx11-6, libice6, libsm6
+          Depends: libc6, libgcc-s1, libstdc++6, zlib1g, libssl3 | libssl1.1, libicu78 | libicu76 | libicu74 | libicu72 | libicu70 | libicu67, libfontconfig1, libx11-6, libice6, libsm6
           Recommends: libsecret-tools
           Maintainer: sliusardev <sliusardev@users.noreply.github.com>
           Homepage: https://github.com/sliusardev/RowPeek
@@ -180,15 +180,18 @@ jobs:
         run: |
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
-          apt-get install -y -qq ./dist/rowpeek_amd64.deb xvfb xauth
+          apt-get install -y -qq ./dist/rowpeek_amd64.deb
           test -x /usr/bin/rowpeek
+          # .NET aborts without ICU; check the .deb brought it before xvfb's own dependencies can.
+          ldconfig -p | grep -q libicuuc
+          apt-get install -y -qq xvfb xauth
           echo "ROWPEEK=rowpeek" >> "$GITHUB_ENV"
 
       - name: Unpack the .tar.gz
         if: matrix.package == 'tar'
         run: |
           # What README.md lists for Fedora, plus the virtual display.
-          dnf install -y -q fontconfig libX11 libICE libSM xorg-x11-server-Xvfb xorg-x11-xauth tar gzip
+          dnf install -y -q fontconfig libX11 libICE libSM libicu xorg-x11-server-Xvfb xorg-x11-xauth tar gzip
           tar -xzf dist/RowPeek-linux-x64.tar.gz -C /opt
           echo "ROWPEEK=/opt/RowPeek/RowPeek" >> "$GITHUB_ENV"
 
