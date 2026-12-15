@@ -121,6 +121,15 @@ internal sealed partial class MainWindow
         if (tab.Tag is Document d && d.Session != current) Select(d.Session);
     }
 
+    /// Ctrl+Tab and Ctrl+PageDown go through all documents in list order (both panes), wrapping at the ends.
+    internal void NextTab(int step)
+    {
+        var all = Documents.ToList();
+        if (all.Count < 2) return;
+        int index = tabs.SelectedItem is TabItem tab ? all.IndexOf(tab) : -1;
+        Activate(all[((index < 0 ? 0 : index + step) % all.Count + all.Count) % all.Count]);
+    }
+
     internal void SplitTab(TabItem tab, bool down)
     {
         if (Documents.Count() < 2) return;

@@ -170,9 +170,11 @@ internal sealed class ResultGrid : DataGrid
     }
 }
 
-internal sealed class ConsolePage : Grid
+internal sealed partial class ConsolePage : Grid
 {
-    private readonly HashSet<string> completions = new(StringComparer.OrdinalIgnoreCase);
+    /// Hint text shown in the list → text inserted; names that need it are quoted for the engine.
+    private readonly Dictionary<string, string> completions = new(StringComparer.OrdinalIgnoreCase);
+    internal IReadOnlyDictionary<string, string> Hints => completions;
     private CompletionWindow? completionWindow;
     private bool completionsLoaded;
     internal Task InitialCompletions { get; }
@@ -276,15 +278,15 @@ internal sealed class ConsolePage : Grid
         editor.ContextMenu = EditorMenu(editor, () => FormatSql());
         editor.TextArea.TextEntered += (_, e) =>
         {
-            if (string.IsNullOrEmpty(e.Text)) return;
+            if (string.IsNullOrEmpty(e.Text) || completionWindow != null) return;
             if (e.Text == "." || (e.Text.Length == 1 && char.IsLetter(e.Text[0])))
                 _ = OpenCompletion(editor, false);
         };
+        // Only Enter or Tab take a hint: a space, comma or quote after an alias like "u" must stay what was typed.
         editor.TextArea.TextEntering += (_, e) =>
         {
             if (completionWindow == null || string.IsNullOrEmpty(e.Text)) return;
-            if (!char.IsLetterOrDigit(e.Text[0]) && e.Text[0] != '_')
-                completionWindow.CompletionList.RequestInsertion(e);
+            if (!IsWordChar(e.Text[0])) completionWindow.Close();
         };
         editor.AddHandler(KeyDownEvent, async (_, e) =>
         {
@@ -351,7 +353,7 @@ internal sealed class ConsolePage : Grid
             showValue.IsChecked = true;
             ShowValue();
         }, RoutingStrategies.Tunnel);
-        foreach (var keyword in SqlKeywords) completions.Add(keyword);
+        foreach (var keyword in SqlKeywords) completions.TryAdd(keyword, keyword);
         InitialCompletions = LoadDbCompletions();
         var highlight = new RunHighlight(editor);
         _ = new StatementFrame(editor, profile.Engine);
@@ -540,6 +542,7 @@ internal sealed class ConsolePage : Grid
                 cmd.CommandText = single ? sql : await CommandText(profile, sql, token);
                 // Show the last result set that returns columns; statements without columns only add to the affected count.
                 var (shown, sets, changed) = await Display(cmd, sql, at, token);
+                if (StructureWords().IsMatch(sql)) completionsLoaded = false; // the next Ctrl+Space reads the new names
                 await FollowCurrentDatabase(token); // a USE in the script moves the picker along
                 op?.Statement(sql, clock.Elapsed, shown?.Count ?? changed);
                 Remember(QueryOutcome.Succeeded, shown?.Count ?? changed);
@@ -887,6 +890,7 @@ internal sealed class ConsolePage : Grid
         await work(async token =>
         {
             var words = new List<string>();
+            var qualified = new HashSet<(string, string)>();
             using var cmd = db.CreateCommand();
             if (profile.Engine == Engine.SQLite)
             {
@@ -914,10 +918,14 @@ internal sealed class ConsolePage : Grid
                     words.Add(reader.GetString(0));
                     words.Add(reader.GetString(1));
                     words.Add(reader.GetString(2));
-                    words.Add(reader.GetString(0) + "." + reader.GetString(1));
+                    qualified.Add((reader.GetString(0), reader.GetString(1)));
                 }
             }
-            foreach (var word in words.Where(w => w.Length > 0)) completions.Add(word);
+            completions.Clear(); // a reload after DDL also forgets dropped names
+            foreach (var keyword in SqlKeywords) completions.TryAdd(keyword, keyword);
+            foreach (var word in words.Where(w => w.Length > 0)) completions.TryAdd(word, Hint(word));
+            foreach (var (schema, table) in qualified)
+                completions.TryAdd(schema + "." + table, Hint(schema) + "." + Hint(table));
             completionsLoaded = true;
             completionStatus.Bind(TextBlock.TextProperty, Lang.Label("SQL hints ready · Ctrl+Space"));
         });
@@ -928,24 +936,52 @@ internal sealed class ConsolePage : Grid
     {
         if (!completionsLoaded && explicitRequest) await LoadDbCompletions();
         completionWindow?.Close();
-        completionWindow = new CompletionWindow(editor.TextArea);
-        var list = completionWindow.CompletionList.CompletionData;
-        foreach (var candidate in completions.OrderBy(x => x))
-            list.Add(new SqlCompletionData(candidate));
-        completionWindow.Closed += (_, _) => completionWindow = null;
-        completionWindow.Show();
+        // The hint replaces the word already typed before the caret, so Ctrl+Space after "sto" gives "stock".
+        var document = editor.Document;
+        int start = editor.CaretOffset;
+        while (start > 0 && IsWordChar(document.GetCharAt(start - 1))) start--;
+        var window = new CompletionWindow(editor.TextArea) { StartOffset = start };
+        var list = window.CompletionList.CompletionData;
+        foreach (var (hint, insert) in completions.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+            list.Add(new SqlCompletionData(hint, insert));
+        window.Closed += (_, _) => { if (completionWindow == window) completionWindow = null; };
+        completionWindow = window;
+        window.Show();
+        if (start < editor.CaretOffset) window.CompletionList.SelectItem(document.GetText(start, editor.CaretOffset - start));
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(CREATE|ALTER|DROP|RENAME)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex StructureWords();
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_' || c == '$';
+
+    /// A name as SQL: plain lower-case-safe names stay bare, the rest (spaces, keywords, PostgreSQL capitals) is quoted.
+    private string Hint(string name)
+    {
+        bool plain = name.Length > 0 && (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
+            && !Reserved.Contains(name) && !(profile.Engine == Engine.PostgreSQL && name.Any(char.IsUpper));
+        return plain ? name : profile.Quote(name);
+    }
+
+    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "all", "alter", "and", "as", "asc", "between", "by", "case", "check", "column", "constraint", "create", "cross",
+        "default", "delete", "desc", "distinct", "drop", "else", "end", "exists", "foreign", "from", "full", "grant",
+        "group", "having", "in", "index", "inner", "insert", "into", "is", "join", "key", "left", "like", "limit",
+        "not", "null", "offset", "on", "or", "order", "outer", "primary", "references", "right", "select", "set",
+        "table", "then", "to", "union", "unique", "update", "user", "using", "values", "when", "where", "with"
+    };
 }
 
 internal sealed class SqlCompletionData : ICompletionData
 {
-    private readonly string text;
-    public SqlCompletionData(string text) => this.text = text;
+    private readonly string text, insert;
+    public SqlCompletionData(string text, string insert) { this.text = text; this.insert = insert; }
     public IImage? Image => null;
     public string Text => text;
     public object Content => text;
-    public object Description => text;
+    public object Description => insert;
     public double Priority => 0;
     public void Complete(TextArea textArea, ISegment completionSegment, EventArgs insertionRequestEventArgs)
-        => textArea.Document.Replace(completionSegment, text);
+        => textArea.Document.Replace(completionSegment, insert);
 }

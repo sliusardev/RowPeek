@@ -132,6 +132,26 @@ public partial class EngineTests
     }
 
     [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
+    public async Task Console_hints_quote_names_and_skip_system_schemas(string engine)
+    {
+        using var s = new Server(engine); using var ui = new Ui();
+        s.Exec($"CREATE TABLE {s.Table("Orders Log")}(id INT PRIMARY KEY, {s.Profile.Quote("Total")} INT, plain_col INT)");
+        var page = new ConsolePage(s.Profile, s.Db, null, ui.Work);
+        ui.Window.Content = page;
+        await page.InitialCompletions;
+        await ui.Idle();
+        Assert.Null(ui.Failure);
+        var hints = page.Hints;
+        string table = hints.Keys.Single(k => k.Equals("Orders Log", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(s.Profile.Quote(table), hints[table]);
+        Assert.Equal($"{Scratch}.{s.Profile.Quote(table)}", hints[$"{Scratch}.{table}"]);
+        Assert.Equal(engine == "postgresql" ? "\"Total\"" : "Total", hints["Total"]); // PostgreSQL folds bare names to lower case
+        Assert.Equal("plain_col", hints["plain_col"]);
+        Assert.DoesNotContain(hints.Keys, k => k.StartsWith("information_schema.", StringComparison.OrdinalIgnoreCase)
+            || k.StartsWith("pg_catalog.", StringComparison.OrdinalIgnoreCase) || k.StartsWith("mysql.", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [EngineTheory, InlineData("mysql"), InlineData("postgresql")]
     public async Task Saved_query_runs_on_remembered_database(string engine)
     {
         using var s = new Server(engine); using var ui = new Ui();

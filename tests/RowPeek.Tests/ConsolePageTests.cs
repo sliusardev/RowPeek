@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -325,6 +326,75 @@ public class ConsolePageTests
         var (page, _, _, _) = Open(ui, db);
         await ui.Idle();
         Assert.Contains(page.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == Lang.T("SQL hints ready · Ctrl+Space"));
+    }
+
+    private static async Task<TextEditor> Typing(Ui ui, Sqlite db)
+    {
+        var (page, editor, _, _) = Open(ui, db);
+        await page.InitialCompletions;
+        await ui.Idle();
+        editor.Text = "";
+        editor.TextArea.Focus();
+        return editor;
+    }
+
+    private static async Task Type(Ui ui, string text)
+    {
+        foreach (char c in text)
+        {
+            ui.Window.KeyTextInput(c.ToString());
+            await ui.Idle();
+        }
+    }
+
+    private static Task Press(Ui ui, Avalonia.Input.Key key, Avalonia.Input.RawInputModifiers modifiers = default)
+    {
+        ui.Window.KeyPress(key, modifiers, Avalonia.Input.PhysicalKey.None, null);
+        return ui.Idle();
+    }
+
+    [AvaloniaFact]
+    public async Task Typing_with_hints_open_keeps_exactly_what_was_typed()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var editor = await Typing(ui, db);
+        const string sql = "select s.site, t.x from stock s join audit a on 1=1 where s.ti = 'z' ";
+        await Type(ui, sql);
+        Assert.Equal(sql, editor.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Ctrl_space_completes_tables_and_columns_from_the_database()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var editor = await Typing(ui, db);
+        await Type(ui, "SELECT * FROM sto");
+        await Press(ui, Avalonia.Input.Key.Space, Avalonia.Input.RawInputModifiers.Control);
+        await Press(ui, Avalonia.Input.Key.Enter);
+        Assert.Equal("SELECT * FROM stock", editor.Text);
+        await Type(ui, " WHERE fir");
+        await Press(ui, Avalonia.Input.Key.Space, Avalonia.Input.RawInputModifiers.Control);
+        await Press(ui, Avalonia.Input.Key.Enter);
+        Assert.Equal("SELECT * FROM stock WHERE \"first name\"", editor.Text); // a name with a space is quoted
+        await Type(ui, " = 1 AND au");
+        await Press(ui, Avalonia.Input.Key.Tab);
+        Assert.Equal("SELECT * FROM stock WHERE \"first name\" = 1 AND audit", editor.Text);
+    }
+
+    [AvaloniaFact]
+    public async Task Hints_learn_tables_created_in_the_console()
+    {
+        using var db = new Sqlite(); using var ui = new Ui();
+        var (page, editor, run, _) = Open(ui, db);
+        await page.InitialCompletions;
+        editor.Text = "CREATE TABLE zebra_crossing(stripe INTEGER)";
+        await ui.Click(run);
+        editor.Text = "";
+        editor.TextArea.Focus();
+        await Type(ui, "SELECT * FROM zebra_c");
+        await Press(ui, Avalonia.Input.Key.Space, Avalonia.Input.RawInputModifiers.Control);
+        await Press(ui, Avalonia.Input.Key.Enter);
+        Assert.Equal("SELECT * FROM zebra_crossing", editor.Text);
     }
 
     private static async Task<(Ui Ui, OperationLog Log)> RunConsole(Sqlite f, string sql)

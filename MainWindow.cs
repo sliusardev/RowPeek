@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -176,6 +177,21 @@ internal sealed partial class MainWindow : Window
             else if (e.Key == Key.W && e.KeyModifiers.HasFlag(KeyModifiers.Control) && tabs.SelectedItem is TabItem tab)
             { e.Handled = true; CloseTab(tab); }
         };
+        // Tunnel, so the editor and the focus navigation (which owns Tab) do not take these first.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) || settingsPage.IsVisible) return;
+            int step = e.Key switch
+            {
+                Key.Tab => e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1,
+                Key.PageDown when e.KeyModifiers == KeyModifiers.Control => 1,
+                Key.PageUp when e.KeyModifiers == KeyModifiers.Control => -1,
+                _ => 0
+            };
+            if (step == 0) return;
+            e.Handled = true;
+            NextTab(step);
+        }, RoutingStrategies.Tunnel);
         Closing += async (_, e) =>
         {
             if (sessions.Any(s => Pending(s))) { e.Cancel = true; return; }

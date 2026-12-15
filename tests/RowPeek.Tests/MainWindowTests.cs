@@ -378,6 +378,131 @@ public class MainWindowTests
         window.Close();
     }
 
+    private static void Press(MainWindow w, Key key, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        var target = (Avalonia.Interactivity.Interactive?)TopLevel.GetTopLevel(w)!.FocusManager?.GetFocusedElement() ?? w;
+        target.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers });
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task Keyboard_moves_between_documents_of_all_connections()
+    {
+        var (window, a) = await Connected("a");
+        var b = window.AddSession(FileDatabase("b"));
+        await window.Connect(b);
+        await window.OpenTable(a, new TableName("main", "users"));
+        await window.OpenTable(a, new TableName("main", "posts"));
+        await window.OpenTable(b, new TableName("main", "users"));
+        window.NewConsole(a, null);
+        Dispatcher.UIThread.RunJobs();
+        string Selected() => Text((TabItem)window.tabs.SelectedItem!);
+        Assert.Equal("console [@a]", Selected());
+        // Focus in the console editor: Ctrl+Tab must switch documents, not indent.
+        var editor = ((ConsolePage)((TabItem)window.tabs.SelectedItem!).Content!).GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().First();
+        editor.TextArea.Focus();
+        string before = editor.Text;
+        Press(window, Avalonia.Input.Key.Tab, KeyModifiers.Control);
+        Assert.Equal("users [@a]", Selected()); // wraps from the last to the first
+        Assert.Equal(before, editor.Text);
+        Press(window, Avalonia.Input.Key.PageDown, KeyModifiers.Control);
+        Assert.Equal("posts [@a]", Selected());
+        Press(window, Avalonia.Input.Key.Tab, KeyModifiers.Control);
+        Assert.Equal("users [@b]", Selected());
+        Assert.Same(b, window.current); // the title bar follows the document's connection
+        Press(window, Avalonia.Input.Key.Tab, KeyModifiers.Control | KeyModifiers.Shift);
+        Press(window, Avalonia.Input.Key.PageUp, KeyModifiers.Control);
+        Assert.Equal("users [@a]", Selected());
+        Assert.Same(a, window.current);
+        Press(window, Avalonia.Input.Key.PageUp, KeyModifiers.Control);
+        Assert.Equal("console [@a]", Selected());
+        // Ctrl+W closes the active document and selects its neighbour.
+        Press(window, Avalonia.Input.Key.Tab, KeyModifiers.Control | KeyModifiers.Shift);
+        Assert.Equal("users [@b]", Selected());
+        Press(window, Avalonia.Input.Key.W, KeyModifiers.Control);
+        Assert.Equal(["users [@a]", "posts [@a]", "console [@a]"], window.tabs.Items.OfType<TabItem>().Select(Text));
+        Assert.Equal("console [@a]", Selected());
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Ctrl_tab_moves_through_both_panes_of_a_split()
+    {
+        var (window, s) = await Connected();
+        await window.OpenTable(s, new TableName("main", "users"));
+        await window.OpenTable(s, new TableName("main", "posts"));
+        var posts = (TabItem)window.tabs.SelectedItem!;
+        window.SplitTab(posts, false);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(1, window.PaneOf(posts));
+        window.NextTab(1);
+        Assert.Equal("users [@local]", Text((TabItem)window.tabs.SelectedItem!));
+        Assert.Equal(0, window.PaneOf((TabItem)window.tabs.SelectedItem!));
+        window.NextTab(1);
+        Assert.Same(posts, window.tabs.SelectedItem);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Disconnect_and_reconnect_restore_a_working_connection()
+    {
+        var (window, s) = await Connected();
+        await window.OpenTable(s, new TableName("main", "users"));
+        window.NewConsole(s, null);
+        var old = s.Database!;
+        await window.Disconnect(s);
+        Assert.Null(s.Database);
+        Assert.Empty(window.tabs.Items);
+        Assert.Empty(s.Node.Items);
+        Assert.Equal(System.Data.ConnectionState.Closed, old.State);
+        await window.Connect(s);
+        Assert.NotNull(s.Database);
+        Assert.NotSame(old, s.Database);
+        Assert.Single(s.Node.Items);
+        await window.OpenTable(s, new TableName("main", "users"));
+        var page = (DataPage)((TabItem)window.tabs.SelectedItem!).Content!;
+        Assert.Equal(2, page.Rows().Count);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_failed_connect_leaves_the_connection_closed_and_can_be_retried()
+    {
+        var window = new MainWindow();
+        window.Show();
+        var good = FileDatabase("flaky");
+        string folder = Directory.CreateTempSubdirectory("rowpeek-").FullName; // a folder is not a database file
+        var s = window.AddSession(good with { Database = folder });
+        window.current = s;
+        await window.Connect(s);
+        Assert.Null(s.Database);
+        Assert.Empty(s.Node.Items);
+        Assert.Equal("Text.Error", s.StatusTone);
+        Assert.False(s.Busy);
+        s.Profile = good;
+        await window.Connect(s);
+        Assert.NotNull(s.Database);
+        Assert.Single(s.Node.Items);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_busy_connection_is_not_disconnected()
+    {
+        var (window, s) = await Connected();
+        await window.OpenTable(s, new TableName("main", "users"));
+        var gate = new TaskCompletionSource();
+        var slow = window.Work(s, _ => gate.Task);
+        await window.Disconnect(s);
+        Assert.NotNull(s.Database);
+        Assert.Single(window.tabs.Items);
+        gate.SetResult();
+        await slow;
+        await window.Disconnect(s);
+        Assert.Null(s.Database);
+        window.Close();
+    }
+
     [AvaloniaFact]
     public async Task Empty_attached_schema_is_shown_with_zero_tables()
     {
